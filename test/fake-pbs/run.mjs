@@ -10,4 +10,9 @@ rec = { ...rec, state: 'R', stime: Date.now(), host: 'gpu001' }
 write(seq, rec)
 const out = openSync(join(rec.cwd, `${rec.id}.OU`), 'w')
 const child = spawn('bash', [rec.script], { cwd: rec.cwd, env: { ...process.env, PBS_JOBID: rec.id, PBS_O_WORKDIR: rec.cwd }, stdio: ['ignore', out, out] })
-child.on('exit', (code) => write(seq, { ...read(seq), state: 'F', exit: code ?? 271, obittime: Date.now() }))
+write(seq, { ...read(seq), pid: child.pid })
+child.on('exit', (code) => {
+  const now = read(seq)
+  // qdel already recorded the end (exit 271, as PBS reports a deleted running job).
+  if (!now.deleted) write(seq, { ...now, state: 'F', exit: code ?? 271, obittime: Date.now() })
+})

@@ -397,3 +397,34 @@ test('facts: FACTS.md and advise from the CLI; a rule change notifies until ackn
   assert.deepEqual(JSON.parse((await cli(['facts', '--json'])).stdout).unacked, [])
   assert.match((await cli(['facts'])).stdout, /## Changed recently\n\n- .*running jobs per user 10 → 3/)
 })
+
+test('cancel: qdel reaches the job, the watch goes, PBS reports 271; exec --stdin writes a file', async () => {
+  const local = join(root, 'long.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N long\nsleep 60\n')
+  const sub = JSON.parse((await cli(['submit', local, '--json', '--cwd', root])).stdout)
+  assert.equal(sub.ok, true, sub.stderr)
+  for (let i = 0; i < 40; i++) {
+    const s = await tk.refresh('fake')
+    if (s.jobs.find((j) => j.id === sub.jobId)?.state === 'R') break
+    await new Promise((res) => setTimeout(res, 250))
+  }
+  assert.equal((await cli(['cancel', 'not-a-job'])).code, 1)
+  const c = await cli(['cancel', sub.jobId])
+  assert.equal(c.code, 0, c.stderr)
+  assert.match(c.stdout, new RegExp(`cancelled ${sub.jobId.replace('.', '\\.')}`))
+  assert.ok(!loadWatches().watches.some((w) => w.jobId === sub.jobId), 'no event for a job the agent cancelled itself')
+  const s = await tk.refresh('fake')
+  const j = s.jobs.find((x) => x.id === sub.jobId)!
+  assert.equal(j.state, 'F')
+  assert.equal(j.exitStatus, 271)
+  const again = await cli(['cancel', sub.jobId])
+  assert.equal(again.code, 1)
+  assert.match(again.stderr, /already ended/)
+
+  const note = join(root, 'note.txt')
+  writeFileSync(note, 'lr: 0.001\nüñí\n')
+  const put = await promisify(execFile)('sh', ['-c', `"${process.execPath}" "${cliPath}" exec --in work --stdin -- 'cat > note.txt' < "${note}"`], { env: process.env })
+  assert.equal(put.stderr, '')
+  const back = await cli(['exec', '--in', 'work', '--', 'cat note.txt'])
+  assert.equal(back.stdout, 'lr: 0.001\nüñí\n')
+})

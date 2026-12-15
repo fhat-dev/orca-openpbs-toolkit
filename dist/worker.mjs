@@ -4177,8 +4177,8 @@ var require_constants = __commonJS({
       "arcfour"
     ].filter(canUseCipher));
     var canUseMAC = (() => {
-      const hashes = crypto.getHashes();
-      return (name) => hashes.includes(MAC_INFO[name].sslName);
+      const hashes2 = crypto.getHashes();
+      return (name) => hashes2.includes(MAC_INFO[name].sslName);
     })();
     var DEFAULT_MAC = [
       "hmac-sha2-256-etm@openssh.com",
@@ -6538,7 +6538,7 @@ var require_keyParser = __commonJS({
     var {
       createDecipheriv,
       createECDH,
-      createHash: createHash2,
+      createHash: createHash3,
       createHmac,
       createSign,
       createVerify,
@@ -7226,11 +7226,11 @@ ${formatted}-----END ${type} KEY-----`;
                 );
               }
               const ivSlice = bufferSlice(cipherIV, 0, 8);
-              let cipherKey = createHash2("md5").update(passphrase).update(ivSlice).digest();
+              let cipherKey = createHash3("md5").update(passphrase).update(ivSlice).digest();
               while (cipherKey.length < encInfo.keyLen) {
                 cipherKey = combineBuffers(
                   cipherKey,
-                  createHash2("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
+                  createHash3("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
                 );
               }
               if (cipherKey.length > encInfo.keyLen)
@@ -7395,8 +7395,8 @@ ${formatted}-----END ${type} KEY-----`;
         if (encrypted) {
           const encInfo = CIPHER_INFO[cipherName];
           let cipherKey = combineBuffers(
-            createHash2("sha1").update(PPK_PP1).update(passphrase).digest(),
-            createHash2("sha1").update(PPK_PP2).update(passphrase).digest()
+            createHash3("sha1").update(PPK_PP1).update(passphrase).digest(),
+            createHash3("sha1").update(PPK_PP2).update(passphrase).digest()
           );
           if (cipherKey.length > encInfo.keyLen)
             cipherKey = bufferSlice(cipherKey, 0, encInfo.keyLen);
@@ -7436,7 +7436,7 @@ ${formatted}-----END ${type} KEY-----`;
           passphrase = EMPTY_PASSPHRASE;
         const calcMAC = createHmac(
           "sha1",
-          createHash2("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
+          createHash3("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
         ).update(macData).digest("hex");
         if (calcMAC !== mac) {
           if (encrypted) {
@@ -9758,7 +9758,7 @@ var require_kex = __commonJS({
       createDiffieHellman,
       createDiffieHellmanGroup,
       createECDH,
-      createHash: createHash2,
+      createHash: createHash3,
       createPublicKey,
       diffieHellman,
       generateKeyPairSync,
@@ -10184,7 +10184,7 @@ var require_kex = __commonJS({
               DISCONNECT_REASON.KEY_EXCHANGE_FAILED
             );
           }
-          const hash = createHash2(this.hashName);
+          const hash = createHash3(this.hashName);
           hashString(hash, isServer ? this._remoteIdentRaw : this._identRaw);
           hashString(hash, isServer ? this._identRaw : this._remoteIdentRaw);
           hashString(hash, isServer ? this._remoteKexinit : this._kexinit);
@@ -11192,9 +11192,9 @@ var require_kex = __commonJS({
     function generateKEXVal(len, hashName, secret, exchangeHash, sessionID, char) {
       let ret;
       if (len) {
-        let digest = createHash2(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
+        let digest = createHash3(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
         while (digest.length < len) {
-          const chunk = createHash2(hashName).update(secret).update(exchangeHash).update(digest).digest();
+          const chunk = createHash3(hashName).update(secret).update(exchangeHash).update(digest).digest();
           const extended = Buffer.allocUnsafe(digest.length + chunk.length);
           extended.set(digest, 0);
           extended.set(chunk, digest.length);
@@ -16629,7 +16629,7 @@ var require_client = __commonJS({
   "node_modules/ssh2/lib/client.js"(exports, module) {
     "use strict";
     var {
-      createHash: createHash2,
+      createHash: createHash3,
       getHashes,
       randomFillSync
     } = __require("crypto");
@@ -16851,7 +16851,7 @@ var require_client = __commonJS({
           }
           hostVerifier2 = (key, verify) => {
             if (hashAlgo)
-              key = createHash2(hashAlgo).update(key).digest("hex");
+              key = createHash3(hashAlgo).update(key).digest("hex");
             const ret = hashCb(key, verify);
             if (ret !== void 0)
               verify(ret);
@@ -20152,8 +20152,8 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync8, readFileSync as readFileSync5, writeFileSync as writeFileSync4 } from "node:fs";
-import { dirname as dirname4, join as join6 } from "node:path";
+import { chmodSync as chmodSync2, existsSync as existsSync9, readFileSync as readFileSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname5, join as join7 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/core/ssh.ts
@@ -20197,8 +20197,8 @@ function parseJumpList(spec) {
 function formatJumps(jumps) {
   return (jumps ?? []).map((j) => `${j.user ? `${j.user}@` : ""}${j.host}${j.port ? `:${j.port}` : ""}`).join(",");
 }
-function existingKeys(files) {
-  return [...new Set(files.map(expandHome))].filter((f) => existsSync(f));
+function existingKeys(files2) {
+  return [...new Set(files2.map(expandHome))].filter((f) => existsSync(f));
 }
 async function resolveJump(j, defaultUser, lookup, depth, notes) {
   if (depth > 8) throw new Error("ProxyJump chain is longer than 8 hops (a loop in ~/.ssh/config?)");
@@ -21020,6 +21020,9 @@ function describeExit(status) {
   if (status === 137) return "exit 137 (SIGKILL: usually out of memory, or qdel -W force)";
   if (status === 139) return "exit 139 (SIGSEGV: crash)";
   if (status === 134) return "exit 134 (SIGABRT: crash/assert)";
+  if (status === 271) return "exit 271 (killed by PBS with SIGTERM: qdel or walltime)";
+  if (status === 265) return "exit 265 (killed by PBS with SIGKILL: qdel -W force, or memory limit)";
+  if (status > 256) return `exit ${status} (killed by PBS with signal ${status - 256})`;
   if (status > 128) return `exit ${status} (signal ${status - 128})`;
   if (status < 0) return `exit ${status} (PBS failure before the script ran)`;
   return `exit ${status} (program's own exit code)`;
@@ -22288,8 +22291,8 @@ function parseLogRead(stdout, offsetMode = false) {
 
 // src/worker/service.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { existsSync as existsSync6, renameSync as renameSync2 } from "node:fs";
-import { dirname as dirname2 } from "node:path";
+import { existsSync as existsSync7, renameSync as renameSync3 } from "node:fs";
+import { dirname as dirname3 } from "node:path";
 
 // src/core/events.ts
 import { randomUUID } from "node:crypto";
@@ -22902,22 +22905,22 @@ function ensureNotes(profile, host) {
 }
 var KEEP_DAYS = 60;
 function updateFacts(p, snap, now = Date.now()) {
-  const files = factsFiles(p.name);
+  const files2 = factsFiles(p.name);
   const prev = loadFacts(p.name);
   const facts = buildFacts(p, snap, prev, now);
   if (!facts) return null;
   const zone = p.timezone ?? "UTC";
   const comparable = !!prev && prev.host.toLowerCase() === facts.host.toLowerCase();
   const changes = comparable ? diffFacts(prev, facts, zone, now) : [];
-  ensureDir(files.dir);
-  if (changes.length) appendJsonl(files.changes, { at: now, profile: p.name, changes });
+  ensureDir(files2.dir);
+  if (changes.length) appendJsonl(files2.changes, { at: now, profile: p.name, changes });
   if (!comparable || changes.some((c) => c.kind === "rule")) {
-    writeJsonAtomic(join4(files.days, `${new Date(now).toISOString().slice(0, 10)}.json`), facts);
-    pruneDays(files.days, now);
+    writeJsonAtomic(join4(files2.days, `${new Date(now).toISOString().slice(0, 10)}.json`), facts);
+    pruneDays(files2.days, now);
   }
-  writeJsonAtomic(files.current, facts);
+  writeJsonAtomic(files2.current, facts);
   ensureNotes(p.name, p.host);
-  writeFileSync2(files.md, renderFactsMd(facts, { zone, changes: readChanges(p.name, now - 7 * DAY), notes: readNotes(p.name), now }), { mode: 384 });
+  writeFileSync2(files2.md, renderFactsMd(facts, { zone, changes: readChanges(p.name, now - 7 * DAY), notes: readNotes(p.name), now }), { mode: 384 });
   return { facts, baseline: !comparable, changes };
 }
 function pruneDays(dir, now) {
@@ -23248,6 +23251,112 @@ function renderAdvice(a) {
   return L.join("\n");
 }
 
+// src/core/skill.ts
+import { createHash as createHash2 } from "node:crypto";
+import { cpSync, existsSync as existsSync6, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync4, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { basename, dirname as dirname2, join as join5, relative, sep } from "node:path";
+var SKILL_NAME = "openpbs";
+var MANIFEST = ".opbs-skill.json";
+function skillTargets(env = process.env, home = homedir3()) {
+  const claude = env.CLAUDE_CONFIG_DIR || join5(home, ".claude");
+  const codex = env.CODEX_HOME || join5(home, ".codex");
+  return [
+    { agent: "claude", label: "Claude Code", root: claude, dir: join5(claude, "skills", SKILL_NAME) },
+    { agent: "codex", label: "Codex", root: codex, dir: join5(codex, "skills", SKILL_NAME) }
+  ];
+}
+var bundledSkillDir = (pluginRoot) => join5(pluginRoot, "skills", SKILL_NAME);
+function files(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of readdirSync3(d, { withFileTypes: true })) {
+      if (e.name === MANIFEST || e.name.startsWith(".")) continue;
+      const p = join5(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out.push(relative(dir, p).split(sep).join("/"));
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+var sha = (file) => createHash2("sha256").update(readFileSync4(file)).digest("hex");
+var hashes = (dir) => Object.fromEntries(files(dir).map((f) => [f, sha(join5(dir, f))]));
+function skillVersion(dir) {
+  try {
+    return /^version:\s*(\S+)/m.exec(readFileSync4(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+function skillStatus(bundled, t) {
+  const base = { agent: t.agent, label: t.label, dir: t.dir, agentPresent: existsSync6(t.root), bundled: skillVersion(bundled) };
+  if (!existsSync6(t.dir)) return { ...base, state: "not-installed", installed: null };
+  let m = null;
+  try {
+    m = JSON.parse(readFileSync4(join5(t.dir, MANIFEST), "utf8"));
+  } catch {
+    return { ...base, state: "foreign", installed: skillVersion(t.dir) };
+  }
+  const now = hashes(t.dir);
+  const same = (a, b) => {
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+  };
+  if (!same(now, m.files)) return { ...base, state: "modified", installed: m.version };
+  return { ...base, state: same(now, hashes(bundled)) ? "current" : "outdated", installed: m.version };
+}
+var SkillError = class extends Error {
+};
+function installSkill(bundled, t, o = {}) {
+  if (!existsSync6(join5(bundled, "SKILL.md"))) throw new SkillError(`the plugin's skill is missing (${bundled})`);
+  const st = skillStatus(bundled, t);
+  if (st.state === "current") return st;
+  if ((st.state === "modified" || st.state === "foreign") && !o.force) {
+    throw new SkillError(
+      st.state === "modified" ? `${t.dir} was edited after it was installed; not replacing it (use --force to replace it; the edited copy is kept as a backup)` : `${t.dir} exists and was not installed by the OpenPBS Toolkit; not touching it (use --force to replace it; it is kept as a backup)`
+    );
+  }
+  const now = o.now ?? Date.now();
+  mkdirSync2(dirname2(t.dir), { recursive: true });
+  const tmp = `${t.dir}.tmp-${process.pid}-${now}`;
+  rmSync4(tmp, { recursive: true, force: true });
+  cpSync(bundled, tmp, { recursive: true, filter: (src) => src === bundled || !basename(src).startsWith(".") });
+  const manifest = { version: skillVersion(tmp), files: hashes(tmp), installedAt: now };
+  writeFileSync3(join5(tmp, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");
+  if (existsSync6(t.dir)) {
+    const aside = st.state === "outdated" ? `${t.dir}.old-${process.pid}-${now}` : `${t.dir}.bak-${new Date(now).toISOString().replace(/[:.]/g, "-")}`;
+    renameSync2(t.dir, aside);
+    renameSync2(tmp, t.dir);
+    if (st.state === "outdated") rmSync4(aside, { recursive: true, force: true });
+  } else renameSync2(tmp, t.dir);
+  return skillStatus(bundled, t);
+}
+function updateInstalledSkills(bundled, targets = skillTargets()) {
+  return targets.filter((t) => skillStatus(bundled, t).state === "outdated").map((t) => installSkill(bundled, t));
+}
+function findPluginRoot(fromDir) {
+  let d = fromDir;
+  for (let i = 0; i < 5; i++) {
+    if (existsSync6(join5(d, "orca-plugin.json"))) return d;
+    const up = dirname2(d);
+    if (up === d) break;
+    d = up;
+  }
+  return null;
+}
+function chooseTargets(agent, targets = skillTargets()) {
+  if (agent && agent !== "all") {
+    const t = targets.find((x) => x.agent === agent);
+    if (!t) throw new SkillError(`unknown agent "${agent}" (claude, codex or all)`);
+    return [t];
+  }
+  if (agent === "all") return targets;
+  const present = targets.filter((t) => existsSync6(t.root));
+  if (!present.length) throw new SkillError(`neither ${targets.map((t) => t.root).join(" nor ")} exists; pass --agent claude|codex to install anyway`);
+  return present;
+}
+
 // src/worker/service.ts
 function remoteQ(path) {
   return path.startsWith("$HOME/") || path === "$HOME" ? `"$HOME"${path.length > 5 ? shq(path.slice(5)) : ""}` : shq(path);
@@ -23269,8 +23378,8 @@ function typedLine(text) {
   return `PBS job event: ${body}`.slice(0, 1500);
 }
 function factsView(profile, now = Date.now()) {
-  const files = factsFiles(profile);
-  return { facts: loadFacts(profile), unacked: unackedChanges(profile), recent: readChanges(profile, now - 7 * 864e5).reverse(), mdPath: files.md, notesPath: files.notes };
+  const files2 = factsFiles(profile);
+  return { facts: loadFacts(profile), unacked: unackedChanges(profile), recent: readChanges(profile, now - 7 * 864e5).reverse(), mdPath: files2.md, notesPath: files2.notes };
 }
 var Toolkit = class {
   pool;
@@ -23284,6 +23393,8 @@ var Toolkit = class {
   /** When we last typed into a terminal, and whether Orca has since reported a turn end. */
   lastSent = /* @__PURE__ */ new Map();
   settingsCache = DEFAULT_SETTINGS;
+  /** The plugin's skills/openpbs folder, set by the Orca entry point. */
+  skillBundle = null;
   brokerStop = null;
   brokerPort = null;
   stopped = false;
@@ -23417,9 +23528,9 @@ var Toolkit = class {
     saveProfiles(f);
     if (secret) await this.host.deletePassword(from);
     try {
-      if (existsSync6(paths.monitorDir(from)) && !existsSync6(paths.monitorDir(to))) {
-        ensureDir(dirname2(paths.monitorDir(to)));
-        renameSync2(paths.monitorDir(from), paths.monitorDir(to));
+      if (existsSync7(paths.monitorDir(from)) && !existsSync7(paths.monitorDir(to))) {
+        ensureDir(dirname3(paths.monitorDir(to)));
+        renameSync3(paths.monitorDir(from), paths.monitorDir(to));
         const latest = readLatest(to);
         if (latest) writeLatest({ ...latest, profile: to });
       }
@@ -23640,6 +23751,66 @@ var Toolkit = class {
     const given = Object.fromEntries(Object.entries(req).filter(([, v]) => v !== void 0 && v !== null && v !== ""));
     const a = advise(f, readLatest(p.name), { ...script ? requestFromScript(script) : {}, ...given }, { defaultServer: p.defaultPbsServer, zone: p.timezone });
     return { ...a, text: renderAdvice(a), factsAt: f.at };
+  }
+  // ------------------------------------------------------------ agent skill
+  skillStatuses() {
+    const b = this.skillBundle;
+    if (!b) return [];
+    try {
+      return skillTargets().map((t) => skillStatus(b, t));
+    } catch (err) {
+      this.host.log(`skill status: ${err.message}`);
+      return [];
+    }
+  }
+  /**
+   * Install or update the skill for the agents used on this machine. Copies someone edited, or
+   * folders the toolkit did not write, are reported and left alone.
+   */
+  installSkillForAgents() {
+    const b = this.skillBundle;
+    if (!b) throw new RpcError("no_skill", "the plugin's skill folder was not found");
+    const installed = [];
+    const skipped = [];
+    let targets;
+    try {
+      targets = chooseTargets(void 0);
+    } catch (err) {
+      if (err instanceof SkillError) throw new RpcError("no_agent", err.message);
+      throw err;
+    }
+    for (const t of targets) {
+      try {
+        installSkill(b, t);
+        installed.push(t.label);
+      } catch (err) {
+        if (!(err instanceof SkillError)) throw err;
+        skipped.push(`${t.label}: ${err.message}`);
+      }
+    }
+    return { installed, skipped };
+  }
+  // ------------------------------------------------------------ cancel
+  /**
+   * `qdel` one of my jobs. The job is looked up in the latest snapshot so the request goes to
+   * the server that holds the real record (a routed job lives on a peer server), and its watch
+   * is dropped so the agent that cancelled it is not woken by the result.
+   */
+  async cancel(name, jobId) {
+    const p = this.profile(name);
+    const id = normalizeJobId(String(jobId ?? ""));
+    if (!/^\d+(\[\d*\])?(\.[A-Za-z0-9._-]+)?$/.test(id)) throw new RpcError("invalid", `"${jobId}" is not a PBS job id (e.g. 1234567.pbs101 or 1234567[].pbs101)`);
+    const j = findJob(readLatest(p.name)?.jobs ?? [], id);
+    if (!j && !id.includes(".")) throw new RpcError("not_found", `${id}: not among your jobs on ${p.name}; give the full id (with .server), or refresh first`);
+    if (j && isFinished(j.state)) throw new RpcError("finished", `${j.id} already ended (state ${j.state}); nothing to cancel`);
+    const full = j?.id ?? id;
+    const target = j && p.pbsServers.length > 1 ? `${full}@${j.pbsServer}` : full;
+    const command = `${shq(`${p.pbsBin ?? "/opt/pbs/bin"}/qdel`)} ${shq(target)}`;
+    const r = await this.pool.get(p).exec(command, { timeoutMs: 6e4 });
+    const ok = r.code === 0;
+    const watchRemoved = ok ? removeWatch(p.name, full) : false;
+    if (ok) this.schedule(p.name, 5e3);
+    return { ok, jobId: full, command, stdout: r.stdout, stderr: r.stderr, watchRemoved };
   }
   // ------------------------------------------------------------ logs & submit
   /** Last `lines` of a job's live log (or its PBS output once it ended), or bytes after `offset`. */
@@ -23920,7 +24091,8 @@ var Toolkit = class {
         pendingPushes: this.pending.length,
         settings: this.settings,
         brokerPort: this.brokerPort,
-        facts: Object.fromEntries(f.profiles.map((p) => [p.name, factsView(p.name)]))
+        facts: Object.fromEntries(f.profiles.map((p) => [p.name, factsView(p.name)])),
+        skill: this.skillStatuses()
       })
     );
   }
@@ -23961,6 +24133,7 @@ var Toolkit = class {
           }
           command = `cd -- ${remoteQ(dir)} && ${command}`;
         }
+        if (b.stdin !== void 0 && typeof b.stdin !== "string") throw new RpcError("invalid", "stdin must be text");
         return this.pool.get(p).exec(command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 12e4, 36e5), maxBytes: 32 * 1024 * 1024 });
       },
       refresh: async (b) => {
@@ -23975,6 +24148,7 @@ var Toolkit = class {
         return w;
       },
       submit: async (b) => this.submit(b),
+      cancel: async (b) => this.cancel(b.profile, String(b.jobId ?? "")),
       "log.read": async (b) => this.tailLog(b.profile, String(b.jobId), Number(b.lines) || 200, b.offset === void 0 ? void 0 : Number(b.offset), b.stream === "err" ? "err" : "out"),
       unwatch: async (b) => ({ removed: removeWatch(this.profile(b.profile).name, String(b.jobId)) }),
       watches: async () => loadWatches().watches,
@@ -24030,8 +24204,8 @@ function notificationTitle(e) {
 
 // src/worker/dashboard.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync7, lstatSync, mkdirSync as mkdirSync2, readFileSync as readFileSync4, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname3, isAbsolute, join as join5 } from "node:path";
+import { existsSync as existsSync8, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync5, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { dirname as dirname4, isAbsolute, join as join6 } from "node:path";
 
 // src/core/projectfile.ts
 var DASHBOARD_DIR = ".openpbs";
@@ -24079,22 +24253,22 @@ function gitPath(root, name) {
 }
 async function excludeFromGit(root) {
   try {
-    lstatSync(join5(root, ".git"));
+    lstatSync(join6(root, ".git"));
   } catch {
     return false;
   }
   const reported = await gitPath(root, "info/exclude");
   if (!reported) return false;
-  const file = isAbsolute(reported) ? reported : join5(root, reported);
+  const file = isAbsolute(reported) ? reported : join6(root, reported);
   let current = "";
   try {
-    current = readFileSync4(file, "utf8");
+    current = readFileSync5(file, "utf8");
   } catch {
   }
   const next = withExcludeLine(current);
   if (next === null) return true;
-  mkdirSync2(dirname3(file), { recursive: true });
-  writeFileSync3(file, next);
+  mkdirSync3(dirname4(file), { recursive: true });
+  writeFileSync4(file, next);
   return true;
 }
 async function openDashboard(host) {
@@ -24103,20 +24277,20 @@ async function openDashboard(host) {
   const w = focusedWorkspace(ctx, await host.listWorkspaces());
   if (!w) throw new Error(`could not tell which workspace is focused (${ctx.displayName ?? ctx.workspaceId}); click into the project and try again`);
   if (!isLocalWorkspace(w) || !isAbsolute(w.path)) throw new Error(`${w.name} is not a folder on this computer; the dashboard needs a local one`);
-  if (!existsSync7(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
-  const dir = join5(w.path, DASHBOARD_DIR);
-  const path = join5(w.path, DASHBOARD_FILE);
+  if (!existsSync8(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
+  const dir = join6(w.path, DASHBOARD_DIR);
+  const path = join6(w.path, DASHBOARD_FILE);
   let created = false;
   let madeDir = false;
   try {
     if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`);
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
-    mkdirSync2(dir);
+    mkdirSync3(dir);
     madeDir = true;
   }
   try {
-    writeFileSync3(path, "", { flag: "wx" });
+    writeFileSync4(path, "", { flag: "wx" });
     created = true;
   } catch (err) {
     if (err.code !== "EEXIST") throw err;
@@ -24129,8 +24303,8 @@ async function openDashboard(host) {
   try {
     await host.openEditor(w.id, DASHBOARD_FILE);
   } catch (err) {
-    if (created) rmSync4(path, { force: true });
-    if (madeDir) rmSync4(dir, { recursive: true, force: true });
+    if (created) rmSync5(path, { force: true });
+    if (madeDir) rmSync5(dir, { recursive: true, force: true });
     throw err;
   }
   return { path, created };
@@ -24143,10 +24317,10 @@ var secretKey = (profile) => `password:${profile}`;
 var toolkit = null;
 function installShims(log) {
   try {
-    const here = dirname4(fileURLToPath(import.meta.url));
-    const cli = join6(here, "opbs.mjs");
-    if (!existsSync8(cli)) return null;
-    const bin2 = join6(toolkitHome(), "bin");
+    const here = dirname5(fileURLToPath(import.meta.url));
+    const cli = join7(here, "opbs.mjs");
+    if (!existsSync9(cli)) return null;
+    const bin2 = join7(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtime2 = process.execPath;
     const sh = `#!/bin/sh
@@ -24162,15 +24336,15 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text, mode2) => {
-      if (existsSync8(file) && readFileSync5(file, "utf8") === text) return;
-      writeFileSync4(file, text);
+      if (existsSync9(file) && readFileSync6(file, "utf8") === text) return;
+      writeFileSync5(file, text);
       try {
         chmodSync2(file, mode2);
       } catch {
       }
     };
-    write(join6(bin2, "opbs"), sh, 493);
-    write(join6(bin2, "opbs.cmd"), cmd, 420);
+    write(join7(bin2, "opbs"), sh, 493);
+    write(join7(bin2, "opbs.cmd"), cmd, 420);
     return bin2;
   } catch (err) {
     log(`could not install the opbs CLI shim: ${err.message}`);
@@ -24220,6 +24394,15 @@ async function activate(orca) {
   };
   toolkit = new Toolkit(adapter);
   const tk = toolkit;
+  const pluginRoot = findPluginRoot(dirname5(fileURLToPath(import.meta.url)));
+  if (pluginRoot) {
+    tk.skillBundle = bundledSkillDir(pluginRoot);
+    try {
+      for (const s of updateInstalledSkills(tk.skillBundle)) orca.log(`agent skill updated for ${s.label} (${s.installed})`);
+    } catch (err) {
+      orca.log(`agent skill update: ${err.message}`);
+    }
+  }
   await tk.start();
   orca.log(`openpbs toolkit: broker on 127.0.0.1:${tk.brokerPort}; CLI shim in ${binDir ?? "(not installed)"}`);
   orca.settings.onDidChange(() => void tk.reloadSettings());
@@ -24244,6 +24427,11 @@ async function activate(orca) {
     readContext: () => host.call("workspace.readContext", {}),
     listWorkspaces: async () => (await host.call("workspace.list", {})).workspaces,
     openEditor: async (workspaceId, path) => void await host.call("editor.open", { workspaceId, path })
+  });
+  orca.commands.register("openpbs.installSkill", async () => {
+    const r = tk.installSkillForAgents();
+    const done = r.installed.length ? `Agent skill installed for ${r.installed.join(" and ")}; new agent sessions use it.` : "Agent skill not installed.";
+    return [done, ...r.skipped].join(" ");
   });
   orca.commands.register("openpbs.dashboard", async () => {
     const r = await openDashboard2();
@@ -24289,6 +24477,10 @@ async function activate(orca) {
   orca.panels.handle("watch.remove", async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch({ profile, jobId });
     return tk.panelState();
+  });
+  orca.panels.handle("skill.install", async () => {
+    const r = tk.installSkillForAgents();
+    return { ...await tk.panelState(), skillResult: r };
   });
   orca.panels.handle("facts.ack", async ({ profile }) => {
     tk.acknowledgeFacts(profile);

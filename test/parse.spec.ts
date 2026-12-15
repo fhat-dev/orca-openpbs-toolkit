@@ -30,6 +30,8 @@ test('units', () => {
   assert.equal(parsePbsDate('Tue Aug  4 19:12:25 2026'), Date.UTC(2026, 7, 4, 19, 12, 25))
   assert.match(describeExit(143), /qdel or walltime/)
   assert.match(describeExit(137), /out of memory/)
+  assert.match(describeExit(271), /SIGTERM: qdel or walltime/)
+  assert.match(describeExit(265), /SIGKILL/)
 })
 
 test('a routed ai job: the pbs102 record wins over the pbs101 M stub', () => {

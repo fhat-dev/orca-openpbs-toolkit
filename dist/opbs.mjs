@@ -2,8 +2,8 @@
 import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);
 
 // src/cli/opbs.ts
-import { readFileSync as readFileSync2 } from "node:fs";
-import { basename } from "node:path";
+import { readFileSync as readFileSync3 } from "node:fs";
+import { basename as basename2, dirname as dirname3 } from "node:path";
 
 // src/core/broker.ts
 import { createServer, request } from "node:http";
@@ -147,6 +147,9 @@ function describeExit(status) {
   if (status === 137) return "exit 137 (SIGKILL: usually out of memory, or qdel -W force)";
   if (status === 139) return "exit 139 (SIGSEGV: crash)";
   if (status === 134) return "exit 134 (SIGABRT: crash/assert)";
+  if (status === 271) return "exit 271 (killed by PBS with SIGTERM: qdel or walltime)";
+  if (status === 265) return "exit 265 (killed by PBS with SIGKILL: qdel -W force, or memory limit)";
+  if (status > 256) return `exit ${status} (killed by PBS with signal ${status - 256})`;
   if (status > 128) return `exit ${status} (signal ${status - 128})`;
   if (status < 0) return `exit ${status} (PBS failure before the script ran)`;
   return `exit ${status} (program's own exit code)`;
@@ -267,9 +270,120 @@ function arraySize(spec) {
   return b >= a && step > 0 ? Math.floor((b - a) / step) + 1 : null;
 }
 
+// src/core/skill.ts
+import { createHash } from "node:crypto";
+import { cpSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync2, renameSync as renameSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { basename, dirname as dirname2, join as join3, relative, sep } from "node:path";
+var SKILL_NAME = "openpbs";
+var MANIFEST = ".opbs-skill.json";
+function skillTargets(env = process.env, home = homedir2()) {
+  const claude = env.CLAUDE_CONFIG_DIR || join3(home, ".claude");
+  const codex = env.CODEX_HOME || join3(home, ".codex");
+  return [
+    { agent: "claude", label: "Claude Code", root: claude, dir: join3(claude, "skills", SKILL_NAME) },
+    { agent: "codex", label: "Codex", root: codex, dir: join3(codex, "skills", SKILL_NAME) }
+  ];
+}
+var bundledSkillDir = (pluginRoot) => join3(pluginRoot, "skills", SKILL_NAME);
+function files(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.name === MANIFEST || e.name.startsWith(".")) continue;
+      const p = join3(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out.push(relative(dir, p).split(sep).join("/"));
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+var sha = (file) => createHash("sha256").update(readFileSync2(file)).digest("hex");
+var hashes = (dir) => Object.fromEntries(files(dir).map((f) => [f, sha(join3(dir, f))]));
+function skillVersion(dir) {
+  try {
+    return /^version:\s*(\S+)/m.exec(readFileSync2(join3(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+function skillStatus(bundled, t) {
+  const base = { agent: t.agent, label: t.label, dir: t.dir, agentPresent: existsSync2(t.root), bundled: skillVersion(bundled) };
+  if (!existsSync2(t.dir)) return { ...base, state: "not-installed", installed: null };
+  let m = null;
+  try {
+    m = JSON.parse(readFileSync2(join3(t.dir, MANIFEST), "utf8"));
+  } catch {
+    return { ...base, state: "foreign", installed: skillVersion(t.dir) };
+  }
+  const now = hashes(t.dir);
+  const same = (a, b) => {
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+  };
+  if (!same(now, m.files)) return { ...base, state: "modified", installed: m.version };
+  return { ...base, state: same(now, hashes(bundled)) ? "current" : "outdated", installed: m.version };
+}
+var SkillError = class extends Error {
+};
+function installSkill(bundled, t, o = {}) {
+  if (!existsSync2(join3(bundled, "SKILL.md"))) throw new SkillError(`the plugin's skill is missing (${bundled})`);
+  const st = skillStatus(bundled, t);
+  if (st.state === "current") return st;
+  if ((st.state === "modified" || st.state === "foreign") && !o.force) {
+    throw new SkillError(
+      st.state === "modified" ? `${t.dir} was edited after it was installed; not replacing it (use --force to replace it; the edited copy is kept as a backup)` : `${t.dir} exists and was not installed by the OpenPBS Toolkit; not touching it (use --force to replace it; it is kept as a backup)`
+    );
+  }
+  const now = o.now ?? Date.now();
+  mkdirSync2(dirname2(t.dir), { recursive: true });
+  const tmp = `${t.dir}.tmp-${process.pid}-${now}`;
+  rmSync(tmp, { recursive: true, force: true });
+  cpSync(bundled, tmp, { recursive: true, filter: (src) => src === bundled || !basename(src).startsWith(".") });
+  const manifest = { version: skillVersion(tmp), files: hashes(tmp), installedAt: now };
+  writeFileSync2(join3(tmp, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");
+  if (existsSync2(t.dir)) {
+    const aside = st.state === "outdated" ? `${t.dir}.old-${process.pid}-${now}` : `${t.dir}.bak-${new Date(now).toISOString().replace(/[:.]/g, "-")}`;
+    renameSync2(t.dir, aside);
+    renameSync2(tmp, t.dir);
+    if (st.state === "outdated") rmSync(aside, { recursive: true, force: true });
+  } else renameSync2(tmp, t.dir);
+  return skillStatus(bundled, t);
+}
+function uninstallSkill(bundled, t, o = {}) {
+  const st = skillStatus(bundled, t);
+  if (st.state === "not-installed") return st;
+  if ((st.state === "modified" || st.state === "foreign") && !o.force) throw new SkillError(`${t.dir} was ${st.state === "modified" ? "edited after it was installed" : "not installed by the OpenPBS Toolkit"}; not removing it (use --force)`);
+  rmSync(t.dir, { recursive: true, force: true });
+  return skillStatus(bundled, t);
+}
+function findPluginRoot(fromDir) {
+  let d = fromDir;
+  for (let i = 0; i < 5; i++) {
+    if (existsSync2(join3(d, "orca-plugin.json"))) return d;
+    const up = dirname2(d);
+    if (up === d) break;
+    d = up;
+  }
+  return null;
+}
+function chooseTargets(agent, targets = skillTargets()) {
+  if (agent && agent !== "all") {
+    const t = targets.find((x) => x.agent === agent);
+    if (!t) throw new SkillError(`unknown agent "${agent}" (claude, codex or all)`);
+    return [t];
+  }
+  if (agent === "all") return targets;
+  const present = targets.filter((t) => existsSync2(t.root));
+  if (!present.length) throw new SkillError(`neither ${targets.map((t) => t.root).join(" nor ")} exists; pass --agent claude|codex to install anyway`);
+  return present;
+}
+
 // src/cli/opbs.ts
+import { fileURLToPath } from "node:url";
 var VERSION = "0.1.0";
-var BOOL_FLAGS = /* @__PURE__ */ new Set(["ack", "changes", "path", "stderr", "enabled", "no-ssh-config", "json", "help", "h", "f", "follow", "refresh", "cluster", "account", "no-tee", "no-watch", "no-push", "push", "remote", "password", "password-stdin", "all", "disabled", "restrict", "no-restrict"]);
+var BOOL_FLAGS = /* @__PURE__ */ new Set(["force", "stdin", "ack", "changes", "path", "stderr", "enabled", "no-ssh-config", "json", "help", "h", "f", "follow", "refresh", "cluster", "account", "no-tee", "no-watch", "no-push", "push", "remote", "password", "password-stdin", "all", "disabled", "restrict", "no-restrict"]);
 var OPTIONAL_VALUE = /* @__PURE__ */ new Set(["key"]);
 function parseArgs(argv) {
   const out = { _: [], flags: {}, rest: [] };
@@ -376,7 +490,7 @@ async function snapshot(a, p) {
   return readLatest(p.name);
 }
 async function readPassword(a) {
-  if (bool(a, "password-stdin")) return readFileSync2(0, "utf8").replace(/\r?\n$/, "");
+  if (bool(a, "password-stdin")) return readFileSync3(0, "utf8").replace(/\r?\n$/, "");
   if (!process.stdin.isTTY) throw new UsageError("no terminal to read the password from; use --password-stdin, or set it in the OpenPBS panel in Orca");
   process.stderr.write("Cluster password (not echoed): ");
   return new Promise((resolve, reject) => {
@@ -569,9 +683,9 @@ async function cmdSubmit(a) {
   const remote = bool(a, "remote");
   const req = {
     profile: p.name,
-    script: remote ? void 0 : readFileSync2(target, "utf8"),
+    script: remote ? void 0 : readFileSync3(target, "utf8"),
     remotePath: remote ? target : void 0,
-    name: basename(target),
+    name: basename2(target),
     workdir: str(a, "cwd"),
     in: str(a, "in"),
     qsubArgs: a.rest,
@@ -650,6 +764,31 @@ async function cmdLog(a) {
     }
     await new Promise((res) => setTimeout(res, ended ? 3e3 : interval));
   }
+}
+async function cmdCancel(a) {
+  const ids = a._.slice(1);
+  if (!ids.length) throw new UsageError("opbs cancel <job-id> [<job-id>...]");
+  const p = resolveProfile(a);
+  const out = [];
+  for (const id of ids) {
+    try {
+      const r = await call("cancel", { profile: p.name, jobId: id });
+      out.push(r);
+      if (!bool(a, "json")) process.stdout.write(r.ok ? `cancelled ${r.jobId} on ${p.name}
+` : `qdel failed for ${r.jobId}:
+$ ${r.command}
+${(r.stderr || r.stdout).trim()}
+`);
+      if (!r.ok) process.exitCode = 1;
+    } catch (err) {
+      if (!(err instanceof RpcError)) throw err;
+      out.push({ ok: false, jobId: id, error: err.message });
+      process.stderr.write(`opbs: ${err.message}
+`);
+      process.exitCode = 1;
+    }
+  }
+  if (bool(a, "json")) process.stdout.write(JSON.stringify(out, null, 2) + "\n");
 }
 async function cmdWatch(a) {
   const id = a._[1];
@@ -754,8 +893,8 @@ var size = (b) => {
 async function cmdFacts(a) {
   const p = resolveProfile(a);
   const json = bool(a, "json");
-  const files = factsFiles(p.name);
-  if (bool(a, "path")) return print({ facts: files.md, notes: files.notes, dir: files.dir }, json, () => files.md);
+  const files2 = factsFiles(p.name);
+  if (bool(a, "path")) return print({ facts: files2.md, notes: files2.notes, dir: files2.dir }, json, () => files2.md);
   if (bool(a, "ack")) {
     await call("facts.ack", { profile: p.name });
     return print({ ok: true }, json, () => `${p.name}: rule changes acknowledged`);
@@ -777,7 +916,7 @@ async function cmdFacts(a) {
     return print(view, true, () => "");
   }
   try {
-    process.stdout.write(readFileSync2(files.md, "utf8"));
+    process.stdout.write(readFileSync3(files2.md, "utf8"));
   } catch {
     die(`${p.name}: no FACTS.md yet; try \`opbs facts --refresh\``, 4);
   }
@@ -788,7 +927,7 @@ async function cmdAdvise(a) {
   let script;
   if (file) {
     try {
-      script = readFileSync2(file, "utf8");
+      script = readFileSync3(file, "utf8");
     } catch (err) {
       throw new UsageError(`cannot read ${file}: ${err.message}`);
     }
@@ -815,6 +954,39 @@ async function cmdAdvise(a) {
   print(r, bool(a, "json"), () => `${r.text}
 Facts from ${fmtTime(r.factsAt, p.timezone ?? p.discovered?.timezone ?? "UTC")} (\`opbs facts\` for all queues and limits).`);
   if (!r.queue) process.exitCode = 1;
+}
+async function cmdSkill(a) {
+  const sub = a._[1] ?? "status";
+  const root = findPluginRoot(dirname3(fileURLToPath(import.meta.url)));
+  if (!root) die("cannot find the plugin folder this opbs belongs to");
+  const bundled = bundledSkillDir(root);
+  const json = bool(a, "json");
+  const line = (s) => {
+    const what = {
+      "not-installed": "not installed",
+      current: `installed, current (${s.installed ?? "?"})`,
+      outdated: `installed ${s.installed ?? "?"}; ${s.bundled ?? "?"} available (updates when the plugin starts, or opbs skill install)`,
+      modified: `installed ${s.installed ?? "?"}, edited since: left alone`,
+      foreign: "a skill of that name not installed by the toolkit: left alone"
+    }[s.state];
+    return `${s.label.padEnd(12)} ${what}${s.agentPresent ? "" : " (agent not found on this machine)"}
+${" ".repeat(13)}${s.dir}`;
+  };
+  try {
+    if (sub === "status") {
+      const st = skillTargets().map((t) => skillStatus(bundled, t));
+      return print(st, json, () => st.map(line).join("\n"));
+    }
+    if (sub === "install" || sub === "uninstall") {
+      const targets = chooseTargets(str(a, "agent"));
+      const st = targets.map((t) => sub === "install" ? installSkill(bundled, t, { force: bool(a, "force") }) : uninstallSkill(bundled, t, { force: bool(a, "force") }));
+      return print(st, json, () => st.map(line).join("\n") + (sub === "install" ? "\nNew agent sessions pick it up; a running session may need a restart." : ""));
+    }
+  } catch (err) {
+    if (err instanceof SkillError) die(err.message);
+    throw err;
+  }
+  throw new UsageError("opbs skill [status | install | uninstall] [--agent claude|codex|all] [--force]");
 }
 async function cmdFolders(a) {
   const p = resolveProfile(a);
@@ -846,7 +1018,14 @@ async function cmdExec(a) {
   const p = resolveProfile(a);
   const command = a.rest.length ? a.rest.join(" ") : a._.slice(1).join(" ");
   if (!command) throw new UsageError("opbs exec [--profile P] -- <remote command>");
-  const r = await call("exec", { profile: p.name, command, in: str(a, "in"), timeoutMs: parseDuration(str(a, "timeout"), 12e4) });
+  let stdin;
+  if (bool(a, "stdin")) {
+    const buf = readFileSync3(0);
+    if (buf.length > 16 * 1024 * 1024) throw new UsageError("--stdin takes at most 16 MB; copy bigger files another way");
+    if (buf.includes(0)) throw new UsageError("--stdin carries text only (this input has NUL bytes)");
+    stdin = buf.toString("utf8");
+  }
+  const r = await call("exec", { profile: p.name, command, in: str(a, "in"), stdin, timeoutMs: parseDuration(str(a, "timeout"), 12e4) });
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   process.exitCode = r.code ?? 1;
@@ -901,13 +1080,18 @@ var HELP = `opbs ${VERSION} \u2014 PBS Pro / OpenPBS clusters from Orca (needs t
   opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
+  opbs cancel <id> [<id>...]           qdel (on the server that holds the job); stops watching it
   opbs log <id> [-n N] [-f]            live output (tee'd log) or PBS .OU when ended
   opbs watch <id> [--no-push]          get an event (typed into this agent's terminal) on start/finish
   opbs wait <id> [--timeout 4h]        block until it ends (exit 0 ok, 1 failed, 2 timeout)
   opbs events [--since 24h] [-f]       job events
   opbs folders [--refresh]               work folders (aliases), free space and quota
-  opbs exec [--in ALIAS] -- <command>    run a command on the login node over the shared connection
+  opbs exec [--in ALIAS] [--stdin] -- <command>
+                                         run a command on the login node over the shared connection
+                                         (--stdin: pipe local text in, e.g. < notes.txt -- 'cat > notes.txt')
   opbs refresh [--cluster] [--account] collect now
+  opbs skill [status|install|uninstall] [--agent claude|codex|all] [--force]
+                                         the agent skill (how to use all this) for Claude Code / Codex
 
 Global: --profile NAME (or OPBS_PROFILE), --json for machine-readable output.`;
 async function main() {
@@ -924,6 +1108,7 @@ async function main() {
     facts: cmdFacts,
     advise: cmdAdvise,
     submit: cmdSubmit,
+    cancel: cmdCancel,
     log: cmdLog,
     watch: cmdWatch,
     unwatch: cmdUnwatch,
@@ -933,6 +1118,7 @@ async function main() {
     exec: cmdExec,
     refresh: cmdRefresh,
     folders: cmdFolders,
+    skill: cmdSkill,
     doctor: cmdDoctor,
     version: async () => void process.stdout.write(VERSION + "\n")
   };

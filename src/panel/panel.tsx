@@ -827,6 +827,38 @@ function ProfileForm({ s }: { s: PanelState }) {
   )
 }
 
+/** Whether Claude Code / Codex have the skill that teaches them `opbs`, with a button to install it. */
+function SkillCard({ s }: { s: PanelState }) {
+  const st = s.skill ?? []
+  if (!st.length) return null
+  const want = st.filter((x) => x.agentPresent)
+  const needs = want.filter((x) => x.state === 'not-installed' || x.state === 'outdated')
+  const word = (x: PanelState['skill'][number]) =>
+    ({ 'not-installed': 'not installed', current: `installed (${x.installed ?? '?'})`, outdated: `update to ${x.bundled ?? '?'} available`, modified: 'installed, edited by you: left alone', foreign: 'another skill named openpbs is there: left alone' })[x.state]
+  return (
+    <Card title="Agent skill" description="Teaches Claude Code and Codex to use opbs: submit, wait for events, size jobs from the cluster's facts.">
+      <Stack gap="sm">
+        <KeyValue label="Agent skill" items={st.map((x) => ({ label: x.label, value: x.agentPresent ? word(x) : `${word(x)} (not used on this machine)` }))} />
+        {needs.length ? (
+          <Row>
+            <Button
+              size="sm"
+              icon="download"
+              onPress={() =>
+                void act('Installing the agent skill…', () => plugin.request('skill.install', null), (r) =>
+                  [r.skillResult.installed.length ? `Installed for ${r.skillResult.installed.join(' and ')}. New agent sessions use it.` : '', ...r.skillResult.skipped].filter(Boolean).join(' ')
+                )
+              }
+            >
+              {needs.some((x) => x.state === 'outdated') ? 'Update skill' : `Install for ${needs.map((x) => x.label).join(' and ')}`}
+            </Button>
+          </Row>
+        ) : null}
+      </Stack>
+    </Card>
+  )
+}
+
 function ProfilesTab({ s }: { s: PanelState }) {
   if (read(formOpen)) return <ProfileForm s={s} />
   if (!s.profiles.length) {
@@ -849,6 +881,7 @@ function ProfilesTab({ s }: { s: PanelState }) {
           Add profile
         </Button>
       </Row>
+      <SkillCard s={s} />
     </Stack>
   )
 }

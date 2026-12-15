@@ -39,6 +39,14 @@ Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents wor
   and compared on every collection: when a limit or route changes you get a notification and an
   amber status bar until you acknowledge it. Limits that name other users are never stored.
   `opbs advise` answers which queue a request lands in, with the limits and backlog there.
+- **Agent skill** — `skills/openpbs`: how an agent should use all of this (check setup, size
+  from the facts, submit into a work folder, end its turn and wait for the event instead of
+  polling, read logs, cancel), with reference pages for every command, job scripts and
+  troubleshooting. Orca cannot load skills from plugins yet, so the toolkit installs it into
+  `~/.claude/skills/openpbs` (Claude Code) and `~/.codex/skills/openpbs` (Codex): the
+  **Agent skill** card under Profiles, the command **OpenPBS: Install agent skill**, or
+  `opbs skill install`. Installed copies follow plugin updates; a copy you edit, or another
+  skill of that name, is never overwritten.
 - **Job events instead of polling** — `opbs submit`/`opbs watch` register the calling agent;
   when the job starts, nears its walltime or finishes, the plugin types a one-line event into
   that agent's Orca terminal (only while it is idle) and shows a desktop notification.
@@ -84,6 +92,8 @@ opbs submit train.pbs --in scratch/run1       # upload, tee, qsub in that folder
 opbs log 1234567.pbs1 -f                      # live output
 opbs wait 1234567.pbs1                        # exit 0 ok, 1 failed, 2 timeout
 opbs job 1234567.pbs1                         # scheduler outcome, resources, next step
+opbs cancel 1234567.pbs1                      # qdel on the server that holds it
+opbs skill install                            # the agent skill for Claude Code / Codex
 opbs exec -- 'ls $HOME'                       # anything else, over the shared connection
 ```
 

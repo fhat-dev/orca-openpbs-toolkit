@@ -190,6 +190,10 @@ export function describeExit(status: number | null | undefined): string {
   if (status === 137) return 'exit 137 (SIGKILL: usually out of memory, or qdel -W force)'
   if (status === 139) return 'exit 139 (SIGSEGV: crash)'
   if (status === 134) return 'exit 134 (SIGABRT: crash/assert)'
+  // PBS's own convention for a job its MoM killed: 256 + signal (271 = SIGTERM, 265 = SIGKILL).
+  if (status === 271) return 'exit 271 (killed by PBS with SIGTERM: qdel or walltime)'
+  if (status === 265) return 'exit 265 (killed by PBS with SIGKILL: qdel -W force, or memory limit)'
+  if (status > 256) return `exit ${status} (killed by PBS with signal ${status - 256})`
   if (status > 128) return `exit ${status} (signal ${status - 128})`
   if (status < 0) return `exit ${status} (PBS failure before the script ran)`
   return `exit ${status} (program's own exit code)`

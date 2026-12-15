@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// qdel <id>[@server]: end the job as PBS does (a running job's Exit_status is 271).
+import { read, write, all } from './state.mjs'
+const id = (process.argv[2] ?? '').split('@')[0]
+const rec = all().find((r) => r.id === id)
+if (!rec) { console.error(`qdel: Unknown Job Id ${id}`); process.exit(153) }
+if (rec.state === 'F') { console.error(`qdel: Job has finished ${id}`); process.exit(35) }
+if (rec.pid) try { process.kill(rec.pid, 'SIGTERM') } catch {}
+write(rec.seq, { ...read(rec.seq), state: 'F', exit: rec.state === 'R' ? 271 : 0, deleted: true, obittime: Date.now() })

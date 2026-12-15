@@ -30,7 +30,8 @@
     ],
     "commands": [
       { "id": "openpbs.refresh", "title": "OpenPBS: Refresh all profiles now" },
-      { "id": "openpbs.dashboard", "title": "OpenPBS: Open dashboard" }
+      { "id": "openpbs.dashboard", "title": "OpenPBS: Open dashboard" },
+      { "id": "openpbs.installSkill", "title": "OpenPBS: Install agent skill (Claude Code, Codex)" }
     ],
     "events": [
       { "on": "agent.status.changed" }

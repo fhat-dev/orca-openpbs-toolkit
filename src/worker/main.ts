@@ -11,6 +11,7 @@ import { isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.
 import { fitSnapshot } from '../core/store.ts'
 import type { ProfileInput } from '../core/profiles.ts'
 import '../panel/protocol.ts'
+import { bundledSkillDir, findPluginRoot, updateInstalledSkills } from '../core/skill.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
 /** Orca refuses a frame request's reply above 1 MiB; base64 adds a third, so 512 KiB of log is safe. */
@@ -101,6 +102,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   toolkit = new Toolkit(adapter)
   const tk = toolkit
+  // The agent skill ships in the plugin; copies the toolkit installed earlier follow the plugin's version.
+  const pluginRoot = findPluginRoot(dirname(fileURLToPath(import.meta.url)))
+  if (pluginRoot) {
+    tk.skillBundle = bundledSkillDir(pluginRoot)
+    try {
+      for (const s of updateInstalledSkills(tk.skillBundle)) orca.log(`agent skill updated for ${s.label} (${s.installed})`)
+    } catch (err) {
+      orca.log(`agent skill update: ${(err as Error).message}`)
+    }
+  }
   await tk.start()
   orca.log(`openpbs toolkit: broker on 127.0.0.1:${tk.brokerPort}; CLI shim in ${binDir ?? '(not installed)'}`)
 
@@ -133,6 +144,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       listWorkspaces: async () => (await host.call('workspace.list', {})).workspaces,
       openEditor: async (workspaceId, path) => void (await host.call('editor.open', { workspaceId, path }))
     })
+
+  orca.commands.register('openpbs.installSkill', async () => {
+    const r = tk.installSkillForAgents()
+    const done = r.installed.length ? `Agent skill installed for ${r.installed.join(' and ')}; new agent sessions use it.` : 'Agent skill not installed.'
+    return [done, ...r.skipped].join(' ')
+  })
 
   orca.commands.register('openpbs.dashboard', async () => {
     const r = await openDashboard()
@@ -182,6 +199,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('watch.remove', async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch!({ profile, jobId })
     return tk.panelState()
+  })
+  orca.panels.handle('skill.install', async () => {
+    const r = tk.installSkillForAgents()
+    return { ...(await tk.panelState()), skillResult: r }
   })
   orca.panels.handle('facts.ack', async ({ profile }) => {
     tk.acknowledgeFacts(profile)

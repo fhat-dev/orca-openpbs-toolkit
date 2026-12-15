@@ -24,6 +24,7 @@ import { RpcError, startBroker, type Handler } from '../core/broker.ts'
 import { isFinished } from '../core/pbs/parse.ts'
 import { ackFacts, advise, factsFiles, loadFacts, readChanges, renderAdvice, requestFromScript, unackedChanges, updateFacts, type Advice, type AdviseRequest } from '../core/facts.ts'
 import type { ClusterFacts, FactChange, FactChangeSet } from '../core/types.ts'
+import { SkillError, chooseTargets, installSkill, skillStatus, skillTargets, type SkillStatus } from '../core/skill.ts'
 
 export interface ToolkitSettings {
   pollMinutes: number
@@ -141,6 +142,8 @@ export interface PanelState {
   brokerPort: number | null
   /** Per profile: the current facts, changes not yet acknowledged, the last week's changes, file paths. */
   facts: Record<string, FactsView>
+  /** The agent skill in each agent's folder (empty when the plugin's copy is not found). */
+  skill: SkillStatus[]
 }
 
 export interface FactsView {
@@ -168,6 +171,8 @@ export class Toolkit {
   /** When we last typed into a terminal, and whether Orca has since reported a turn end. */
   private lastSent = new Map<string, { at: number; turnEnded: boolean }>()
   private settingsCache: ToolkitSettings = DEFAULT_SETTINGS
+  /** The plugin's skills/openpbs folder, set by the Orca entry point. */
+  skillBundle: string | null = null
   private brokerStop: (() => void) | null = null
   brokerPort: number | null = null
   private stopped = false
@@ -575,6 +580,71 @@ export class Toolkit {
     return { ...a, text: renderAdvice(a), factsAt: f.at }
   }
 
+  // ------------------------------------------------------------ agent skill
+
+  skillStatuses(): SkillStatus[] {
+    const b = this.skillBundle
+    if (!b) return []
+    try {
+      return skillTargets().map((t) => skillStatus(b, t))
+    } catch (err) {
+      this.host.log(`skill status: ${(err as Error).message}`)
+      return []
+    }
+  }
+
+  /**
+   * Install or update the skill for the agents used on this machine. Copies someone edited, or
+   * folders the toolkit did not write, are reported and left alone.
+   */
+  installSkillForAgents(): { installed: string[]; skipped: string[] } {
+    const b = this.skillBundle
+    if (!b) throw new RpcError('no_skill', "the plugin's skill folder was not found")
+    const installed: string[] = []
+    const skipped: string[] = []
+    let targets
+    try {
+      targets = chooseTargets(undefined)
+    } catch (err) {
+      if (err instanceof SkillError) throw new RpcError('no_agent', err.message)
+      throw err
+    }
+    for (const t of targets) {
+      try {
+        installSkill(b, t)
+        installed.push(t.label)
+      } catch (err) {
+        if (!(err instanceof SkillError)) throw err
+        skipped.push(`${t.label}: ${err.message}`)
+      }
+    }
+    return { installed, skipped }
+  }
+
+  // ------------------------------------------------------------ cancel
+
+  /**
+   * `qdel` one of my jobs. The job is looked up in the latest snapshot so the request goes to
+   * the server that holds the real record (a routed job lives on a peer server), and its watch
+   * is dropped so the agent that cancelled it is not woken by the result.
+   */
+  async cancel(name: string | undefined, jobId: string): Promise<{ ok: boolean; jobId: string; command: string; stdout: string; stderr: string; watchRemoved: boolean }> {
+    const p = this.profile(name)
+    const id = normalizeJobId(String(jobId ?? ''))
+    if (!/^\d+(\[\d*\])?(\.[A-Za-z0-9._-]+)?$/.test(id)) throw new RpcError('invalid', `"${jobId}" is not a PBS job id (e.g. 1234567.pbs101 or 1234567[].pbs101)`)
+    const j = findJob(readLatest(p.name)?.jobs ?? [], id)
+    if (!j && !id.includes('.')) throw new RpcError('not_found', `${id}: not among your jobs on ${p.name}; give the full id (with .server), or refresh first`)
+    if (j && isFinished(j.state)) throw new RpcError('finished', `${j.id} already ended (state ${j.state}); nothing to cancel`)
+    const full = j?.id ?? id
+    const target = j && p.pbsServers.length > 1 ? `${full}@${j.pbsServer}` : full
+    const command = `${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qdel`)} ${shq(target)}`
+    const r = await this.pool.get(p).exec(command, { timeoutMs: 60_000 })
+    const ok = r.code === 0
+    const watchRemoved = ok ? removeWatch(p.name, full) : false
+    if (ok) this.schedule(p.name, 5_000)
+    return { ok, jobId: full, command, stdout: r.stdout, stderr: r.stderr, watchRemoved }
+  }
+
   // ------------------------------------------------------------ logs & submit
 
   /** Last `lines` of a job's live log (or its PBS output once it ended), or bytes after `offset`. */
@@ -877,7 +947,8 @@ export class Toolkit {
       pendingPushes: this.pending.length,
       settings: this.settings,
       brokerPort: this.brokerPort,
-      facts: Object.fromEntries(f.profiles.map((p) => [p.name, factsView(p.name)]))
+      facts: Object.fromEntries(f.profiles.map((p) => [p.name, factsView(p.name)])),
+      skill: this.skillStatuses()
       })
     ) as PanelState
   }
@@ -919,6 +990,7 @@ export class Toolkit {
           }
           command = `cd -- ${remoteQ(dir)} && ${command}`
         }
+        if (b.stdin !== undefined && typeof b.stdin !== 'string') throw new RpcError('invalid', 'stdin must be text')
         return this.pool.get(p).exec(command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 120_000, 3_600_000), maxBytes: 32 * 1024 * 1024 })
       },
       refresh: async (b) => {
@@ -933,6 +1005,7 @@ export class Toolkit {
         return w
       },
       submit: async (b) => this.submit(b as SubmitRequest),
+      cancel: async (b) => this.cancel(b.profile, String(b.jobId ?? '')),
       'log.read': async (b) => this.tailLog(b.profile, String(b.jobId), Number(b.lines) || 200, b.offset === undefined ? undefined : Number(b.offset), b.stream === 'err' ? 'err' : 'out'),
       unwatch: async (b) => ({ removed: removeWatch(this.profile(b.profile).name, String(b.jobId)) }),
       watches: async () => loadWatches().watches,

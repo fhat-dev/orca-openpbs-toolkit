@@ -2,7 +2,7 @@
 // broker for anything that touches the cluster; reads snapshots and events straight from
 // ~/.openpbs-toolkit for the rest. Bundled to dist/opbs.mjs; shim in ~/.openpbs-toolkit/bin.
 import { readFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { BrokerUnavailable, RpcError, call } from '../core/broker.ts'
 import { getProfile, loadProfiles } from '../core/profiles.ts'
 import { formatJumps, parseJumpList } from '../core/route.ts'
@@ -16,6 +16,8 @@ import { LOG_CHUNK, type LogRead } from '../core/livelog.ts'
 import { StringDecoder } from 'node:string_decoder'
 import { arraySize, factsFiles, loadFacts, readChanges, type AdviseRequest } from '../core/facts.ts'
 import { fmtTime } from '../core/factlabels.ts'
+import { SkillError, bundledSkillDir, chooseTargets, findPluginRoot, installSkill, skillStatus, skillTargets, uninstallSkill, type SkillStatus } from '../core/skill.ts'
+import { fileURLToPath } from 'node:url'
 import type { FactsView } from '../worker/service.ts'
 
 const VERSION = '0.1.0'
@@ -28,7 +30,7 @@ interface Args {
   rest: string[]
 }
 
-const BOOL_FLAGS = new Set(['ack', 'changes', 'path', 'stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict'])
+const BOOL_FLAGS = new Set(['force', 'stdin', 'ack', 'changes', 'path', 'stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict'])
 /** Flags whose value is optional: `--key` alone, or `--key ~/.ssh/id_hpc`. */
 const OPTIONAL_VALUE = new Set(['key'])
 
@@ -423,6 +425,27 @@ async function cmdLog(a: Args): Promise<void> {
   }
 }
 
+async function cmdCancel(a: Args): Promise<void> {
+  const ids = a._.slice(1)
+  if (!ids.length) throw new UsageError('opbs cancel <job-id> [<job-id>...]')
+  const p = resolveProfile(a)
+  const out: unknown[] = []
+  for (const id of ids) {
+    try {
+      const r = await call<{ ok: boolean; jobId: string; command: string; stdout: string; stderr: string }>('cancel', { profile: p.name, jobId: id })
+      out.push(r)
+      if (!bool(a, 'json')) process.stdout.write(r.ok ? `cancelled ${r.jobId} on ${p.name}\n` : `qdel failed for ${r.jobId}:\n$ ${r.command}\n${(r.stderr || r.stdout).trim()}\n`)
+      if (!r.ok) process.exitCode = 1
+    } catch (err) {
+      if (!(err instanceof RpcError)) throw err
+      out.push({ ok: false, jobId: id, error: err.message })
+      process.stderr.write(`opbs: ${err.message}\n`)
+      process.exitCode = 1
+    }
+  }
+  if (bool(a, 'json')) process.stdout.write(JSON.stringify(out, null, 2) + '\n')
+}
+
 async function cmdWatch(a: Args): Promise<void> {
   const id = a._[1]
   if (!id) throw new UsageError('opbs watch <job-id> [--no-push] [--note TEXT]')
@@ -604,6 +627,39 @@ async function cmdAdvise(a: Args): Promise<void> {
   if (!r.queue) process.exitCode = 1
 }
 
+async function cmdSkill(a: Args): Promise<void> {
+  const sub = a._[1] ?? 'status'
+  const root = findPluginRoot(dirname(fileURLToPath(import.meta.url)))
+  if (!root) die('cannot find the plugin folder this opbs belongs to')
+  const bundled = bundledSkillDir(root)
+  const json = bool(a, 'json')
+  const line = (s: SkillStatus) => {
+    const what = {
+      'not-installed': 'not installed',
+      current: `installed, current (${s.installed ?? '?'})`,
+      outdated: `installed ${s.installed ?? '?'}; ${s.bundled ?? '?'} available (updates when the plugin starts, or opbs skill install)`,
+      modified: `installed ${s.installed ?? '?'}, edited since: left alone`,
+      foreign: 'a skill of that name not installed by the toolkit: left alone'
+    }[s.state]
+    return `${s.label.padEnd(12)} ${what}${s.agentPresent ? '' : ' (agent not found on this machine)'}\n${' '.repeat(13)}${s.dir}`
+  }
+  try {
+    if (sub === 'status') {
+      const st = skillTargets().map((t) => skillStatus(bundled, t))
+      return print(st, json, () => st.map(line).join('\n'))
+    }
+    if (sub === 'install' || sub === 'uninstall') {
+      const targets = chooseTargets(str(a, 'agent'))
+      const st = targets.map((t) => (sub === 'install' ? installSkill(bundled, t, { force: bool(a, 'force') }) : uninstallSkill(bundled, t, { force: bool(a, 'force') })))
+      return print(st, json, () => st.map(line).join('\n') + (sub === 'install' ? '\nNew agent sessions pick it up; a running session may need a restart.' : ''))
+    }
+  } catch (err) {
+    if (err instanceof SkillError) die(err.message)
+    throw err
+  }
+  throw new UsageError('opbs skill [status | install | uninstall] [--agent claude|codex|all] [--force]')
+}
+
 async function cmdFolders(a: Args): Promise<void> {
   const p = resolveProfile(a)
   if (bool(a, 'refresh')) await call('refresh', { profile: p.name, account: true })
@@ -633,7 +689,14 @@ async function cmdExec(a: Args): Promise<void> {
   const p = resolveProfile(a)
   const command = a.rest.length ? a.rest.join(' ') : a._.slice(1).join(' ')
   if (!command) throw new UsageError('opbs exec [--profile P] -- <remote command>')
-  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, command, in: str(a, 'in'), timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
+  let stdin: string | undefined
+  if (bool(a, 'stdin')) {
+    const buf = readFileSync(0)
+    if (buf.length > 16 * 1024 * 1024) throw new UsageError('--stdin takes at most 16 MB; copy bigger files another way')
+    if (buf.includes(0)) throw new UsageError('--stdin carries text only (this input has NUL bytes)')
+    stdin = buf.toString('utf8')
+  }
+  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, command, in: str(a, 'in'), stdin, timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
   process.stdout.write(r.stdout)
   process.stderr.write(r.stderr)
   process.exitCode = r.code ?? 1
@@ -693,13 +756,18 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
   opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
+  opbs cancel <id> [<id>...]           qdel (on the server that holds the job); stops watching it
   opbs log <id> [-n N] [-f]            live output (tee'd log) or PBS .OU when ended
   opbs watch <id> [--no-push]          get an event (typed into this agent's terminal) on start/finish
   opbs wait <id> [--timeout 4h]        block until it ends (exit 0 ok, 1 failed, 2 timeout)
   opbs events [--since 24h] [-f]       job events
   opbs folders [--refresh]               work folders (aliases), free space and quota
-  opbs exec [--in ALIAS] -- <command>    run a command on the login node over the shared connection
+  opbs exec [--in ALIAS] [--stdin] -- <command>
+                                         run a command on the login node over the shared connection
+                                         (--stdin: pipe local text in, e.g. < notes.txt -- 'cat > notes.txt')
   opbs refresh [--cluster] [--account] collect now
+  opbs skill [status|install|uninstall] [--agent claude|codex|all] [--force]
+                                         the agent skill (how to use all this) for Claude Code / Codex
 
 Global: --profile NAME (or OPBS_PROFILE), --json for machine-readable output.`
 
@@ -717,6 +785,7 @@ async function main(): Promise<void> {
     facts: cmdFacts,
     advise: cmdAdvise,
     submit: cmdSubmit,
+    cancel: cmdCancel,
     log: cmdLog,
     watch: cmdWatch,
     unwatch: cmdUnwatch,
@@ -726,6 +795,7 @@ async function main(): Promise<void> {
     exec: cmdExec,
     refresh: cmdRefresh,
     folders: cmdFolders,
+    skill: cmdSkill,
     doctor: cmdDoctor,
     version: async () => void process.stdout.write(VERSION + '\n')
   }

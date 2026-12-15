@@ -58,6 +58,7 @@ function sampleState(profiles = 1): PanelState {
     events: [],
     pendingPushes: 0,
     facts: {},
+    skill: [],
     settings: {} as PanelState['settings'],
     brokerPort: 1234
   }
@@ -301,5 +302,27 @@ test('facts tab: limits and node shapes, rule changes with an Acknowledge button
   assert.ok(!view.find({ text: /Cluster rules changed/ }), 'gone once acknowledged')
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('profiles tab: the agent skill card installs for the agents used here', async () => {
+  const skill = (state: 'not-installed' | 'current') => [
+    { agent: 'claude' as const, label: 'Claude Code', dir: '/home/alice/.claude/skills/openpbs', agentPresent: true, state, installed: state === 'current' ? '0.1.0' : null, bundled: '0.1.0' },
+    { agent: 'codex' as const, label: 'Codex', dir: '/home/alice/.codex/skills/openpbs', agentPresent: false, state: 'not-installed' as const, installed: null, bundled: '0.1.0' }
+  ]
+  let installed = false
+  const host = mockHost({
+    requests: {
+      'state.get': () => ({ ...sampleState(), skill: skill(installed ? 'current' : 'not-installed') }),
+      'skill.install': () => ((installed = true), { ...sampleState(), skill: skill('current'), skillResult: { installed: ['Claude Code'], skipped: [] } })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ label: 'OpenPBS' }, 'profiles')
+  assert.ok(view.find({ text: /not used on this machine/ }), 'Codex is not offered where it is not used')
+  await view.press({ text: 'Install for Claude Code' })
+  assert.ok(view.find({ text: /Installed for Claude Code/ }), view.summary().join('\n'))
+  assert.ok(!view.find({ text: 'Install for Claude Code' }), 'nothing left to install')
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })
