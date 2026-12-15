@@ -361,7 +361,7 @@ async function cmdProfile(a) {
     const r = await call("profiles").catch((err) => {
       if (!(err instanceof BrokerUnavailable)) throw err;
       const f = loadProfiles();
-      return { defaultProfile: f.defaultProfile, profiles: f.profiles.map((p) => ({ ...p, status: null, hasPassword: false, locked: false })) };
+      return { offline: true, defaultProfile: f.defaultProfile, profiles: f.profiles.map((p) => ({ ...p, status: null, hasPassword: false, locked: false })) };
     });
     return print(
       r,
@@ -374,7 +374,7 @@ async function cmdProfile(a) {
           p.auth ?? "password",
           `${p.user}@${p.host}${p.jumps?.length ? ` via ${formatJumps(p.jumps)}` : ""}`,
           p.projects.map((x) => x.code === p.defaultProject ? `${x.code}*` : x.code).join(",") || "-",
-          p.locked ? "LOCKED (password rejected)" : p.auth !== "key" && !p.hasPassword && p.status ? "no password" : p.status ? `${p.status.state}${p.status.message ? `: ${p.status.message}` : ""}` : "(Orca not running)"
+          "offline" in r ? "(Orca not running)" : p.locked ? "LOCKED (password rejected)" : p.auth !== "key" && !p.hasPassword ? "no password" : p.status ? `${p.status.state}${p.status.message ? `: ${p.status.message}` : ""}` : "not connected yet"
         ])
       ]) : "No profiles. Add one: opbs profile add --name hpc --host <login-host> --user <user> [--key [PATH] | --password]"
     );
@@ -439,6 +439,12 @@ async function cmdProfile(a) {
   } else if (sub === "remove") {
     await call("profile.remove", { name });
     process.stdout.write(`removed ${name} and its stored password
+`);
+  } else if (sub === "rename") {
+    const to = a._[3] ?? str(a, "to");
+    if (!to) throw new UsageError("opbs profile rename <name> <new-name>");
+    await call("profile.rename", { from: name, to });
+    process.stdout.write(`renamed ${name} to ${to} (password, snapshot and watches moved)
 `);
   } else if (sub === "default") {
     await call("profile.default", { name });
@@ -720,7 +726,7 @@ var PROFILE_ADD_USAGE = "opbs profile add --name <name> --host <login-host> --us
 var HELP = `opbs ${VERSION} \u2014 PBS Pro / OpenPBS clusters from Orca (needs the OpenPBS Toolkit plugin running in Orca)
 
   opbs doctor                          check plugin, profiles, connections
-  opbs profile list|add|set-password|test|default|remove|forget-host-key
+  opbs profile list|add|set-password|test|rename|default|remove|forget-host-key
   opbs status [--refresh] [--all]      my jobs (live + PBS history)
   opbs job <id>                        one job: state, resources, outcome, next step
   opbs queues [--refresh]              queue limits, per-user caps, backlog, free GPUs

@@ -10,6 +10,7 @@ declare module 'orca' {
     'state.get': { output: PanelState }
     'profile.save': { input: { profile: ProfileInput; password?: string }; output: PanelState }
     'profile.remove': { input: { name: string }; output: PanelState }
+    'profile.rename': { input: { from: string; to: string }; output: PanelState }
     'profile.default': { input: { name: string }; output: PanelState }
     'profile.password': { input: { name: string; password: string }; output: PanelState }
     'profile.test': { input: { name: string }; output: { ok: boolean; message: string } }

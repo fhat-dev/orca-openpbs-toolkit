@@ -151,3 +151,24 @@ test('the profile list shows each profile; adding another suggests hosts already
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
+
+test('editing a profile can rename it: rename first, then save under the new name', async () => {
+  const calls: string[] = []
+  const host = mockHost({
+    requests: {
+      'state.get': () => sampleState(1),
+      'profile.rename': (input) => (calls.push(`rename ${input.from}->${input.to}`), sampleState(1)),
+      'profile.save': (input) => (calls.push(`save ${input.profile.name}`), sampleState(1)),
+      'profile.test': () => ({ ok: true, message: 'connected' })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ label: 'OpenPBS' }, 'profiles')
+  await view.press({ text: 'Edit' })
+  await view.type({ label: 'Name' }, 'hpc-main', { replace: true })
+  await view.press({ text: 'Save' })
+  assert.deepEqual(calls, ['rename hpc->hpc-main', 'save hpc-main'])
+  assert.ok(view.find({ text: /Saved\. connected/ }), 'the password moved too, so it connects')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

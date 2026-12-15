@@ -20152,8 +20152,8 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync5, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname2, join as join4 } from "node:path";
+import { chmodSync as chmodSync2, existsSync as existsSync6, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname3, join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/core/ssh.ts
@@ -22032,6 +22032,8 @@ function parseLogRead(stdout, offsetMode = false) {
 
 // src/worker/service.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
+import { existsSync as existsSync5, renameSync as renameSync2 } from "node:fs";
+import { dirname as dirname2 } from "node:path";
 
 // src/core/events.ts
 import { randomUUID } from "node:crypto";
@@ -22553,6 +22555,52 @@ var Toolkit = class {
     this.host.changed(p.name);
     return p;
   }
+  /**
+   * Give a profile a new name and carry everything keyed by the name with it: the stored
+   * password, the snapshot and history, open watches and the default-profile choice.
+   */
+  async renameProfile(from, to) {
+    if (from === to) return this.stored(from);
+    if (!PROFILE_NAME_RE.test(to)) throw new RpcError("invalid", "profile name: lowercase letters, digits and dashes, e.g. hpc-main");
+    const f = loadProfiles();
+    const p = f.profiles.find((x) => x.name === from);
+    if (!p) throw new RpcError("no_profile", `no profile named "${from}"`, 404);
+    if (f.profiles.some((x) => x.name === to)) throw new RpcError("exists", `a profile named "${to}" already exists`);
+    clearTimeout(this.timers.get(from));
+    this.timers.delete(from);
+    await this.inflight.get(from)?.catch(() => {
+    });
+    this.pool.drop(from);
+    const secret = await this.host.getPassword(from);
+    if (secret) await this.host.setPassword(to, secret);
+    p.name = to;
+    if (f.defaultProfile === from) f.defaultProfile = to;
+    saveProfiles(f);
+    if (secret) await this.host.deletePassword(from);
+    try {
+      if (existsSync5(paths.monitorDir(from)) && !existsSync5(paths.monitorDir(to))) {
+        ensureDir(dirname2(paths.monitorDir(to)));
+        renameSync2(paths.monitorDir(from), paths.monitorDir(to));
+        const latest = readLatest(to);
+        if (latest) writeLatest({ ...latest, profile: to });
+      }
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its snapshot (${err.message}); the next poll makes a new one`);
+    }
+    const w = loadWatches();
+    let moved = 0;
+    for (const x of w.watches) if (x.profile === from) x.profile = to, moved++;
+    if (moved) saveWatches(w);
+    for (const m of [this.lastCluster, this.lastAccount]) {
+      const v = m.get(from);
+      m.delete(from);
+      if (v !== void 0) m.set(to, v);
+    }
+    this.schedule(to, 2e3);
+    this.updateStatusBar();
+    this.host.changed(null);
+    return p;
+  }
   async deleteProfile(name) {
     removeProfile(name);
     this.pool.drop(name);
@@ -22985,6 +23033,7 @@ var Toolkit = class {
       },
       "profile.save": async (b) => this.saveProfile(b.profile, b.password),
       "profile.remove": async (b) => this.deleteProfile(String(b.name)),
+      "profile.rename": async (b) => this.renameProfile(String(b.from), String(b.to)),
       "profile.default": async (b) => this.setDefaultProfile(String(b.name)),
       "profile.password": async (b) => this.setPassword(String(b.name), String(b.password ?? "")),
       "profile.forgetHostKey": async (b) => {
@@ -23042,9 +23091,9 @@ var secretKey = (profile) => `password:${profile}`;
 var toolkit = null;
 function installShims(log) {
   try {
-    const here = dirname2(fileURLToPath(import.meta.url));
+    const here = dirname3(fileURLToPath(import.meta.url));
     const cli = join4(here, "opbs.mjs");
-    if (!existsSync5(cli)) return null;
+    if (!existsSync6(cli)) return null;
     const bin2 = join4(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtime2 = process.execPath;
@@ -23061,7 +23110,7 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text, mode2) => {
-      if (existsSync5(file) && readFileSync3(file, "utf8") === text) return;
+      if (existsSync6(file) && readFileSync3(file, "utf8") === text) return;
       writeFileSync2(file, text);
       try {
         chmodSync2(file, mode2);
@@ -23152,6 +23201,10 @@ async function activate(orca) {
   });
   orca.panels.handle("profile.remove", async ({ name }) => {
     await tk.deleteProfile(name);
+    return tk.panelState();
+  });
+  orca.panels.handle("profile.rename", async ({ from, to }) => {
+    await tk.renameProfile(from, to);
     return tk.panelState();
   });
   orca.panels.handle("profile.default", async ({ name }) => {

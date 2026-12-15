@@ -388,8 +388,10 @@ function saveForm(s: PanelState): void {
     enabled: read(fEnabled)
   })
   const password = auth === 'password' ? read(fPassword) : ''
-  const hadPassword = !!s.profiles.find((p) => p.name === profile.name)?.hasPassword
+  const hadPassword = !!s.profiles.find((p) => p.name === (ed ?? profile.name))?.hasPassword
   void act('Saving…', async () => {
+    // A new name first: the password, snapshot and watches move with it, then the edit applies.
+    if (ed && profile.name !== ed) await plugin.request('profile.rename', { from: ed, to: profile.name })
     const st = await plugin.request('profile.save', clean({ profile: profile as never, password: password || undefined }))
     set(fPassword, '')
     set(profileSel, profile.name)
@@ -473,7 +475,7 @@ function ProfileForm({ s }: { s: PanelState }) {
     <Stack gap="sm">
       <Heading level={3}>{ed ? `Edit ${ed}` : 'Add a profile'}</Heading>
       <Field label="Name" description="Lowercase letters, digits and dashes. Agents pick a profile with --profile NAME.">
-        <Input label="Name" labelHidden placeholder="hpc" value={read(fName)} onChange={(v) => set(fName, v)} disabled={!!ed} />
+        <Input label="Name" labelHidden placeholder="hpc" value={read(fName)} onChange={(v) => set(fName, v)} />
       </Field>
       <Field label="Login host" description="host or host:port. A ~/.ssh/config alias works.">
         <Input label="Login host" labelHidden placeholder="login.cluster.example.org" value={read(fHost)} onChange={(v) => set(fHost, v)} />

@@ -139,6 +139,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await tk.deleteProfile(name)
     return tk.panelState()
   })
+  orca.panels.handle('profile.rename', async ({ from, to }) => {
+    await tk.renameProfile(from, to)
+    return tk.panelState()
+  })
   orca.panels.handle('profile.default', async ({ name }) => {
     await tk.setDefaultProfile(name)
     return tk.panelState()

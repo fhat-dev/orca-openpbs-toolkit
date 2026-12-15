@@ -3,7 +3,7 @@
 import type { ConnStatus, JobEvent, Profile, Snapshot, Watch } from '../core/types.ts'
 import { SshPool, SshError, forgetHostKey, loginIdentity } from '../core/ssh.ts'
 import { collect, type CollectPlan } from '../core/collect.ts'
-import { buildProfile, effectiveProfile, loadProfiles, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
+import { PROFILE_NAME_RE, buildProfile, effectiveProfile, loadProfiles, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
 import { describeDiscovered, discover } from '../core/discover.ts'
 import { injectTee, liveLogDir, liveLogPath, logReadScript, parseLogRead, type LogRead } from '../core/livelog.ts'
 import { shq } from '../core/collect.ts'
@@ -14,7 +14,9 @@ function remoteQ(path: string): string {
   return path.startsWith('$HOME/') || path === '$HOME' ? `"$HOME"${path.length > 5 ? shq(path.slice(5)) : ''}` : shq(path)
 }
 import { scratchFor } from '../core/profiles.ts'
-import { paths, readJson, writeJsonAtomic } from '../core/paths.ts'
+import { ensureDir, paths, readJson, writeJsonAtomic } from '../core/paths.ts'
+import { existsSync, renameSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { describeExit } from '../core/pbs/units.ts'
 import { addWatch, detectEvents, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, saveWatches } from '../core/events.ts'
 import { pruneHistory, readLatest, readSummary, recordHistory, writeLatest, type HistoryMode } from '../core/store.ts'
@@ -269,6 +271,54 @@ export class Toolkit {
     upsertProfile(p)
     this.schedule(p.name, 500)
     this.host.changed(p.name)
+    return p
+  }
+
+  /**
+   * Give a profile a new name and carry everything keyed by the name with it: the stored
+   * password, the snapshot and history, open watches and the default-profile choice.
+   */
+  async renameProfile(from: string, to: string): Promise<Profile> {
+    if (from === to) return this.stored(from)
+    if (!PROFILE_NAME_RE.test(to)) throw new RpcError('invalid', 'profile name: lowercase letters, digits and dashes, e.g. hpc-main')
+    const f = loadProfiles()
+    const p = f.profiles.find((x) => x.name === from)
+    if (!p) throw new RpcError('no_profile', `no profile named "${from}"`, 404)
+    if (f.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
+    // Stop polling and the connection under the old name first.
+    clearTimeout(this.timers.get(from))
+    this.timers.delete(from)
+    await this.inflight.get(from)?.catch(() => {})
+    this.pool.drop(from)
+    // The secret is bound to the account (user@host:port), not the name: move it as it is.
+    const secret = await this.host.getPassword(from)
+    if (secret) await this.host.setPassword(to, secret)
+    p.name = to
+    if (f.defaultProfile === from) f.defaultProfile = to
+    saveProfiles(f)
+    if (secret) await this.host.deletePassword(from)
+    try {
+      if (existsSync(paths.monitorDir(from)) && !existsSync(paths.monitorDir(to))) {
+        ensureDir(dirname(paths.monitorDir(to)))
+        renameSync(paths.monitorDir(from), paths.monitorDir(to))
+        const latest = readLatest(to)
+        if (latest) writeLatest({ ...latest, profile: to })
+      }
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its snapshot (${(err as Error).message}); the next poll makes a new one`)
+    }
+    const w = loadWatches()
+    let moved = 0
+    for (const x of w.watches) if (x.profile === from) (x.profile = to), moved++
+    if (moved) saveWatches(w)
+    for (const m of [this.lastCluster, this.lastAccount]) {
+      const v = m.get(from)
+      m.delete(from)
+      if (v !== undefined) m.set(to, v)
+    }
+    this.schedule(to, 2_000)
+    this.updateStatusBar()
+    this.host.changed(null)
     return p
   }
 
@@ -749,6 +799,7 @@ export class Toolkit {
       },
       'profile.save': async (b) => this.saveProfile(b.profile as ProfileInput, b.password),
       'profile.remove': async (b) => this.deleteProfile(String(b.name)),
+      'profile.rename': async (b) => this.renameProfile(String(b.from), String(b.to)),
       'profile.default': async (b) => this.setDefaultProfile(String(b.name)),
       'profile.password': async (b) => this.setPassword(String(b.name), String(b.password ?? '')),
       'profile.forgetHostKey': async (b) => {
