@@ -30,7 +30,7 @@ function sampleState(profiles = 1): PanelState {
     user: 'alice',
     auth: 'password' as const,
     pbsServers: [],
-    discovered: { at: now, pbsServers: ['pbs101', 'pbs102'], defaultPbsServer: 'pbs101', timezone: 'Europe/Berlin' },
+    discovered: { at: now, pbsServers: ['pbs101', 'pbs102'], defaultPbsServer: 'pbs101', timezone: 'Europe/Berlin', home: '/home/alice' },
     projects: [{ code: '10000001' }],
     defaultProject: '10000001',
     enabled: true,
@@ -170,5 +170,76 @@ test('editing a profile can rename it: rename first, then save under the new nam
   assert.deepEqual(calls, ['rename hpc->hpc-main', 'save hpc-main'])
   assert.ok(view.find({ text: /Saved\. connected/ }), 'the password moved too, so it connects')
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('work folders: listed with space on the card, added, made default, removed, and saved', async () => {
+  const saved: { profile: Record<string, unknown> }[] = []
+  const state = () => {
+    const st = sampleState(1)
+    Object.assign(st.profiles[0]!, {
+      folders: [
+        { alias: 'scratch', path: '/scratch/{user}' },
+        { alias: 'home', path: '$HOME' }
+      ],
+      defaultFolder: 'scratch'
+    })
+    st.profiles[0]!.discovered!.folderSuggestions = ['/scratch/alice', '/data/alice']
+    st.snapshots.hpc!.folders = [{ alias: 'scratch', path: '/scratch/alice', exists: true, usedBytes: 2 * 1024 ** 4, quotaBytes: 10 * 1024 ** 4, fsFreeBytes: 400 * 1024 ** 4 }]
+    return st
+  }
+  const host = mockHost({
+    requests: {
+      'state.get': state,
+      'profile.save': (input) => (saved.push(input as never), state()),
+      'profile.test': () => ({ ok: true, message: 'connected' })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ label: 'OpenPBS' }, 'profiles')
+  const tree = JSON.stringify(view.tree())
+  assert.ok(tree.includes('"icon":"star","title":"scratch (default)","description":"/scratch/alice · 2T/10T"'), tree.slice(0, 3000))
+  assert.ok(tree.includes('"icon":"folder","title":"home","description":"/home/alice"'), 'home resolved through discovery; no figures yet')
+  assert.ok(view.find({ label: 'Remove hpc' }), 'remove is an icon button')
+
+  await view.press({ text: 'Edit' })
+  const locations = () =>
+    Object.fromEntries(((view.find({ label: 'Job file locations' }) as unknown as { props: { items: { label: string; value: string }[] } }).props.items).map((i) => [i.label, i.value]))
+  assert.equal(locations()['Live logs'], '/scratch/alice/.opbs/live/')
+  assert.ok(view.find({ text: '/data/alice' }), 'only folders not already listed are suggested')
+  assert.equal(view.find({ text: '/scratch/alice' }) && view.findAll({ text: '/scratch/alice' }).length, 1, 'the listed scratch is not offered again')
+
+  await view.press({ text: '/data/alice' })
+  await view.press({ text: 'Add folder' })
+  assert.ok(view.find({ text: 'data' }), 'alias guessed from the path')
+  await view.type({ label: 'New folder alias' }, 'Bad Alias')
+  await view.type({ label: 'New folder path' }, '/x')
+  await view.press({ text: 'Add folder' })
+  assert.ok(view.find({ text: /lowercase letters/ }), 'bad alias explained')
+  await view.press({ label: 'Remove folder home' })
+  await view.press({ text: 'Make default' })
+  assert.equal(locations()['Job scripts'], '/data/alice/.opbs/scripts/', 'the default moved')
+  await view.toggle({ label: 'Only run jobs in these folders' })
+  await view.press({ text: 'Save' })
+  assert.deepEqual(saved[0]!.profile.folders, [
+    { alias: 'scratch', path: '/scratch/{user}' },
+    { alias: 'data', path: '/data/alice' }
+  ])
+  assert.equal(saved[0]!.profile.defaultFolder, 'data')
+  assert.equal(saved[0]!.profile.restrictFolders, false)
+  await view.unmount()
+})
+
+test('a new profile leaves its folders to the first connect', async () => {
+  const saved: { profile: Record<string, unknown> }[] = []
+  const host = mockHost({ requests: { 'state.get': () => sampleState(0), 'profile.save': (i) => (saved.push(i as never), sampleState(1)), 'profile.test': () => ({ ok: true, message: 'ok' }) } })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Add profile' })
+  assert.ok(view.find({ text: /added when the profile first connects/ }))
+  await view.type({ label: 'Name' }, 'x')
+  await view.type({ label: 'Login host' }, 'h')
+  await view.type({ label: 'Username' }, 'u')
+  await view.press({ text: 'Add profile' })
+  assert.equal(saved[0]!.profile.folders, undefined)
   await view.unmount()
 })

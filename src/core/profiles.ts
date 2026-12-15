@@ -1,5 +1,5 @@
 // HPC profiles: one login on one cluster. Non-secret; the password lives in Orca's secrets.
-import type { AuthMethod, Profile, ProfilesFile } from './types.ts'
+import type { AuthMethod, Profile, ProfilesFile, WorkFolder } from './types.ts'
 import { paths, readJson, writeJsonAtomic } from './paths.ts'
 
 export const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
@@ -38,6 +38,10 @@ export interface ProfileInput {
   sshConfig?: boolean
   /** '' clears it. */
   scratch?: string
+  /** [] means none (no restriction possible); undefined keeps what is there. */
+  folders?: WorkFolder[]
+  defaultFolder?: string
+  restrictFolders?: boolean
   pbsBin?: string
   timezone?: string
   enabled?: boolean
@@ -48,6 +52,14 @@ const SAFE_SCRATCH = /^(\/|\$HOME\/)[A-Za-z0-9._\/{}+-]*$/
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/
 const SAFE_HOST = /^[A-Za-z0-9._:-]+$/
 const SAFE_ZONE = /^[A-Za-z0-9_+\/-]+$/
+export const FOLDER_ALIAS_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
+const SAFE_FOLDER = /^(\/|\$HOME(\/|$))[A-Za-z0-9._\/{}+-]*$/
+
+/** Throws unless `path` is absolute (or $HOME/...), quoting-free, and has no `..` segment. */
+export function checkFolderPath(path: string, what = 'folder'): void {
+  if (!SAFE_FOLDER.test(path)) throw new Error(`${what} "${path}" must be an absolute path (or $HOME/...) of letters, digits and ._/{}+-`)
+  if (path.split('/').some((seg) => seg === '..')) throw new Error(`${what} "${path}" must not contain ".."`)
+}
 
 /**
  * Build a profile from the input and the profile it edits: an edit changes only what it names,
@@ -77,6 +89,16 @@ export function buildProfile(input: ProfileInput, existing?: Profile): Profile {
   if (pbsBin && !SAFE_ABS_PATH.test(pbsBin)) throw new Error(`PBS bin "${pbsBin}" must be an absolute path of letters, digits and ._/+-`)
   const scratch = edit(input.scratch, existing?.scratch)
   if (scratch && !SAFE_SCRATCH.test(scratch)) throw new Error(`scratch "${scratch}" must be an absolute path (or $HOME/...) of letters, digits and ._/{}+-`)
+  const folders = (input.folders ?? existing?.folders)?.map((f) => ({ alias: f.alias.trim(), path: f.path.trim().replace(/(.)\/+$/, '$1') }))
+  const seen = new Set<string>()
+  for (const f of folders ?? []) {
+    if (!FOLDER_ALIAS_RE.test(f.alias)) throw new Error(`folder alias "${f.alias}": lowercase letters, digits, "-" and "_", e.g. scratch`)
+    if (seen.has(f.alias)) throw new Error(`folder alias "${f.alias}" is used twice`)
+    seen.add(f.alias)
+    checkFolderPath(f.path, `folder ${f.alias}`)
+  }
+  const wantedFolder = input.defaultFolder ?? existing?.defaultFolder
+  const defaultFolder = folders?.some((f) => f.alias === wantedFolder) ? wantedFolder : folders?.[0]?.alias
   const timezone = edit(input.timezone, existing?.timezone)
   if (timezone && (!SAFE_ZONE.test(timezone) || !validZone(timezone))) throw new Error(`time zone "${timezone}" is not an IANA zone name (e.g. Europe/Berlin)`)
   const projects = input.projects ?? existing?.projects ?? []
@@ -97,6 +119,9 @@ export function buildProfile(input: ProfileInput, existing?: Profile): Profile {
       pbsServers,
       pbsBin,
       scratch,
+      folders,
+      defaultFolder,
+      restrictFolders: input.restrictFolders ?? existing?.restrictFolders,
       projects,
       defaultProject,
       jumps: input.jumps === undefined ? existing?.jumps : input.jumps,
@@ -152,6 +177,78 @@ export function removeProfile(name: string): ProfilesFile {
   return f
 }
 
+/** `{user}` -> the username; `$HOME` stays for the remote shell to expand. */
+export function expandFolder(p: Pick<Profile, 'user'>, path: string): string {
+  return path.replace(/\{user\}/g, p.user)
+}
+
+export function defaultFolder(p: Profile): WorkFolder | null {
+  return p.folders?.find((f) => f.alias === p.defaultFolder) ?? p.folders?.[0] ?? null
+}
+
+/** The default work folder (where .opbs lives and qsub runs by default), else the older `scratch`. */
 export function scratchFor(p: Profile): string | null {
-  return p.scratch ? p.scratch.replace('{user}', p.user) : null
+  const f = defaultFolder(p)
+  const path = f?.path ?? p.scratch
+  return path ? expandFolder(p, path) : null
+}
+
+/**
+ * `alias` or `alias/sub/dir` -> an absolute (or $HOME/...) path; anything starting with / or
+ * $HOME is taken as a path. Throws with the list of aliases when the alias is unknown.
+ */
+export function resolveIn(p: Profile, spec: string): string {
+  const s = spec.trim()
+  if (s.startsWith('/') || s.startsWith('$HOME')) {
+    checkFolderPath(s, 'directory')
+    return s.replace(/(.)\/+$/, '$1')
+  }
+  const [alias, ...rest] = s.split('/')
+  const f = p.folders?.find((x) => x.alias === alias)
+  if (!f) {
+    const have = (p.folders ?? []).map((x) => x.alias).join(', ') || 'none'
+    throw new Error(`no work folder "${alias}" on profile ${p.name} (have: ${have}; see opbs folders)`)
+  }
+  const sub = rest.filter(Boolean).join('/')
+  const out = expandFolder(p, f.path) + (sub ? `/${sub}` : '')
+  checkFolderPath(out, 'directory')
+  return out
+}
+
+/** Paths compared with $HOME replaced by the real home when known. */
+function canonical(path: string, home: string | undefined): string {
+  const p = home ? path.replace(/^\$HOME(?=\/|$)/, home) : path
+  return p.replace(/\/+/g, '/').replace(/(.)\/$/, '$1')
+}
+
+/**
+ * The work folder containing `dir`, or null. With no folders configured nothing can be
+ * restricted, so everything is allowed (and reported as such by `folderFor` returning null).
+ */
+export function folderFor(p: Profile, dir: string): WorkFolder | null {
+  const home = p.discovered?.home
+  const d = canonical(dir, home)
+  for (const f of p.folders ?? []) {
+    const root = canonical(expandFolder(p, f.path), home)
+    if (d === root || d.startsWith(root === '/' ? '/' : `${root}/`)) return f
+  }
+  return null
+}
+
+/** Does the profile let jobs run in `dir`? */
+export function folderAllowed(p: Profile, dir: string): boolean {
+  if (p.restrictFolders === false || !p.folders?.length) return true
+  return folderFor(p, dir) !== null
+}
+
+/**
+ * Folders to start a profile with, from what discovery found: a scratch-like folder (the
+ * default, since home directories usually have small quotas) and home.
+ */
+export function suggestedFolders(found: string[] | undefined, home: string | undefined): { folders: WorkFolder[]; defaultFolder?: string } {
+  const out: WorkFolder[] = []
+  const scratch = (found ?? []).find((d) => d !== home && /scratch|work|data/i.test(d))
+  if (scratch) out.push({ alias: 'scratch', path: scratch })
+  out.push({ alias: 'home', path: '$HOME' })
+  return { folders: out, defaultFolder: out[0]!.alias }
 }

@@ -195,3 +195,19 @@ test('a server that hangs up before the SSH handshake fails fast and does not lo
   assert.equal((await tk.test('hangup')).ok, false)
   tk.stop()
 })
+
+test('Test retries now instead of waiting out the reconnect backoff', async () => {
+  const { tk } = makeToolkit()
+  // Nothing listens on this port: the first connect fails and starts a backoff.
+  const dead = await new Promise<number>((r) => {
+    const s = createServer().listen(0, '127.0.0.1', () => {
+      const port = (s.address() as { port: number }).port
+      s.close(() => r(port))
+    })
+  })
+  await tk.saveProfile(prof('down', dead), 'pw')
+  const first = await tk.test('down')
+  assert.equal(first.ok, false)
+  const again = await tk.test('down')
+  assert.doesNotMatch(again.message, /next attempt after/, 'a second Test really tries again')
+})

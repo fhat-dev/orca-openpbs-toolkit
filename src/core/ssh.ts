@@ -196,6 +196,8 @@ export class Connection {
   private active = 0
   private queue: Waiter[] = []
   private backoffUntil = 0
+  /** The current backoff only spares the network or a key (no password was involved): Test may skip it. */
+  private skippableBackoff = false
   private failures = 0
   /** Set when the pool replaces or drops this object: an in-flight login must not finish. */
   private disposed = false
@@ -394,6 +396,7 @@ export class Connection {
       if (this.disposed) throw raw
       if (hostKeyProblem) {
         this.backoffUntil = Number.MAX_SAFE_INTEGER
+        this.skippableBackoff = false
         this.setState('error', hostKeyProblem)
         throw new SshError('host_key_changed', hostKeyProblem)
       }
@@ -410,6 +413,7 @@ export class Connection {
               : `no key was accepted for ${p.user}@${p.host} (${keys ? keyReport(keys) : 'no keys'})`
         this.failures++
         this.backoffUntil = Date.now() + 5 * 60_000
+        this.skippableBackoff = true
         this.setState('error', why)
         throw new SshError('auth_failed', `${p.name}: ${why}`)
       }
@@ -427,6 +431,7 @@ export class Connection {
             ? 'the cluster asked for something other than a password (a one-time code?); nothing was sent'
             : `the cluster offered no password login (methods: ${auth.offered.join(', ') || 'none'}); nothing was sent`
         this.backoffUntil = Date.now() + 30 * 60_000
+        this.skippableBackoff = false
         this.setState('error', why)
         throw new SshError('auth_unsupported', `${p.name}: ${why}`)
       }
@@ -435,12 +440,14 @@ export class Connection {
         // as a failure. Wait long enough that this can never become a burst of attempts.
         this.failures++
         this.backoffUntil = Date.now() + 15 * 60_000
+        this.skippableBackoff = false
         this.setState('error', `connection lost after the password was sent (${err.message}); next try in 15 min`)
         throw err
       }
       // Offline or asleep is the common case: retry soon (30 s, 1, 2, then every 5 min).
       this.failures++
       this.backoffUntil = Date.now() + Math.min(30_000 * 2 ** (this.failures - 1), 5 * 60_000)
+      this.skippableBackoff = true
       this.setState('error', err.message)
       throw err
     }
@@ -491,6 +498,17 @@ export class Connection {
     }
     jc.on('error', () => {})
     return jc
+  }
+
+  /**
+   * The person asked to try now (Test): forget a backoff that only spares the network or a
+   * key. Never one that guards a password (sent without an answer, or taken and then a second
+   * factor asked), a lock, or a changed host key.
+   */
+  retryNow(): void {
+    if (!this.skippableBackoff) return
+    this.failures = 0
+    this.backoffUntil = 0
   }
 
   /** After sleep or a network change: drop possibly dead sockets and retry right away. */

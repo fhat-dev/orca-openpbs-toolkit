@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto'
 function remoteQ(path: string): string {
   return path.startsWith('$HOME/') || path === '$HOME' ? `"$HOME"${path.length > 5 ? shq(path.slice(5)) : ''}` : shq(path)
 }
-import { scratchFor } from '../core/profiles.ts'
+import { folderAllowed, folderFor, resolveIn, scratchFor, suggestedFolders } from '../core/profiles.ts'
 import { ensureDir, paths, readJson, writeJsonAtomic } from '../core/paths.ts'
 import { existsSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -55,8 +55,10 @@ export interface SubmitRequest {
   script?: string
   remotePath?: string
   name?: string
-  /** Directory qsub runs in (PBS_O_WORKDIR). Default: the remote script's directory, else scratch. */
+  /** Directory qsub runs in (PBS_O_WORKDIR). Default: the remote script's directory, else the default work folder. */
   workdir?: string
+  /** A work folder alias, optionally with a sub-path (`proj-md/run42`); created if missing. Wins over workdir. */
+  in?: string
   qsubArgs?: string[]
   project?: string
   /** Insert the live-log tee preamble (default true). */
@@ -73,6 +75,8 @@ export interface SubmitResult {
   stderr: string
   remoteScript: string
   workdir: string | null
+  /** The work folder alias `workdir` is in, if any. */
+  folder: string | null
   project: string | null
   tee: { injected: boolean; reason?: string; warning?: string }
   liveLog: string | null
@@ -389,7 +393,9 @@ export class Toolkit {
     const p = this.profile(name)
     let who: string
     try {
-      const r = await this.pool.get(p).exec('echo "$(whoami)@$(hostname)"', { timeoutMs: 30_000 })
+      const conn = this.pool.get(p)
+      conn.retryNow()
+      const r = await conn.exec('echo "$(whoami)@$(hostname)"', { timeoutMs: 30_000 })
       if (r.code !== 0) return { ok: false, message: r.stderr.trim() || `exit ${r.code}` }
       who = r.stdout.trim()
     } catch (err) {
@@ -417,6 +423,8 @@ export class Toolkit {
     const cur = f.profiles.find((x) => x.name === name)
     if (cur && cur.host === p.host && (cur.port ?? 22) === (p.port ?? 22)) {
       cur.discovered = d
+      // A profile that never had work folders starts with what the cluster offers.
+      if (cur.folders === undefined && !cur.scratch) Object.assign(cur, suggestedFolders(d.folderSuggestions, d.home))
       saveProfiles(f)
       this.host.changed(name)
     }
@@ -468,7 +476,12 @@ export class Toolkit {
   private async doRefresh(name: string, force: Partial<CollectPlan>): Promise<Snapshot> {
     // First contact (or the host changed): learn the PBS setup before collecting.
     const st = this.stored(name)
-    if (!st.discovered && !st.pbsServers.length) await this.discoverFor(name)
+    // Also when an older discovery predates work folders, so the profile gets its folders.
+    if ((!st.discovered && !st.pbsServers.length) || (st.discovered && st.discovered.folderSuggestions === undefined && st.folders === undefined)) {
+      await this.discoverFor(name).catch((err) => {
+        if (!st.discovered) throw err
+      })
+    }
     const p = this.profile(name)
     if (!p.pbsServers.length) throw new RpcError('no_servers', `${name}: no PBS server known; press Test on the profile, or set PBS servers`)
     const s = this.settings
@@ -524,7 +537,20 @@ export class Toolkit {
       baseName = b.remotePath.split('/').pop() || baseName
     }
     if (!script?.trim()) throw new RpcError('invalid', 'empty script')
+    let makeDir = false
+    if (b.in) {
+      try {
+        workdir = resolveIn(p, b.in)
+      } catch (err) {
+        throw new RpcError('invalid', (err as Error).message)
+      }
+      makeDir = true
+    }
     workdir ??= scratch ?? undefined
+    if (workdir && !folderAllowed(p, workdir)) {
+      const list = (p.folders ?? []).map((f) => `${f.alias} (${f.path})`).join(', ')
+      throw new RpcError('folder_not_allowed', `${workdir} is not inside a work folder of profile ${p.name}. Use --in <alias>[/subdir] with one of: ${list}. (Add the folder to the profile, or turn off "Only run jobs in these folders".)`)
+    }
     let tee: SubmitResult['tee'] = { injected: false, reason: 'disabled (--no-tee)' }
     // A shell chosen on the qsub command line wins over the script's own.
     const sIdx = (b.qsubArgs ?? []).indexOf('-S')
@@ -550,15 +576,15 @@ export class Toolkit {
     const tmpQ = remoteQ(`${remoteScript}.part`)
     const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 60_000 })
     if (up.code !== 0) throw new RpcError('upload_failed', `could not write ${remoteScript}: ${up.stderr.trim()}`)
-    const qsub = `${workdir ? `cd -- ${remoteQ(workdir)} && ` : ''}${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qsub`)} ${args.map(shq).join(' ')} ${fileQ}`
+    const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ''}cd -- ${remoteQ(workdir)} && ` : ''}${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qsub`)} ${args.map(shq).join(' ')} ${fileQ}`
     const r = await conn.exec(qsub, { timeoutMs: 120_000 })
     const jobId = r.stdout.trim().split('\n').pop()?.trim() ?? ''
     if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
-      return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, project: project ?? null, tee, liveLog: null, watch: null }
+      return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null }
     }
     const watch = b.watch === false ? null : addWatch({ jobId, profile: p.name, ...(b.watch ?? {}) })
     this.schedule(p.name, 10_000)
-    return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch }
+    return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch }
   }
 
   // ------------------------------------------------------------ events
@@ -812,7 +838,17 @@ export class Toolkit {
       exec: async (b) => {
         const p = this.profile(b.profile)
         if (typeof b.command !== 'string' || !b.command) throw new RpcError('invalid', 'command is required')
-        return this.pool.get(p).exec(b.command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 120_000, 3_600_000), maxBytes: 32 * 1024 * 1024 })
+        let command = b.command as string
+        if (b.in) {
+          let dir: string
+          try {
+            dir = resolveIn(p, String(b.in))
+          } catch (err) {
+            throw new RpcError('invalid', (err as Error).message)
+          }
+          command = `cd -- ${remoteQ(dir)} && ${command}`
+        }
+        return this.pool.get(p).exec(command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 120_000, 3_600_000), maxBytes: 32 * 1024 * 1024 })
       },
       refresh: async (b) => {
         const snap = await this.refresh(this.profile(b.profile).name, { cluster: !!b.cluster || undefined, account: !!b.account || undefined })

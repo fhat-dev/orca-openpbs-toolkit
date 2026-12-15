@@ -16,6 +16,12 @@ Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents wor
   where `qstat` lives (login `PATH` or `/etc/pbs.conf`), which PBS server it talks to and which
   peer servers its routing queues send jobs to, the time zone PBS prints times in, and your
   login shell. You can override any of these on the profile.
+- **Work folders** — each profile has named folders where jobs may run (`scratch`, `home`,
+  `proj-md`, ...), filled in from what the cluster offers on first connect. Agents pick one by
+  alias (`opbs submit job.pbs --in proj-md/run42`); by default a job may only run inside these
+  folders, so nothing lands in a small home directory by accident. The default folder is where
+  `qsub` runs when a job names none, and holds the toolkit's `.opbs/scripts` and `.opbs/live`.
+  Free space and quota per folder are collected with the account info.
 - **Monitor** — background polling of your jobs (merged across PBS servers), queues, node
   pools and reservations. A sidebar panel and a status-bar item, plus optional history.
 - **Job events instead of polling** — `opbs submit`/`opbs watch` register the calling agent;
@@ -55,7 +61,8 @@ opbs doctor                                   # plugin, profiles, connections
 opbs profile add --name hpc --host login.hpc.example.org --user me --key
 opbs status                                   # my jobs, live + PBS history
 opbs queues --refresh                         # limits, per-user caps, backlog, free GPUs
-opbs submit train.pbs --cwd /scratch/me/proj  # upload, tee, qsub, watch
+opbs folders --refresh                        # work folders, free space and quota
+opbs submit train.pbs --in scratch/run1       # upload, tee, qsub in that folder, watch
 opbs log 1234567.pbs1 -f                      # live output
 opbs wait 1234567.pbs1                        # exit 0 ok, 1 failed, 2 timeout
 opbs job 1234567.pbs1                         # scheduler outcome, resources, next step

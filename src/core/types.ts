@@ -32,8 +32,20 @@ export interface Discovered {
   timezone?: string
   /** The account's login shell ($SHELL); PBS runs a script without a shebang in it. */
   loginShell?: string
+  /** Folders that exist for this user and look like work space ($HOME, $SCRATCH, /scratch/...). */
+  folderSuggestions?: string[]
+  /** The account's home directory on the cluster, to show where job files go. */
+  home?: string
   /** Problems worth showing (e.g. time zone not found, fell back to UTC). */
   notes?: string[]
+}
+
+/** A folder on the cluster that jobs may run in, under a short name agents use (`--in scratch`). */
+export interface WorkFolder {
+  /** Lowercase letters, digits, `-` and `_`: `scratch`, `proj-md`. */
+  alias: string
+  /** Absolute, or `$HOME/...`; `{user}` becomes the username. */
+  path: string
 }
 
 /** How the toolkit logs in to the cluster. Jump hosts always use keys or the agent. */
@@ -56,8 +68,17 @@ export interface Profile {
   defaultPbsServer?: string
   /** Set by the user; else discovered; else /opt/pbs/bin. */
   pbsBin?: string
-  /** Work root for uploaded scripts and live logs, `{user}` is replaced. Default: $HOME. */
+  /** Older single work root; `folders` replaces it and wins when set. */
   scratch?: string
+  /**
+   * Where jobs may run, by alias. Unset: filled in from discovery on first connect. The default
+   * folder holds the toolkit's own files (.opbs/scripts, .opbs/live) and is where qsub runs
+   * when a job names no folder.
+   */
+  folders?: WorkFolder[]
+  defaultFolder?: string
+  /** Refuse to submit from a directory outside `folders` (default true). */
+  restrictFolders?: boolean
   projects: ProjectCode[]
   defaultProject?: string
   /** Jump hosts in order (ProxyJump a,b). Empty: whatever ~/.ssh/config says for `host`. */
@@ -265,6 +286,22 @@ export interface Project {
   gpuSu?: number | null
 }
 
+/** Space for one work folder: its file system, and the user's quota there when the site has one. */
+export interface FolderUsage {
+  alias: string
+  path: string
+  exists: boolean
+  /** Mount point and file system (`df`). */
+  mount?: string | null
+  fsSizeBytes?: number | null
+  fsFreeBytes?: number | null
+  usedBytes?: number | null
+  quotaBytes?: number | null
+  limitBytes?: number | null
+  filesUsed?: number | null
+  filesQuota?: number | null
+}
+
 export interface Quota {
   name: string
   path: string
@@ -300,6 +337,8 @@ export interface Snapshot {
   /** Only collected every `accountEveryMinutes`; carried over between polls. */
   projects?: Project[]
   quotas?: Quota[]
+  /** Free space and quota per work folder (collected with the account info). */
+  folders?: FolderUsage[]
   accountCollectedAt?: Millis | null
 }
 

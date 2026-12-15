@@ -14,6 +14,8 @@ import {
   IconButton,
   Input,
   KeyValue,
+  List,
+  ListItem,
   plugin,
   RadioGroup,
   read,
@@ -30,7 +32,7 @@ import {
   type PanelContext
 } from 'orca'
 import type { PanelState } from './protocol.ts'
-import type { Job, Profile, Snapshot } from '../core/types.ts'
+import type { FolderUsage, Job, Profile, Snapshot, WorkFolder } from '../core/types.ts'
 import { describeExit, formatWalltime } from '../core/pbs/units.ts'
 
 type LogView = { jobId: string; source: string; path: string | null; text: string; state: string | null }
@@ -55,7 +57,11 @@ const fPassword = atom('')
 const fProjects = atom('')
 const fJump = atom('')
 const fJumpKey = atom('')
-const fScratch = atom('')
+const fFolders = atom<WorkFolder[]>([])
+const fDefaultFolder = atom('')
+const fRestrict = atom(true)
+const fNewAlias = atom('')
+const fNewPath = atom('')
 const fEnabled = atom(true)
 const fSshConfig = atom(true)
 const editing = atom<string | null>(null)
@@ -329,7 +335,13 @@ function fillForm(p?: Profile): void {
   set(fJump, jumpText(p?.jumps))
   set(fJumpKey, p?.jumps?.find((j) => j.keyPath)?.keyPath ?? '')
   set(loadedJump, { text: jumpText(p?.jumps), key: p?.jumps?.find((j) => j.keyPath)?.keyPath ?? '' })
-  set(fScratch, p?.scratch ?? '')
+  // An older single folder shows as one work folder, so saving converts it.
+  const folders = p?.folders ?? (p?.scratch ? [{ alias: 'work', path: p.scratch }] : [])
+  set(fFolders, folders)
+  set(fDefaultFolder, p?.defaultFolder ?? folders[0]?.alias ?? '')
+  set(fRestrict, p?.restrictFolders ?? true)
+  set(fNewAlias, '')
+  set(fNewPath, '')
   set(fSshConfig, p?.sshConfig ?? true)
   set(fPassword, '')
   set(fEnabled, p?.enabled ?? true)
@@ -384,7 +396,10 @@ function saveForm(s: PanelState): void {
     defaultProject: projects[0]?.code,
     jumps,
     sshConfig: read(fSshConfig),
-    scratch: read(fScratch).trim(),
+    // Never configured and left empty: let the first connect fill them in.
+    folders: read(fFolders).length || (ed && s.profiles.find((p) => p.name === ed)?.folders !== undefined) ? read(fFolders) : undefined,
+    defaultFolder: read(fDefaultFolder) || undefined,
+    restrictFolders: read(fRestrict),
     enabled: read(fEnabled)
   })
   const password = auth === 'password' ? read(fPassword) : ''
@@ -425,115 +440,275 @@ function hostSuggestions(s: PanelState, typed: string): { host: string; user: st
 
 function ProfileCard({ p, s }: { p: PanelState['profiles'][number]; s: PanelState }) {
   const d = p.discovered
-  const facts = [
-    p.auth === 'key' ? 'SSH key' : 'password',
-    p.jumps?.length ? `via ${jumpText(p.jumps)}` : null,
-    p.projects.length ? `projects ${p.projects.map((x) => x.code).join(', ')}` : null
-  ].filter(Boolean)
+  const isDefault = p.name === s.defaultProfile
+  const servers = p.pbsServers.length ? p.pbsServers : (d?.pbsServers ?? [])
+  const zone = p.timezone ?? d?.timezone
+  const usage = s.snapshots[p.name]?.folders ?? []
+  const def = p.defaultFolder ?? p.folders?.[0]?.alias
+  // A healthy connection's route is already said by "via ..."; show the message only when it matters.
+  const message = p.status.message && p.status.state !== 'connected' ? p.status.message : null
   return (
-    <Card title={`${p.name}${p.name === s.defaultProfile ? ' (default)' : ''}`} description={`${p.user}@${p.host}${p.port && p.port !== 22 ? `:${p.port}` : ''}`}>
-      <Stack gap="xs">
-        <Row gap="xs" align="center" wrap>
+    <Card>
+      <Stack gap="sm">
+        <Row justify="between" align="center" gap="xs">
+          <Row gap="xs" align="center">
+            <Text weight="semibold">{p.name}</Text>
+            {isDefault ? <Badge tone="accent">default</Badge> : null}
+          </Row>
           {connBadge(p)}
-          <Text muted size="sm">{facts.join(' · ')}</Text>
         </Row>
-        {d ? (
-          <Text muted size="sm">
-            PBS {(p.pbsServers.length ? p.pbsServers : d.pbsServers).join(', ')}
-            {d.timezone || p.timezone ? ` · ${p.timezone ?? d.timezone}` : ''}
-          </Text>
-        ) : null}
+        <Text muted size="sm">{`${p.user}@${p.host}${p.port && p.port !== 22 ? `:${p.port}` : ''}${p.jumps?.length ? ` via ${jumpText(p.jumps)}` : ''}`}</Text>
+        {message ? <Text size="sm" tone={p.status.state === 'locked' ? 'danger' : 'warning'}>{message}</Text> : null}
+        <KeyValue
+          label={`${p.name} details`}
+          items={[
+            { label: 'Login', value: p.auth === 'key' ? 'SSH key' : 'Password' },
+            { label: 'PBS', value: servers.length ? `${servers.join(', ')}${zone ? ` · ${zone}` : ''}` : 'found on first connect' },
+            ...(p.projects.length ? [{ label: 'Projects', value: p.projects.map((x) => x.code).join(', ') }] : [])
+          ]}
+        />
+        {p.folders?.length ? (
+          <List label={`${p.name} work folders`}>
+            {p.folders.map((f) => {
+              const fig = shortUsage(usage.find((x) => x.alias === f.alias))
+              return (
+                <ListItem
+                  icon={f.alias === def ? 'star' : 'folder'}
+                  title={`${f.alias}${f.alias === def ? ' (default)' : ''}`}
+                  description={`${jobFiles(f.path, p.user, d?.home).base}${fig ? ` · ${fig}` : ''}`}
+                />
+              )
+            })}
+          </List>
+        ) : (
+          <Text muted size="sm">{`Job files in ${jobFiles(p.scratch ?? '', p.user, d?.home).base}/.opbs`}</Text>
+        )}
         {d?.notes?.length ? <Text size="sm" tone="warning">{d.notes.join('; ')}</Text> : null}
-        {p.status.message ? <Text size="sm" tone={p.status.state === 'locked' ? 'danger' : 'warning'}>{p.status.message}</Text> : null}
-        <Row gap="xs" wrap>
-          <Button size="sm" variant="outline" onPress={() => openForm(p)}>
-            Edit
-          </Button>
-          <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
-            Test
-          </Button>
-          {p.name !== s.defaultProfile ? (
-            <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name }))}>
-              Make default
+        <Row justify="between" align="center">
+          <Row gap="xs">
+            <Button size="sm" variant="outline" onPress={() => openForm(p)}>
+              Edit
             </Button>
-          ) : null}
-          <Button size="sm" variant="ghost" tone="danger" onPress={() => void act('Removing…', () => plugin.request('profile.remove', { name: p.name }))}>
-            Remove
-          </Button>
+            <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
+              Test
+            </Button>
+            {!isDefault ? (
+              <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name }))}>
+                Make default
+              </Button>
+            ) : null}
+          </Row>
+          <IconButton icon="delete" label={`Remove ${p.name}`} tone="danger" variant="ghost" size="sm" onPress={() => void act('Removing…', () => plugin.request('profile.remove', { name: p.name }))} />
         </Row>
       </Stack>
     </Card>
   )
 }
 
+/**
+ * Where `opbs submit` puts things for this profile, as the person will find them on the
+ * cluster: the folder (or home), then its .opbs/scripts and .opbs/live. `home` comes from
+ * discovery; before the first connect it shows as ~.
+ */
+function jobFiles(folder: string, user: string, home: string | undefined): { base: string; scripts: string; logs: string } {
+  const h = home ?? '~'
+  const f = folder.trim().replace(/\{user\}/g, user.trim() || '{user}').replace(/^\$HOME(?=\/|$)/, h)
+  const base = (f || h).replace(/\/+$/, '') || '/'
+  return { base, scripts: `${base}/.opbs/scripts/`, logs: `${base}/.opbs/live/` }
+}
+
+const ALIAS_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
+
+/** `/scratch/users/x/alice` -> `scratch`, made unique among the folders. */
+function guessAlias(path: string, folders: WorkFolder[]): string {
+  const word = /scratch|work|data|project|home/i.exec(path)?.[0]?.toLowerCase() ?? 'work'
+  let alias = word
+  for (let i = 2; folders.some((f) => f.alias === alias); i++) alias = `${word}${i}`
+  return alias
+}
+
+function addFolder(): void {
+  const alias = read(fNewAlias).trim()
+  const path = read(fNewPath).trim().replace(/(.)\/+$/, '$1')
+  const folders = read(fFolders)
+  if (!ALIAS_RE.test(alias)) return set(error, `Folder alias "${alias}": lowercase letters, digits, "-" and "_", e.g. scratch`)
+  if (folders.some((f) => f.alias === alias)) return set(error, `There is already a folder called ${alias}`)
+  if (!/^(\/|\$HOME(\/|$))[A-Za-z0-9._\/{}+-]*$/.test(path) || path.split('/').includes('..')) return set(error, `Folder path "${path}": an absolute path (or $HOME/...) without spaces or ..`)
+  set(error, null)
+  set(fFolders, [...folders, { alias, path }])
+  if (!read(fDefaultFolder)) set(fDefaultFolder, alias)
+  set(fNewAlias, '')
+  set(fNewPath, '')
+}
+
+function removeFolder(alias: string): void {
+  const rest = read(fFolders).filter((f) => f.alias !== alias)
+  set(fFolders, rest)
+  if (read(fDefaultFolder) === alias) set(fDefaultFolder, rest[0]?.alias ?? '')
+}
+
+const size = (b: number | null | undefined) => {
+  if (b === null || b === undefined) return null
+  const u = ['B', 'K', 'M', 'G', 'T', 'P']
+  let v = b
+  let i = 0
+  while (v >= 1024 && i < u.length - 1) (v /= 1024), i++
+  return `${v >= 10 || i === 0 ? Math.round(v) : Number(v.toFixed(1))}${u[i]}`
+}
+
+/** "1.2T of 5T used · 40T free on disk" for a folder, from the last account poll. */
+function usageText(u: FolderUsage | undefined): string {
+  if (!u) return ''
+  if (!u.exists) return ' · missing on the cluster'
+  const used = u.quotaBytes ? `${size(u.usedBytes) ?? '?'} of ${size(u.quotaBytes)} used` : u.usedBytes ? `${size(u.usedBytes)} used` : null
+  const free = size(u.fsFreeBytes)
+  return [used, free ? `${free} free on disk` : null].filter(Boolean).map((x) => ` · ${x}`).join('')
+}
+
+/** One-line figure for a folder row: "77T/100T" against a quota, else "50G free". */
+function shortUsage(u: FolderUsage | undefined): string {
+  if (!u) return ''
+  if (!u.exists) return 'missing'
+  if (u.quotaBytes) return `${size(u.usedBytes) ?? '?'}/${size(u.quotaBytes)}`
+  return u.fsFreeBytes ? `${size(u.fsFreeBytes)} free` : ''
+}
+
 function ProfileForm({ s }: { s: PanelState }) {
   const ed = read(editing)
   const auth = read(fAuth)
   const suggestions = hostSuggestions(s, read(fHost))
-  const hadPassword = !!ed && !!s.profiles.find((p) => p.name === ed)?.hasPassword
+  const current = ed ? s.profiles.find((p) => p.name === ed) : undefined
+  const hadPassword = !!current?.hasPassword
+  // The discovered home only describes this host.
+  const home = current && splitHost(read(fHost)).host === current.host ? current.discovered?.home : undefined
+  const folders = read(fFolders)
+  const def = folders.find((f) => f.alias === read(fDefaultFolder)) ?? folders[0]
+  const files = jobFiles(def?.path ?? '', read(fUser), home)
+  const found = (current?.discovered?.folderSuggestions ?? []).filter((d) => !folders.some((f) => jobFiles(f.path, read(fUser), home).base === d))
+  const networkUsed = !!(read(fJump) || !read(fSshConfig))
   return (
-    <Stack gap="sm">
+    <Stack gap="md">
       <Heading level={3}>{ed ? `Edit ${ed}` : 'Add a profile'}</Heading>
-      <Field label="Name" description="Lowercase letters, digits and dashes. Agents pick a profile with --profile NAME.">
-        <Input label="Name" labelHidden placeholder="hpc" value={read(fName)} onChange={(v) => set(fName, v)} />
-      </Field>
-      <Field label="Login host" description="host or host:port. A ~/.ssh/config alias works.">
-        <Input label="Login host" labelHidden placeholder="login.cluster.example.org" value={read(fHost)} onChange={(v) => set(fHost, v)} />
-      </Field>
-      {suggestions.length ? (
-        <Row gap="xs" align="center" wrap>
-          <Text muted size="xs">Used before:</Text>
-          {suggestions.map((x) => (
-            <Button
-              size="sm"
-              variant="ghost"
-              onPress={() => {
-                set(fHost, x.host)
-                if (!read(fUser)) set(fUser, x.user)
-              }}
-            >
-              {x.host}
-            </Button>
-          ))}
-        </Row>
-      ) : null}
-      <Input label="Username" value={read(fUser)} onChange={(v) => set(fUser, v)} />
-      <RadioGroup
-        label="Log in with"
-        orientation="horizontal"
-        value={auth}
-        options={[
-          { value: 'key', label: 'SSH key' },
-          { value: 'password', label: 'Password' }
-        ]}
-        onChange={(v) => set(fAuth, v === 'password' ? 'password' : 'key')}
-      />
-      {auth === 'key' ? (
-        <Field label="Key file (optional)" description="Default: your ssh-agent, then IdentityFile from ~/.ssh/config, then ~/.ssh/id_*. A key with a passphrase must be in the agent.">
-          <Input label="Key file" labelHidden placeholder="~/.ssh/id_ed25519" value={read(fKeyPath)} onChange={(v) => set(fKeyPath, v)} />
-        </Field>
-      ) : (
-        <Field label={hadPassword ? 'New password (leave empty to keep)' : 'Password'} description="Stored in Orca's encrypted secrets (OS keychain). One login attempt per connect: if the cluster rejects it, the profile stops until you enter it again, so a wrong password cannot lock your account.">
-          <Input label="Password" labelHidden type="password" value={read(fPassword)} onChange={(v) => set(fPassword, v)} />
-        </Field>
-      )}
-      <Field label="Project codes (optional)" description="Charge codes for qsub -P, comma separated; the first is the default.">
-        <Input label="Project codes" labelHidden placeholder="e.g. 12345678, gpu-proj" value={read(fProjects)} onChange={(v) => set(fProjects, v)} />
-      </Field>
-      <Switch label="Poll in the background" checked={read(fEnabled)} onChange={(v) => set(fEnabled, v)} />
-      <Collapsible title="Advanced" description="Jump hosts, SSH config, work directory" defaultOpen={!!(read(fJump) || read(fScratch) || !read(fSshConfig))}>
+
+      <Card title="Connection" description="How to reach the cluster's login node. PBS servers, the time zone and where qstat lives are found automatically.">
+        <Stack gap="sm">
+          <Field label="Name" description="Lowercase letters, digits and dashes. Agents pick a profile with --profile NAME.">
+            <Input label="Name" labelHidden placeholder="hpc" value={read(fName)} onChange={(v) => set(fName, v)} />
+          </Field>
+          <Field label="Login host" description="host or host:port. A ~/.ssh/config alias works.">
+            <Input label="Login host" labelHidden placeholder="login.cluster.example.org" value={read(fHost)} onChange={(v) => set(fHost, v)} />
+          </Field>
+          {suggestions.length ? (
+            <Row gap="xs" align="center" wrap>
+              <Text muted size="xs">Used before:</Text>
+              {suggestions.map((x) => (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
+                    set(fHost, x.host)
+                    if (!read(fUser)) set(fUser, x.user)
+                  }}
+                >
+                  {x.host}
+                </Button>
+              ))}
+            </Row>
+          ) : null}
+          <Input label="Username" value={read(fUser)} onChange={(v) => set(fUser, v)} />
+          <RadioGroup
+            label="Log in with"
+            orientation="horizontal"
+            value={auth}
+            options={[
+              { value: 'key', label: 'SSH key' },
+              { value: 'password', label: 'Password' }
+            ]}
+            onChange={(v) => set(fAuth, v === 'password' ? 'password' : 'key')}
+          />
+          {auth === 'key' ? (
+            <Field label="Key file (optional)" description="Default: your ssh-agent, then IdentityFile from ~/.ssh/config, then ~/.ssh/id_*. A key with a passphrase must be in the agent.">
+              <Input label="Key file" labelHidden placeholder="~/.ssh/id_ed25519" value={read(fKeyPath)} onChange={(v) => set(fKeyPath, v)} />
+            </Field>
+          ) : (
+            <Field label={hadPassword ? 'New password (leave empty to keep)' : 'Password'} description="Kept in Orca's encrypted secrets (OS keychain). Tried once per connect; if the cluster rejects it, the profile stops until you enter it again, so a wrong password cannot lock your account.">
+              <Input label="Password" labelHidden type="password" value={read(fPassword)} onChange={(v) => set(fPassword, v)} />
+            </Field>
+          )}
+        </Stack>
+      </Card>
+
+      <Card title="Jobs" description="Defaults for jobs submitted with opbs submit.">
+        <Stack gap="sm">
+          <Field label="Project codes (optional)" description="Charge codes for qsub -P, comma separated; the first is the default.">
+            <Input label="Project codes" labelHidden placeholder="e.g. 12345678, gpu-proj" value={read(fProjects)} onChange={(v) => set(fProjects, v)} />
+          </Field>
+          <Field label="Work folders" description="Where jobs run on the cluster. Agents pick one by alias: opbs submit job.pbs --in scratch (or --in scratch/run42). {user} becomes your username.">
+            <Stack gap="xs">
+              {folders.length ? (
+                folders.map((f) => (
+                  <Row justify="between" align="center" gap="xs">
+                    <Stack gap="none">
+                      <Text weight="semibold" size="sm">{`${f.alias}${f.alias === def?.alias ? ' (default)' : ''}`}</Text>
+                      <Text muted size="xs">{jobFiles(f.path, read(fUser), home).base}</Text>
+                    </Stack>
+                    <Row gap="xs" align="center">
+                      {f.alias !== def?.alias ? (
+                        <Button size="sm" variant="ghost" onPress={() => set(fDefaultFolder, f.alias)}>
+                          Make default
+                        </Button>
+                      ) : null}
+                      <IconButton icon="delete" label={`Remove folder ${f.alias}`} size="sm" variant="ghost" onPress={() => removeFolder(f.alias)} />
+                    </Row>
+                  </Row>
+                ))
+              ) : (
+                <Text muted size="sm">{ed ? 'No work folders: jobs may run anywhere.' : 'None yet: the folders found on the cluster are added when the profile first connects.'}</Text>
+              )}
+              {found.length ? (
+                <Row gap="xs" align="center" wrap>
+                  <Text muted size="xs">Found on the cluster:</Text>
+                  {found.map((d) => (
+                    <Button size="sm" variant="ghost" icon="add" onPress={() => (set(fNewPath, d), read(fNewAlias) || set(fNewAlias, guessAlias(d, folders)))}>
+                      {d}
+                    </Button>
+                  ))}
+                </Row>
+              ) : null}
+              <Row gap="xs" align="end">
+                <Input label="New folder alias" placeholder="proj-md" value={read(fNewAlias)} onChange={(v) => set(fNewAlias, v)} />
+                <Input label="New folder path" placeholder="/scratch/{user}/md" value={read(fNewPath)} onChange={(v) => set(fNewPath, v)} />
+              </Row>
+              <Row>
+                <Button size="sm" icon="add" disabled={!read(fNewAlias).trim() || !read(fNewPath).trim()} onPress={addFolder}>
+                  Add folder
+                </Button>
+              </Row>
+            </Stack>
+          </Field>
+          <Switch label="Only run jobs in these folders" checked={read(fRestrict)} onChange={(v) => set(fRestrict, v)} />
+          <KeyValue
+            label="Job file locations"
+            items={[
+              { label: 'qsub runs in', value: `${files.base} (unless a job picks another folder)`, code: true },
+              { label: 'Job scripts', value: files.scripts, code: true },
+              { label: 'Live logs', value: files.logs, code: true }
+            ]}
+          />
+          <Switch label="Poll my jobs in the background" checked={read(fEnabled)} onChange={(v) => set(fEnabled, v)} />
+        </Stack>
+      </Card>
+
+      <Collapsible title="Network (optional)" description="Jump hosts and ~/.ssh/config, if the login host is not directly reachable" defaultOpen={networkUsed}>
         <Stack gap="sm">
           <Field label="Jump hosts" description="Like ProxyJump: user@host[:port], comma separated, in order. ~/.ssh/config aliases work. Keys or ssh-agent only: a password is never sent to a jump host.">
             <Input label="Jump hosts" labelHidden placeholder="me@bastion.example.org" value={read(fJump)} onChange={(v) => set(fJump, v)} />
           </Field>
           {read(fJump) ? <Input label="Jump host key file (optional)" placeholder="default: ssh-agent, then ~/.ssh/id_*" value={read(fJumpKey)} onChange={(v) => set(fJumpKey, v)} /> : null}
           <Switch label="Use ~/.ssh/config for this host (aliases, keys, ProxyJump)" checked={read(fSshConfig)} onChange={(v) => set(fSshConfig, v)} />
-          <Field label="Work directory" description="Where uploaded job scripts and live logs go on the cluster. Default: your home directory. {user} is replaced by the username.">
-            <Input label="Work directory" labelHidden placeholder="/scratch/{user}" value={read(fScratch)} onChange={(v) => set(fScratch, v)} />
-          </Field>
         </Stack>
       </Collapsible>
-      <Text muted size="xs">PBS servers, the time zone and where qstat lives are found automatically when the profile connects.</Text>
+
       <Row gap="xs">
         <Button tone="accent" onPress={() => saveForm(s)} disabled={!read(fName).trim() || !read(fHost).trim() || !read(fUser).trim()}>
           {ed ? 'Save' : 'Add profile'}
@@ -572,11 +747,38 @@ function ProfilesTab({ s }: { s: PanelState }) {
   )
 }
 
+/** Progress, errors and notes: under the tab bar, so they never push the tabs around. */
+function Feedback({ p }: { p: PanelState['profiles'][number] | undefined }) {
+  const err = read(error)
+  const b = read(busy)
+  const note = read(notice)
+  if (!b && !err && !note && p?.status.state !== 'locked') return null
+  const dismissible = (tone: 'danger' | 'neutral', text: string, clear: () => void) => (
+    <Callout tone={tone}>
+      <Row justify="between" align="start" gap="xs">
+        <Text size="sm">{text}</Text>
+        <IconButton icon="close" label="Dismiss" size="sm" variant="ghost" onPress={clear} />
+      </Row>
+    </Callout>
+  )
+  return (
+    <Stack gap="sm">
+      {b ? <Spinner label={b} /> : null}
+      {err ? dismissible('danger', err, () => set(error, null)) : null}
+      {note ? dismissible('neutral', note, () => set(notice, null)) : null}
+      {p && p.status.state === 'locked' ? (
+        <Callout tone="danger" title="Password rejected" icon="warning">
+          The cluster rejected the stored password, so nothing will retry (many clusters lock accounts after repeated failures). Set it again under Profiles.
+        </Callout>
+      ) : null}
+    </Stack>
+  )
+}
+
 export default function Panel() {
   const s = read(state)
   const err = read(error)
   const b = read(busy)
-  const note = read(notice)
   if (!s) return err ? <Callout tone="danger" title="OpenPBS worker unavailable">{err}</Callout> : <Spinner label="Loading" />
   const p = currentProfile(s)
   const snap = p ? (s.snapshots[p.name] ?? null) : null
@@ -593,26 +795,30 @@ export default function Panel() {
           {p ? <IconButton icon="refresh" label="Refresh now" disabled={!!b} onPress={() => void act('Refreshing…', () => plugin.request('refresh', { name: p.name }))} /> : null}
         </Row>
       </Row>
-      {b ? <Spinner label={b} /> : null}
-      {err ? <Callout tone="danger">{err}</Callout> : null}
-      {note ? <Callout tone="neutral">{note}</Callout> : null}
-      {p && p.status.state === 'locked' ? (
-        <Callout tone="danger" title="Password rejected" icon="warning">
-          The cluster rejected the stored password, so nothing will retry (many clusters lock accounts after repeated failures). Set it again under Profiles.
-        </Callout>
-      ) : null}
-      <Tabs label="OpenPBS" value={s.profiles.length ? read(tab) : 'profiles'} onChange={(v) => set(tab, v)}>
+      <Tabs label="OpenPBS" value={s.profiles.length ? read(tab) : 'profiles'} onChange={(v) => (set(tab, v), set(notice, null))}>
         <Tab value="jobs" label="Jobs" icon="activity" disabled={!p}>
-          {p ? <JobsTab snap={snap} profile={p.name} /> : null}
+          <Stack gap="md">
+            <Feedback p={p} />
+            {p ? <JobsTab snap={snap} profile={p.name} /> : null}
+          </Stack>
         </Tab>
         <Tab value="cluster" label="Cluster" icon="gauge" disabled={!p}>
-          <ClusterTab snap={snap} />
+          <Stack gap="md">
+            <Feedback p={p} />
+            <ClusterTab snap={snap} />
+          </Stack>
         </Tab>
         <Tab value="events" label="Events" icon="bell" disabled={!p}>
-          <EventsTab s={s} />
+          <Stack gap="md">
+            <Feedback p={p} />
+            <EventsTab s={s} />
+          </Stack>
         </Tab>
         <Tab value="profiles" label="Profiles" icon="settings">
-          <ProfilesTab s={s} />
+          <Stack gap="md">
+            <Feedback p={p} />
+            <ProfilesTab s={s} />
+          </Stack>
         </Tab>
       </Tabs>
     </Stack>

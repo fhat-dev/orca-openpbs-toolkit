@@ -10,13 +10,14 @@ import {
   parseProjects,
   parseQueues,
   parseQuota,
+  parseFolderUsage,
   parseReservations,
   parseServer,
   parseSubjobs,
   summarizePools,
   QstatParseError
 } from './pbs/parse.ts'
-import { scratchFor } from './profiles.ts'
+import { expandFolder, scratchFor } from './profiles.ts'
 
 export interface ExecResult {
   code: number | null
@@ -64,6 +65,16 @@ export function parseSections(stdout: string): Map<string, Section> {
 const at = (p: Profile, server: string) => (server === p.defaultPbsServer && p.pbsServers.length === 1 ? [] : [`@${server}`])
 const bin = (p: Profile, tool: string) => `${p.pbsBin ?? '/opt/pbs/bin'}/${tool}`
 
+/** $1 is a folder path; a leading literal $HOME is expanded here, never by a quoting layer. */
+const FOLDER_USAGE = [
+  'd=$1',
+  `case $d in '$HOME'*) d="$HOME\${d#'$HOME'}" ;; esac`,
+  '[ -d "$d" ] || { echo MISSING; exit 0; }',
+  'echo @@DF; df -Pk "$d" 2>/dev/null | tail -n 1',
+  'if command -v lfs >/dev/null 2>&1; then echo @@LFS; lfs quota -h -u "$(id -un)" "$d" 2>&1; fi',
+  'true'
+].join('\n')
+
 export interface CollectPlan {
   jobs: boolean
   cluster: boolean
@@ -89,6 +100,8 @@ export function collectCommands(p: Profile, plan: CollectPlan): { name: string; 
     cmds.push({ name: 'myprojects', argv: ['bash', '-lc', 'command -v myprojects >/dev/null || exit 127; myprojects 2>&1'] })
     const scratch = scratchFor(p)
     cmds.push({ name: 'quota', argv: ['bash', '-lc', `quota -s 2>&1${scratch ? `; lfs quota -h ${shq(scratch)} 2>&1` : ''}`] })
+    // Each work folder: its file system's free space, and the user's Lustre quota there if any.
+    for (const f of p.folders ?? []) cmds.push({ name: `folder.${f.alias}`, argv: ['sh', '-c', FOLDER_USAGE, 'sh', expandFolder(p, f.path)] })
   }
   return cmds
 }
@@ -123,6 +136,7 @@ export async function collect(p: Profile, run: RemoteRunner, plan: CollectPlan, 
     info: prev?.info ?? { servers: [], pools: [], queues: [], reservations: [] },
     projects: prev?.projects,
     quotas: prev?.quotas,
+    folders: prev?.folders,
     accountCollectedAt: prev?.accountCollectedAt ?? null
   }
   const res = await run(batchScript(collectCommands(p, plan)), { timeoutMs: 120_000 })
@@ -257,6 +271,17 @@ export async function collect(p: Profile, run: RemoteRunner, plan: CollectPlan, 
       } catch (err) {
         errors.push(`quota: ${(err as Error).message}`)
       }
+    }
+    if (p.folders?.length) {
+      snap.folders = p.folders.map((f) => {
+        const s = sections.get(`folder.${f.alias}`)
+        try {
+          return s ? parseFolderUsage(f.alias, expandFolder(p, f.path), s.stdout, snap.quotas ?? []) : { alias: f.alias, path: f.path, exists: true }
+        } catch (err) {
+          errors.push(`folder ${f.alias}: ${(err as Error).message}`)
+          return { alias: f.alias, path: f.path, exists: true }
+        }
+      })
     }
     snap.accountCollectedAt = t0
   }

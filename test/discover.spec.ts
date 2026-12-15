@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { binFromPbsConf, discover, peerServers, pickZone, serverName } from '../src/core/discover.ts'
 
@@ -44,12 +46,15 @@ function fakeCluster(qstatB: string, extraEnv: Record<string, string> = {}) {
 }
 
 test('discover: qstat via pbs.conf, the server name, the zone and the shell', async () => {
-  const d = await discover(fakeCluster(`echo '{"Server":{"pbs1.cluster.example.org":{}}}'`, { SHELL: '/bin/bash' }), 42)
+  const scratch = mkdtempSync(join(tmpdir(), 'opbs-scratch-'))
+  const d = await discover(fakeCluster(`echo '{"Server":{"pbs1.cluster.example.org":{}}}'`, { SHELL: '/bin/bash', SCRATCH: scratch }), 42)
+  assert.deepEqual(d.folderSuggestions, [realpathSync(scratch)], '$SCRATCH is offered as a work folder')
   assert.deepEqual(d.pbsServers, ['pbs1'], 'short server names, as in job ids')
   assert.equal(d.defaultPbsServer, 'pbs1')
   assert.match(d.pbsBin!, /\/exec\/bin$/)
   assert.equal(d.timezone, 'Europe/Berlin')
   assert.equal(d.loginShell, '/bin/bash')
+  assert.equal(d.home, process.env.HOME)
   assert.equal(d.at, 42)
 })
 

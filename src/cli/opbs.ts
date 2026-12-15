@@ -25,7 +25,7 @@ interface Args {
   rest: string[]
 }
 
-const BOOL_FLAGS = new Set(['stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled'])
+const BOOL_FLAGS = new Set(['stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict'])
 /** Flags whose value is optional: `--key` alone, or `--key ~/.ssh/id_hpc`. */
 const OPTIONAL_VALUE = new Set(['key'])
 
@@ -233,9 +233,11 @@ async function cmdProfile(a: Args): Promise<void> {
       auth,
       keyPath: typeof keyFlag === 'string' && keyFlag ? keyFlag : undefined,
       pbsServers: str(a, 'pbs-servers')?.split(','),
-      scratch: str(a, 'scratch'),
       timezone: str(a, 'timezone'),
       pbsBin: str(a, 'pbs-bin'),
+      folders: parseFolders(str(a, 'folders')),
+      defaultFolder: str(a, 'default-folder'),
+      restrictFolders: bool(a, 'no-restrict') ? false : bool(a, 'restrict') ? true : undefined,
       projects: projects ?? existing?.projects,
       defaultProject: str(a, 'default-project') ?? projects?.[0]?.code ?? existing?.defaultProject,
       jumps,
@@ -339,6 +341,7 @@ async function cmdSubmit(a: Args): Promise<void> {
     remotePath: remote ? target : undefined,
     name: basename(target),
     workdir: str(a, 'cwd'),
+    in: str(a, 'in'),
     qsubArgs: a.rest,
     project: str(a, 'project'),
     tee: !bool(a, 'no-tee'),
@@ -349,7 +352,8 @@ async function cmdSubmit(a: Args): Promise<void> {
     if (!r.ok) return `qsub failed on ${p.name}:\n$ ${r.command}\n${(r.stderr || r.stdout).trim()}`
     return [
       `submitted ${r.jobId} on ${p.name}${r.project ? ` (project ${r.project})` : ''}`,
-      `script     ${r.remoteScript}${r.workdir ? `   (qsub ran in ${r.workdir})` : ''}`,
+      `runs in    ${r.workdir ?? '(home)'}${r.folder ? `   (folder ${r.folder})` : ''}`,
+      `script     ${r.remoteScript}`,
       r.tee.injected ? `live log   ${r.liveLog}   → opbs log ${r.jobId} -f` : `live log   not added: ${r.tee.reason}`,
       r.watch ? `watching   yes — ${r.watch.terminalId || r.watch.sessionId ? 'events will be typed into this agent’s terminal when idle' : 'desktop notification; use `opbs wait` to block'}` : 'watching   no'
     ].join('\n')
@@ -511,11 +515,56 @@ async function cmdEvents(a: Args): Promise<void> {
   }
 }
 
+/** `scratch=/scratch/{user},home=$HOME` -> folders; 'none' -> []. */
+function parseFolders(spec: string | undefined): { alias: string; path: string }[] | undefined {
+  if (spec === undefined) return undefined
+  if (spec.trim() === 'none') return []
+  return spec.split(',').filter((x) => x.trim()).map((x) => {
+    const i = x.indexOf('=')
+    if (i <= 0) throw new UsageError(`--folders alias=path[,alias=path...], got "${x}"`)
+    return { alias: x.slice(0, i).trim(), path: x.slice(i + 1).trim() }
+  })
+}
+
+const size = (b: number | null | undefined) => {
+  if (b === null || b === undefined) return '-'
+  const u = ['B', 'K', 'M', 'G', 'T', 'P']
+  let v = b
+  let i = 0
+  while (v >= 1024 && i < u.length - 1) (v /= 1024), i++
+  return `${v >= 10 || i === 0 ? Math.round(v) : Number(v.toFixed(1))}${u[i]}`
+}
+
+async function cmdFolders(a: Args): Promise<void> {
+  const p = resolveProfile(a)
+  if (bool(a, 'refresh')) await call('refresh', { profile: p.name, account: true })
+  const usage = readLatest(p.name)?.folders ?? []
+  const rows = (p.folders ?? []).map((f) => {
+    const u = usage.find((x) => x.alias === f.alias)
+    return { ...f, default: f.alias === (p.defaultFolder ?? p.folders?.[0]?.alias), resolved: f.path.replace(/\{user\}/g, p.user).replace(/^\$HOME/, p.discovered?.home ?? '$HOME'), usage: u ?? null }
+  })
+  print({ profile: p.name, restricted: p.restrictFolders !== false && rows.length > 0, folders: rows }, bool(a, 'json'), () => {
+    if (!rows.length) return `${p.name}: no work folders yet (they are filled in on first connect; add some in the OpenPBS panel or with opbs profile update ${p.name} --folders alias=path,...)`
+    const body = table([
+      ['', 'ALIAS', 'PATH', 'USED / QUOTA', 'FREE ON DISK'],
+      ...rows.map((r) => [
+        r.default ? '*' : '',
+        r.alias,
+        r.resolved,
+        r.usage && !r.usage.exists ? 'MISSING' : r.usage?.quotaBytes ? `${size(r.usage.usedBytes)} / ${size(r.usage.quotaBytes)}` : r.usage?.usedBytes ? size(r.usage.usedBytes) : '-',
+        size(r.usage?.fsFreeBytes)
+      ])
+    ])
+    const note = p.restrictFolders !== false ? 'Jobs may only run inside these folders: opbs submit job.pbs --in <alias>[/subdir].' : 'Jobs may run anywhere; --in <alias> picks a folder.'
+    return `${p.name} work folders (* = default: qsub runs there and .opbs keeps job scripts and live logs)\n${body}\n${note}${usage.length ? '' : '\nNo space figures yet: opbs folders --refresh'}`
+  })
+}
+
 async function cmdExec(a: Args): Promise<void> {
   const p = resolveProfile(a)
   const command = a.rest.length ? a.rest.join(' ') : a._.slice(1).join(' ')
   if (!command) throw new UsageError('opbs exec [--profile P] -- <remote command>')
-  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, command, timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
+  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, command, in: str(a, 'in'), timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
   process.stdout.write(r.stdout)
   process.stderr.write(r.stderr)
   process.exitCode = r.code ?? 1
@@ -559,7 +608,7 @@ async function cmdDoctor(): Promise<void> {
 }
 
 const PROFILE_ADD_USAGE =
-  'opbs profile add --name <name> --host <login-host> --user <user> [--key [PATH] | --password] [--port N] [--project CODE[,CODE]] [--scratch DIR] [--jump user@host[:port][,next...]|none] [--jump-key PATH] [--no-ssh-config] [--pbs-servers a,b] [--timezone ZONE]'
+  'opbs profile add --name <name> --host <login-host> --user <user> [--key [PATH] | --password] [--port N] [--project CODE[,CODE]] [--folders alias=path,...] [--default-folder ALIAS] [--no-restrict] [--jump user@host[:port][,next...]|none] [--jump-key PATH] [--no-ssh-config] [--pbs-servers a,b] [--timezone ZONE]'
 
 const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs the OpenPBS Toolkit plugin running in Orca)
 
@@ -568,14 +617,15 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
   opbs status [--refresh] [--all]      my jobs (live + PBS history)
   opbs job <id>                        one job: state, resources, outcome, next step
   opbs queues [--refresh]              queue limits, per-user caps, backlog, free GPUs
-  opbs submit <script> [--cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
+  opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
   opbs log <id> [-n N] [-f]            live output (tee'd log) or PBS .OU when ended
   opbs watch <id> [--no-push]          get an event (typed into this agent's terminal) on start/finish
   opbs wait <id> [--timeout 4h]        block until it ends (exit 0 ok, 1 failed, 2 timeout)
   opbs events [--since 24h] [-f]       job events
-  opbs exec -- <command>               run a command on the login node over the shared connection
+  opbs folders [--refresh]               work folders (aliases), free space and quota
+  opbs exec [--in ALIAS] -- <command>    run a command on the login node over the shared connection
   opbs refresh [--cluster] [--account] collect now
 
 Global: --profile NAME (or OPBS_PROFILE), --json for machine-readable output.`
@@ -600,6 +650,7 @@ async function main(): Promise<void> {
     events: cmdEvents,
     exec: cmdExec,
     refresh: cmdRefresh,
+    folders: cmdFolders,
     doctor: cmdDoctor,
     version: async () => void process.stdout.write(VERSION + '\n')
   }

@@ -10,10 +10,20 @@ const PBS_DIRS = ['/opt/pbs/bin', '/usr/pbs/bin', '/opt/openpbs/bin', '/usr/loca
 
 export class DiscoveryError extends Error {}
 
+const FOLDER_PROBE = [
+  'u=$(id -un)',
+  'for d in "$SCRATCH" "$WORK" "/scratch/$u" "/scratch/users/$u" /scratch/users/*/"$u" /scratch/*/"$u" "/work/$u" "/data/$u" "/project/$u"; do',
+  '  [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] && (cd "$d" 2>/dev/null && pwd -P)',
+  'done 2>/dev/null | awk \'!seen[$0]++\' | head -n 8; true'
+].join('\n')
+
 /** Step 1: environment facts that need no PBS. */
 export function probeScript(): string {
   return batchScript([
     { name: 'shell', argv: ['sh', '-c', 'printf %s "$SHELL"'] },
+    { name: 'home', argv: ['sh', '-c', 'printf %s "$HOME"'] },
+    // Work space that exists for this user: $SCRATCH/$WORK if the site sets them, then the usual layouts.
+    { name: 'folders', argv: ['sh', '-c', FOLDER_PROBE] },
     // The login shell's PATH (modules, profile.d) is where users find qstat; bash -l reads it.
     { name: 'qstat_path', argv: ['bash', '-lc', 'command -v qstat'] },
     { name: 'qstat_dirs', argv: ['sh', '-c', `for d in ${PBS_DIRS.join(' ')}; do [ -x "$d/qstat" ] && echo "$d"; done; true`] },
@@ -133,6 +143,8 @@ export async function discover(run: RemoteRunner, now = Date.now()): Promise<Dis
       pbsBin,
       timezone: timezone ?? undefined,
       loginShell: shell.startsWith('/') ? shell : undefined,
+      home: out('home').startsWith('/') ? out('home') : undefined,
+      folderSuggestions: out('folders').split('\n').map((l) => l.trim()).filter((l) => /^\/[A-Za-z0-9._\/+-]*$/.test(l) && l !== out('home')),
       notes: notes.length ? notes : undefined
     })
   ) as Discovered

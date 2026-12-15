@@ -20470,6 +20470,8 @@ var Connection = class {
   active = 0;
   queue = [];
   backoffUntil = 0;
+  /** The current backoff only spares the network or a key (no password was involved): Test may skip it. */
+  skippableBackoff = false;
   failures = 0;
   /** Set when the pool replaces or drops this object: an in-flight login must not finish. */
   disposed = false;
@@ -20646,6 +20648,7 @@ var Connection = class {
       if (this.disposed) throw raw;
       if (hostKeyProblem) {
         this.backoffUntil = Number.MAX_SAFE_INTEGER;
+        this.skippableBackoff = false;
         this.setState("error", hostKeyProblem);
         throw new SshError("host_key_changed", hostKeyProblem);
       }
@@ -20654,6 +20657,7 @@ var Connection = class {
         const why = auth.partial ? "the cluster accepted the key but then asked for more (a password or one-time code), which the toolkit does not support" : auth.offered.length && !auth.offered.includes("publickey") ? `the cluster does not accept key logins (methods: ${auth.offered.join(", ")}); use password login` : err.category === "auth_unsupported" ? err.message.replace(`${p.name}: `, "") : `no key was accepted for ${p.user}@${p.host} (${keys ? keyReport(keys) : "no keys"})`;
         this.failures++;
         this.backoffUntil = Date.now() + 5 * 6e4;
+        this.skippableBackoff = true;
         this.setState("error", why);
         throw new SshError("auth_failed", `${p.name}: ${why}`);
       }
@@ -20665,17 +20669,20 @@ var Connection = class {
       if (err.category === "auth_failed" || auth.partial || auth.otherPrompt) {
         const why = auth.partial ? "the cluster accepted the password but asked for a second factor, which the toolkit does not support yet" : auth.otherPrompt ? "the cluster asked for something other than a password (a one-time code?); nothing was sent" : `the cluster offered no password login (methods: ${auth.offered.join(", ") || "none"}); nothing was sent`;
         this.backoffUntil = Date.now() + 30 * 6e4;
+        this.skippableBackoff = false;
         this.setState("error", why);
         throw new SshError("auth_unsupported", `${p.name}: ${why}`);
       }
       if (auth.sent) {
         this.failures++;
         this.backoffUntil = Date.now() + 15 * 6e4;
+        this.skippableBackoff = false;
         this.setState("error", `connection lost after the password was sent (${err.message}); next try in 15 min`);
         throw err;
       }
       this.failures++;
       this.backoffUntil = Date.now() + Math.min(3e4 * 2 ** (this.failures - 1), 5 * 6e4);
+      this.skippableBackoff = true;
       this.setState("error", err.message);
       throw err;
     }
@@ -20723,6 +20730,16 @@ var Connection = class {
     jc.on("error", () => {
     });
     return jc;
+  }
+  /**
+   * The person asked to try now (Test): forget a backoff that only spares the network or a
+   * key. Never one that guards a password (sent without an answer, or taken and then a second
+   * factor asked), a lock, or a changed host key.
+   */
+  retryNow() {
+    if (!this.skippableBackoff) return;
+    this.failures = 0;
+    this.backoffUntil = 0;
   }
   /** After sleep or a network change: drop possibly dead sockets and retry right away. */
   wake() {
@@ -21514,6 +21531,18 @@ function parseQuota(raw) {
   }
   return out;
 }
+function parseFolderUsage(alias, path, raw, quotas = []) {
+  if (/^MISSING\s*$/m.test(raw)) return { alias, path, exists: false };
+  const df = /@@DF\n([^\n]*)/.exec(raw)?.[1]?.trim().split(/\s+/) ?? [];
+  const [fs, size, , avail, , ...mountParts] = df;
+  const mount = mountParts.join(" ") || null;
+  const kb = (v) => v && /^\d+$/.test(v) ? Number(v) * 1024 : null;
+  const out = { alias, path, exists: true, mount, fsSizeBytes: kb(size), fsFreeBytes: kb(avail) };
+  const lfs = raw.includes("@@LFS") ? parseQuota(raw.slice(raw.indexOf("@@LFS") + 5)) : [];
+  const q = lfs[0] ?? quotas.find((x) => fs && x.path === fs || mount && (x.path === mount || x.path.endsWith(`:${mount}`)));
+  if (q) Object.assign(out, { usedBytes: q.usedBytes, quotaBytes: q.quotaBytes, limitBytes: q.limitBytes, filesUsed: q.filesUsed, filesQuota: q.filesQuota });
+  return out;
+}
 
 // src/core/profiles.ts
 var PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -21530,6 +21559,12 @@ var SAFE_SCRATCH = /^(\/|\$HOME\/)[A-Za-z0-9._\/{}+-]*$/;
 var SAFE_NAME = /^[A-Za-z0-9._-]+$/;
 var SAFE_HOST = /^[A-Za-z0-9._:-]+$/;
 var SAFE_ZONE = /^[A-Za-z0-9_+\/-]+$/;
+var FOLDER_ALIAS_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+var SAFE_FOLDER = /^(\/|\$HOME(\/|$))[A-Za-z0-9._\/{}+-]*$/;
+function checkFolderPath(path, what = "folder") {
+  if (!SAFE_FOLDER.test(path)) throw new Error(`${what} "${path}" must be an absolute path (or $HOME/...) of letters, digits and ._/{}+-`);
+  if (path.split("/").some((seg) => seg === "..")) throw new Error(`${what} "${path}" must not contain ".."`);
+}
 function buildProfile(input, existing) {
   if (!PROFILE_NAME_RE.test(input.name)) throw new Error("profile name: lowercase letters, digits and dashes, e.g. hpc-main");
   const blank = (v) => v === void 0 ? void 0 : v.trim() || void 0;
@@ -21549,6 +21584,16 @@ function buildProfile(input, existing) {
   if (pbsBin && !SAFE_ABS_PATH.test(pbsBin)) throw new Error(`PBS bin "${pbsBin}" must be an absolute path of letters, digits and ._/+-`);
   const scratch = edit(input.scratch, existing?.scratch);
   if (scratch && !SAFE_SCRATCH.test(scratch)) throw new Error(`scratch "${scratch}" must be an absolute path (or $HOME/...) of letters, digits and ._/{}+-`);
+  const folders = (input.folders ?? existing?.folders)?.map((f) => ({ alias: f.alias.trim(), path: f.path.trim().replace(/(.)\/+$/, "$1") }));
+  const seen = /* @__PURE__ */ new Set();
+  for (const f of folders ?? []) {
+    if (!FOLDER_ALIAS_RE.test(f.alias)) throw new Error(`folder alias "${f.alias}": lowercase letters, digits, "-" and "_", e.g. scratch`);
+    if (seen.has(f.alias)) throw new Error(`folder alias "${f.alias}" is used twice`);
+    seen.add(f.alias);
+    checkFolderPath(f.path, `folder ${f.alias}`);
+  }
+  const wantedFolder = input.defaultFolder ?? existing?.defaultFolder;
+  const defaultFolder2 = folders?.some((f) => f.alias === wantedFolder) ? wantedFolder : folders?.[0]?.alias;
   const timezone = edit(input.timezone, existing?.timezone);
   if (timezone && (!SAFE_ZONE.test(timezone) || !validZone(timezone))) throw new Error(`time zone "${timezone}" is not an IANA zone name (e.g. Europe/Berlin)`);
   const projects = input.projects ?? existing?.projects ?? [];
@@ -21569,6 +21614,9 @@ function buildProfile(input, existing) {
       pbsServers,
       pbsBin,
       scratch,
+      folders,
+      defaultFolder: defaultFolder2,
+      restrictFolders: input.restrictFolders ?? existing?.restrictFolders,
       projects,
       defaultProject,
       jumps: input.jumps === void 0 ? existing?.jumps : input.jumps,
@@ -21615,8 +21663,57 @@ function removeProfile(name) {
   saveProfiles(f);
   return f;
 }
+function expandFolder(p, path) {
+  return path.replace(/\{user\}/g, p.user);
+}
+function defaultFolder(p) {
+  return p.folders?.find((f) => f.alias === p.defaultFolder) ?? p.folders?.[0] ?? null;
+}
 function scratchFor(p) {
-  return p.scratch ? p.scratch.replace("{user}", p.user) : null;
+  const f = defaultFolder(p);
+  const path = f?.path ?? p.scratch;
+  return path ? expandFolder(p, path) : null;
+}
+function resolveIn(p, spec) {
+  const s = spec.trim();
+  if (s.startsWith("/") || s.startsWith("$HOME")) {
+    checkFolderPath(s, "directory");
+    return s.replace(/(.)\/+$/, "$1");
+  }
+  const [alias, ...rest] = s.split("/");
+  const f = p.folders?.find((x) => x.alias === alias);
+  if (!f) {
+    const have = (p.folders ?? []).map((x) => x.alias).join(", ") || "none";
+    throw new Error(`no work folder "${alias}" on profile ${p.name} (have: ${have}; see opbs folders)`);
+  }
+  const sub = rest.filter(Boolean).join("/");
+  const out = expandFolder(p, f.path) + (sub ? `/${sub}` : "");
+  checkFolderPath(out, "directory");
+  return out;
+}
+function canonical(path, home) {
+  const p = home ? path.replace(/^\$HOME(?=\/|$)/, home) : path;
+  return p.replace(/\/+/g, "/").replace(/(.)\/$/, "$1");
+}
+function folderFor(p, dir) {
+  const home = p.discovered?.home;
+  const d = canonical(dir, home);
+  for (const f of p.folders ?? []) {
+    const root = canonical(expandFolder(p, f.path), home);
+    if (d === root || d.startsWith(root === "/" ? "/" : `${root}/`)) return f;
+  }
+  return null;
+}
+function folderAllowed(p, dir) {
+  if (p.restrictFolders === false || !p.folders?.length) return true;
+  return folderFor(p, dir) !== null;
+}
+function suggestedFolders(found, home) {
+  const out = [];
+  const scratch = (found ?? []).find((d) => d !== home && /scratch|work|data/i.test(d));
+  if (scratch) out.push({ alias: "scratch", path: scratch });
+  out.push({ alias: "home", path: "$HOME" });
+  return { folders: out, defaultFolder: out[0].alias };
 }
 
 // src/core/collect.ts
@@ -21643,6 +21740,14 @@ function parseSections(stdout) {
 }
 var at = (p, server) => server === p.defaultPbsServer && p.pbsServers.length === 1 ? [] : [`@${server}`];
 var bin = (p, tool) => `${p.pbsBin ?? "/opt/pbs/bin"}/${tool}`;
+var FOLDER_USAGE = [
+  "d=$1",
+  `case $d in '$HOME'*) d="$HOME\${d#'$HOME'}" ;; esac`,
+  '[ -d "$d" ] || { echo MISSING; exit 0; }',
+  'echo @@DF; df -Pk "$d" 2>/dev/null | tail -n 1',
+  'if command -v lfs >/dev/null 2>&1; then echo @@LFS; lfs quota -h -u "$(id -un)" "$d" 2>&1; fi',
+  "true"
+].join("\n");
 function collectCommands(p, plan) {
   const cmds = [];
   for (const s of p.pbsServers) {
@@ -21660,6 +21765,7 @@ function collectCommands(p, plan) {
     cmds.push({ name: "myprojects", argv: ["bash", "-lc", "command -v myprojects >/dev/null || exit 127; myprojects 2>&1"] });
     const scratch = scratchFor(p);
     cmds.push({ name: "quota", argv: ["bash", "-lc", `quota -s 2>&1${scratch ? `; lfs quota -h ${shq(scratch)} 2>&1` : ""}`] });
+    for (const f of p.folders ?? []) cmds.push({ name: `folder.${f.alias}`, argv: ["sh", "-c", FOLDER_USAGE, "sh", expandFolder(p, f.path)] });
   }
   return cmds;
 }
@@ -21686,6 +21792,7 @@ async function collect(p, run, plan, prev) {
     info: prev?.info ?? { servers: [], pools: [], queues: [], reservations: [] },
     projects: prev?.projects,
     quotas: prev?.quotas,
+    folders: prev?.folders,
     accountCollectedAt: prev?.accountCollectedAt ?? null
   };
   const res = await run(batchScript(collectCommands(p, plan)), { timeoutMs: 12e4 });
@@ -21812,6 +21919,17 @@ async function collect(p, run, plan, prev) {
         errors.push(`quota: ${err.message}`);
       }
     }
+    if (p.folders?.length) {
+      snap.folders = p.folders.map((f) => {
+        const s = sections.get(`folder.${f.alias}`);
+        try {
+          return s ? parseFolderUsage(f.alias, expandFolder(p, f.path), s.stdout, snap.quotas ?? []) : { alias: f.alias, path: f.path, exists: true };
+        } catch (err) {
+          errors.push(`folder ${f.alias}: ${err.message}`);
+          return { alias: f.alias, path: f.path, exists: true };
+        }
+      });
+    }
     snap.accountCollectedAt = t0;
   }
   snap.ok = errors.length === 0;
@@ -21823,9 +21941,18 @@ async function collect(p, run, plan, prev) {
 var PBS_DIRS = ["/opt/pbs/bin", "/usr/pbs/bin", "/opt/openpbs/bin", "/usr/local/pbs/bin", "/usr/local/bin", "/usr/bin"];
 var DiscoveryError = class extends Error {
 };
+var FOLDER_PROBE = [
+  "u=$(id -un)",
+  'for d in "$SCRATCH" "$WORK" "/scratch/$u" "/scratch/users/$u" /scratch/users/*/"$u" /scratch/*/"$u" "/work/$u" "/data/$u" "/project/$u"; do',
+  '  [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] && (cd "$d" 2>/dev/null && pwd -P)',
+  "done 2>/dev/null | awk '!seen[$0]++' | head -n 8; true"
+].join("\n");
 function probeScript() {
   return batchScript([
     { name: "shell", argv: ["sh", "-c", 'printf %s "$SHELL"'] },
+    { name: "home", argv: ["sh", "-c", 'printf %s "$HOME"'] },
+    // Work space that exists for this user: $SCRATCH/$WORK if the site sets them, then the usual layouts.
+    { name: "folders", argv: ["sh", "-c", FOLDER_PROBE] },
     // The login shell's PATH (modules, profile.d) is where users find qstat; bash -l reads it.
     { name: "qstat_path", argv: ["bash", "-lc", "command -v qstat"] },
     { name: "qstat_dirs", argv: ["sh", "-c", `for d in ${PBS_DIRS.join(" ")}; do [ -x "$d/qstat" ] && echo "$d"; done; true`] },
@@ -21929,6 +22056,8 @@ async function discover(run, now = Date.now()) {
       pbsBin,
       timezone: timezone ?? void 0,
       loginShell: shell.startsWith("/") ? shell : void 0,
+      home: out("home").startsWith("/") ? out("home") : void 0,
+      folderSuggestions: out("folders").split("\n").map((l) => l.trim()).filter((l) => /^\/[A-Za-z0-9._\/+-]*$/.test(l) && l !== out("home")),
       notes: notes.length ? notes : void 0
     })
   );
@@ -22660,7 +22789,9 @@ var Toolkit = class {
     const p = this.profile(name);
     let who;
     try {
-      const r = await this.pool.get(p).exec('echo "$(whoami)@$(hostname)"', { timeoutMs: 3e4 });
+      const conn = this.pool.get(p);
+      conn.retryNow();
+      const r = await conn.exec('echo "$(whoami)@$(hostname)"', { timeoutMs: 3e4 });
       if (r.code !== 0) return { ok: false, message: r.stderr.trim() || `exit ${r.code}` };
       who = r.stdout.trim();
     } catch (err) {
@@ -22683,6 +22814,7 @@ var Toolkit = class {
     const cur = f.profiles.find((x) => x.name === name);
     if (cur && cur.host === p.host && (cur.port ?? 22) === (p.port ?? 22)) {
       cur.discovered = d;
+      if (cur.folders === void 0 && !cur.scratch) Object.assign(cur, suggestedFolders(d.folderSuggestions, d.home));
       saveProfiles(f);
       this.host.changed(name);
     }
@@ -22726,7 +22858,11 @@ var Toolkit = class {
   }
   async doRefresh(name, force) {
     const st = this.stored(name);
-    if (!st.discovered && !st.pbsServers.length) await this.discoverFor(name);
+    if (!st.discovered && !st.pbsServers.length || st.discovered && st.discovered.folderSuggestions === void 0 && st.folders === void 0) {
+      await this.discoverFor(name).catch((err) => {
+        if (!st.discovered) throw err;
+      });
+    }
     const p = this.profile(name);
     if (!p.pbsServers.length) throw new RpcError("no_servers", `${name}: no PBS server known; press Test on the profile, or set PBS servers`);
     const s = this.settings;
@@ -22779,7 +22915,20 @@ var Toolkit = class {
       baseName = b.remotePath.split("/").pop() || baseName;
     }
     if (!script?.trim()) throw new RpcError("invalid", "empty script");
+    let makeDir = false;
+    if (b.in) {
+      try {
+        workdir = resolveIn(p, b.in);
+      } catch (err) {
+        throw new RpcError("invalid", err.message);
+      }
+      makeDir = true;
+    }
     workdir ??= scratch ?? void 0;
+    if (workdir && !folderAllowed(p, workdir)) {
+      const list = (p.folders ?? []).map((f) => `${f.alias} (${f.path})`).join(", ");
+      throw new RpcError("folder_not_allowed", `${workdir} is not inside a work folder of profile ${p.name}. Use --in <alias>[/subdir] with one of: ${list}. (Add the folder to the profile, or turn off "Only run jobs in these folders".)`);
+    }
     let tee = { injected: false, reason: "disabled (--no-tee)" };
     const sIdx = (b.qsubArgs ?? []).indexOf("-S");
     const cliShell = sIdx >= 0 ? b.qsubArgs[sIdx + 1] : void 0;
@@ -22802,15 +22951,15 @@ var Toolkit = class {
     const tmpQ = remoteQ(`${remoteScript}.part`);
     const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 6e4 });
     if (up.code !== 0) throw new RpcError("upload_failed", `could not write ${remoteScript}: ${up.stderr.trim()}`);
-    const qsub = `${workdir ? `cd -- ${remoteQ(workdir)} && ` : ""}${shq(`${p.pbsBin ?? "/opt/pbs/bin"}/qsub`)} ${args.map(shq).join(" ")} ${fileQ}`;
+    const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ""}cd -- ${remoteQ(workdir)} && ` : ""}${shq(`${p.pbsBin ?? "/opt/pbs/bin"}/qsub`)} ${args.map(shq).join(" ")} ${fileQ}`;
     const r = await conn.exec(qsub, { timeoutMs: 12e4 });
     const jobId = r.stdout.trim().split("\n").pop()?.trim() ?? "";
     if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
-      return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, project: project ?? null, tee, liveLog: null, watch: null };
+      return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: null, watch: null };
     }
     const watch = b.watch === false ? null : addWatch({ jobId, profile: p.name, ...b.watch ?? {} });
     this.schedule(p.name, 1e4);
-    return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch };
+    return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch };
   }
   // ------------------------------------------------------------ events
   /**
@@ -23046,7 +23195,17 @@ var Toolkit = class {
       exec: async (b) => {
         const p = this.profile(b.profile);
         if (typeof b.command !== "string" || !b.command) throw new RpcError("invalid", "command is required");
-        return this.pool.get(p).exec(b.command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 12e4, 36e5), maxBytes: 32 * 1024 * 1024 });
+        let command = b.command;
+        if (b.in) {
+          let dir;
+          try {
+            dir = resolveIn(p, String(b.in));
+          } catch (err) {
+            throw new RpcError("invalid", err.message);
+          }
+          command = `cd -- ${remoteQ(dir)} && ${command}`;
+        }
+        return this.pool.get(p).exec(command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 12e4, 36e5), maxBytes: 32 * 1024 * 1024 });
       },
       refresh: async (b) => {
         const snap = await this.refresh(this.profile(b.profile).name, { cluster: !!b.cluster || void 0, account: !!b.account || void 0 });

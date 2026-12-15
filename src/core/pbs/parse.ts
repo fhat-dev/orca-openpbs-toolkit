@@ -1,6 +1,7 @@
 // PBS Pro / OpenPBS output -> typed records, checked against real dumps from a production
 // cluster (test/fixtures).
 import type {
+  FolderUsage,
   ArrayInfo,
   GpuUsage,
   Job,
@@ -582,5 +583,24 @@ export function parseQuota(raw: string): Quota[] {
       filesQuota: sizeOf(nums[4]!, COUNTS)
     })
   }
+  return out
+}
+
+/**
+ * One folder's `@@DF` (`df -Pk` last line) and optional `@@LFS` (`lfs quota -h -u`) output ->
+ * free space and quota. Without a Lustre quota, a `quota -s` entry for the same file system
+ * (by device or mount) supplies it.
+ */
+export function parseFolderUsage(alias: string, path: string, raw: string, quotas: Quota[] = []): FolderUsage {
+  if (/^MISSING\s*$/m.test(raw)) return { alias, path, exists: false }
+  const df = /@@DF\n([^\n]*)/.exec(raw)?.[1]?.trim().split(/\s+/) ?? []
+  // Filesystem 1024-blocks Used Available Capacity Mounted-on
+  const [fs, size, , avail, , ...mountParts] = df
+  const mount = mountParts.join(' ') || null
+  const kb = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) * 1024 : null)
+  const out: FolderUsage = { alias, path, exists: true, mount, fsSizeBytes: kb(size), fsFreeBytes: kb(avail) }
+  const lfs = raw.includes('@@LFS') ? parseQuota(raw.slice(raw.indexOf('@@LFS') + 5)) : []
+  const q = lfs[0] ?? quotas.find((x) => (fs && x.path === fs) || (mount && (x.path === mount || x.path.endsWith(`:${mount}`))))
+  if (q) Object.assign(out, { usedBytes: q.usedBytes, quotaBytes: q.quotaBytes, limitBytes: q.limitBytes, filesUsed: q.filesUsed, filesQuota: q.filesQuota })
   return out
 }

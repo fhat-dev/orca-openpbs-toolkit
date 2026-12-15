@@ -3,7 +3,7 @@
 // service) with a fake Orca host, and the real `opbs` CLI talking to it over the broker.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { spawn, execFile } from 'node:child_process'
@@ -310,4 +310,44 @@ test('renaming a profile moves its password, snapshot, watches and default with 
   const r = await cli(['profile', 'rename', 'main', 'fake'])
   assert.equal(r.code, 0, r.stderr)
   assert.equal(loadProfiles().defaultProfile, 'fake')
+})
+
+test('work folders: --in runs the job there, other directories are refused, space is collected', async () => {
+  const other = join(root, 'proj')
+  mkdirSync(other)
+  await tk.saveProfile({ name: 'fake', folders: [{ alias: 'work', path: scratch }, { alias: 'proj', path: other }], defaultFolder: 'work' })
+  const local = join(root, 'where.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N where\ncd "$PBS_O_WORKDIR" && pwd > here.txt\n')
+
+  const sub = await cli(['submit', local, '--in', 'proj/run1', '--json', '--no-watch'])
+  assert.equal(sub.code, 0, sub.stderr)
+  const r = JSON.parse(sub.stdout)
+  assert.equal(r.ok, true, r.stderr)
+  assert.equal(r.workdir, join(other, 'run1'))
+  assert.equal(r.folder, 'proj')
+  assert.ok(r.remoteScript.startsWith(`${scratch}/.opbs/scripts/`), 'the toolkit files stay in the default folder')
+  for (let i = 0; i < 40 && !existsSync(join(other, 'run1', 'here.txt')); i++) await new Promise((res) => setTimeout(res, 250))
+  assert.equal(realpathSync(readFileSync(join(other, 'run1', 'here.txt'), 'utf8').trim()), realpathSync(join(other, 'run1')), 'PBS_O_WORKDIR is the folder, created on demand')
+
+  const refused = await cli(['submit', local, '--cwd', root, '--json', '--no-watch'])
+  assert.notEqual(refused.code, 0)
+  assert.match(refused.stderr, /not inside a work folder.*--in <alias>.*work .*proj /s)
+  const unknown = await cli(['submit', local, '--in', 'nope', '--no-watch'])
+  assert.match(unknown.stderr, /no work folder "nope".*have: work, proj/)
+
+  const ex = await cli(['exec', '--in', 'proj', '--', 'pwd'])
+  assert.equal(realpathSync(ex.stdout.trim()), realpathSync(other))
+
+  await tk.refresh('fake', { account: true })
+  const f = JSON.parse((await cli(['folders', '--json'])).stdout)
+  assert.equal(f.restricted, true)
+  assert.deepEqual(f.folders.map((x: { alias: string; default: boolean }) => [x.alias, x.default]), [['work', true], ['proj', false]])
+  assert.ok(f.folders[0].usage.exists && f.folders[0].usage.fsFreeBytes > 0, JSON.stringify(f.folders[0]))
+  const human = await cli(['folders'])
+  assert.match(human.stdout, /\* +work +.*\n +proj /)
+
+  await tk.saveProfile({ name: 'fake', restrictFolders: false })
+  const free = JSON.parse((await cli(['submit', local, '--cwd', root, '--json', '--no-watch'])).stdout)
+  assert.equal(free.ok, true, 'restriction off: anywhere goes')
+  assert.equal(free.folder, null)
 })
