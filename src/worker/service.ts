@@ -513,12 +513,13 @@ export class Toolkit {
   // ------------------------------------------------------------ logs & submit
 
   /** Last `lines` of a job's live log (or its PBS output once it ended), or bytes after `offset`. */
-  async tailLog(profile: string | undefined, jobId: string, lines = 200, offset?: number, stream: 'out' | 'err' = 'out'): Promise<LogRead & { jobId: string; state: string | null }> {
+  async tailLog(profile: string | undefined, jobId: string, lines = 200, offset?: number, stream: 'out' | 'err' = 'out', bytes?: { fromEnd?: number; chunk?: number }): Promise<LogRead & { jobId: string; state: string | null }> {
     const p = this.profile(profile)
     const job = findJob(readLatest(p.name)?.jobs ?? [], jobId)
     const id = job?.id ?? normalizeJobId(jobId)
-    const r = await this.pool.get(p).runScript(logReadScript(p, id, { lines, offset, outputPath: job?.outputPath, errorPath: job?.errorPath, stream }), { timeoutMs: 60_000 })
-    return { ...parseLogRead(r.stdout, offset !== undefined), jobId: id, state: job?.state ?? null }
+    const fromEnd = offset === undefined ? bytes?.fromEnd : undefined
+    const r = await this.pool.get(p).runScript(logReadScript(p, id, { lines, offset, fromEnd, chunk: bytes?.chunk, outputPath: job?.outputPath, errorPath: job?.errorPath, stream }), { timeoutMs: 60_000 })
+    return { ...parseLogRead(r.stdout, offset !== undefined || fromEnd !== undefined), jobId: id, state: job?.state ?? null }
   }
 
   async submit(b: SubmitRequest): Promise<SubmitResult> {
@@ -562,10 +563,7 @@ export class Toolkit {
       tee = t.injected ? { injected: true, ...(t.warning ? { warning: t.warning } : {}) } : { injected: false, reason: t.reason }
     }
     const args = [...(b.qsubArgs ?? [])]
-    const hasProject = args.includes('-P') || /^#PBS\s+-P\s+\S+/m.test(script)
-    const project = b.project ?? (hasProject ? undefined : p.defaultProject)
-    if (!hasProject && !project) throw new RpcError('no_project', `no charge code: pass --project <code>, add "#PBS -P <code>", or set a default project on profile ${p.name}`)
-    if (project && !hasProject) args.unshift('-P', project)
+    const project = chargeCode(args, b.project, script, p)
     // One file per submission (time + random), written to a temporary name and renamed, so
     // two submits of the same script can never read each other's or a half-written file.
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '')
@@ -870,6 +868,31 @@ export class Toolkit {
     }
     return h
   }
+}
+
+/**
+ * Which charge code PBS gets, decided once and reported as such: a `-P` passed through to qsub,
+ * else --project (qsub's own option, which beats the script), else the script's `#PBS -P`, else
+ * the profile's default. Adds `-P` to `args` when the code is not already on the command line.
+ * `--project ''` means "no default": the script must name one.
+ */
+export function chargeCode(args: string[], explicit: string | undefined, script: string, p: Pick<Profile, 'name' | 'defaultProject'>): string {
+  const i = args.indexOf('-P')
+  const passed = i >= 0 ? args[i + 1] : undefined
+  if (i >= 0 && !passed) throw new RpcError('invalid', 'qsub -P needs a charge code')
+  if (passed && explicit && passed !== explicit) throw new RpcError('invalid', `two charge codes: --project ${explicit} and -P ${passed}; give one`)
+  const inScript = /^#PBS\s+-P\s+(\S+)/m.exec(script)?.[1]
+  if (passed) return passed
+  if (explicit) {
+    args.unshift('-P', explicit)
+    return explicit
+  }
+  if (inScript) return inScript
+  if (explicit === undefined && p.defaultProject) {
+    args.unshift('-P', p.defaultProject)
+    return p.defaultProject
+  }
+  throw new RpcError('no_project', `no charge code: pass --project <code>, add "#PBS -P <code>" to the script, or set a default project on profile ${p.name}`)
 }
 
 function notificationTitle(e: JobEvent): string {

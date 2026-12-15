@@ -109,25 +109,38 @@ export function pbsOutputFile(outputPath: string | null | undefined, jobId: stri
 
 /**
  * A script that prints one header line `@@LOG <source> <size> <path>`, then either the last
- * `lines` lines (text) or, with `offset`, the next bytes from that offset as base64 (exact
- * byte counts for following; no UTF-8 split can shift offsets).
+ * `lines` lines (text), or bytes as base64 (exact byte counts for following; no UTF-8 split can
+ * shift offsets): with `offset`, the bytes after it; with `fromEnd`, the last `fromEnd` bytes.
+ * The size is measured once and the bytes returned never go past it, so a cursor of `size`
+ * after a read is exactly where the next one starts, even while the job keeps writing.
  */
-export function logReadScript(p: Profile, jobId: string, opts: { lines?: number; offset?: number; outputPath?: string | null; errorPath?: string | null; stream?: 'out' | 'err' }): string {
+export function logReadScript(p: Profile, jobId: string, opts: { lines?: number; offset?: number; fromEnd?: number; chunk?: number; outputPath?: string | null; errorPath?: string | null; stream?: 'out' | 'err' }): string {
   const live = liveLogPath(p, jobId)
   const liveQ = live.startsWith('$HOME') ? `"$HOME"${shq(live.slice(5))}` : shq(live)
   const pbsFile = opts.stream === 'err' ? pbsOutputFile(opts.errorPath, jobId, 'ER') : pbsOutputFile(opts.outputPath, jobId, 'OU')
   const n = Math.max(1, Math.min(opts.lines ?? 200, 5000))
-  const body = (f: string) =>
-    opts.offset !== undefined ? `tail -c +${Math.max(0, Math.floor(opts.offset)) + 1} -- ${f} | head -c ${LOG_CHUNK} | base64 | tr -d '\\n'` : `tail -n ${n} -- ${f}`
+  const chunk = Math.max(1, Math.floor(opts.chunk ?? LOG_CHUNK))
+  const body = (f: string) => {
+    if (opts.offset !== undefined) {
+      const off = Math.max(0, Math.floor(opts.offset))
+      return `if [ "$s" -gt ${off} ]; then m=$(( s - ${off} )); [ "$m" -gt ${chunk} ] && m=${chunk}; tail -c +${off + 1} -- ${f} | head -c "$m" | base64 | tr -d '\\n'; fi`
+    }
+    if (opts.fromEnd !== undefined) {
+      const want = Math.max(1, Math.floor(opts.fromEnd))
+      return `st=0; [ "$s" -gt ${want} ] && st=$(( s - ${want} )); tail -c +$(( st + 1 )) -- ${f} | head -c $(( s - st )) | base64 | tr -d '\\n'`
+    }
+    return `tail -n ${n} -- ${f}`
+  }
   // The live log merges stdout and stderr; --stderr asks for PBS's .ER copy specifically.
   const useLive = opts.stream !== 'err'
   return [
     `f=${useLive ? liveQ : "''"}`,
     'if [ -n "$f" ] && [ -f "$f" ]; then',
-    '  printf "@@LOG live %s %s\\n" "$(wc -c < "$f" | tr -d " ")" "$f"',
+    '  s=$(wc -c < "$f" | tr -d " ")',
+    '  printf "@@LOG live %s %s\\n" "$s" "$f"',
     `  ${body('"$f"')}`,
     ...(pbsFile
-      ? [`elif [ -f ${shq(pbsFile)} ]; then`, `  printf "@@LOG pbs %s %s\\n" "$(wc -c < ${shq(pbsFile)} | tr -d " ")" ${shq(pbsFile)}`, `  ${body(shq(pbsFile))}`]
+      ? [`elif [ -f ${shq(pbsFile)} ]; then`, `  s=$(wc -c < ${shq(pbsFile)} | tr -d " ")`, `  printf "@@LOG pbs %s %s\\n" "$s" ${shq(pbsFile)}`, `  ${body(shq(pbsFile))}`]
       : []),
     'else',
     '  printf "@@LOG none 0 -\\n"',

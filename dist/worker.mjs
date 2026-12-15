@@ -7780,7 +7780,7 @@ var require_agent = __commonJS({
     var { Duplex } = __require("stream");
     var { resolve } = __require("path");
     var { readFile } = __require("fs");
-    var { execFile: execFile2, spawn } = __require("child_process");
+    var { execFile: execFile3, spawn } = __require("child_process");
     var { isParsedKey, parseKey } = require_keyParser();
     var {
       makeBufferParser,
@@ -8001,7 +8001,7 @@ var require_agent = __commonJS({
             if (err) {
               if (triedCygpath)
                 return cb(new Error("Invalid cygwin unix socket path"));
-              execFile2("cygpath", ["-w", socketPath], (err2, stdout, stderr) => {
+              execFile3("cygpath", ["-w", socketPath], (err2, stdout, stderr) => {
                 if (err2 || stdout.length === 0)
                   return cb(new Error("Invalid cygwin unix socket path"));
                 triedCygpath = true;
@@ -20152,8 +20152,8 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync6, readFileSync as readFileSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname3, join as join4 } from "node:path";
+import { chmodSync as chmodSync2, existsSync as existsSync7, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname4, join as join5 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/core/ssh.ts
@@ -22134,14 +22134,26 @@ function logReadScript(p, jobId, opts) {
   const liveQ = live.startsWith("$HOME") ? `"$HOME"${shq(live.slice(5))}` : shq(live);
   const pbsFile = opts.stream === "err" ? pbsOutputFile(opts.errorPath, jobId, "ER") : pbsOutputFile(opts.outputPath, jobId, "OU");
   const n = Math.max(1, Math.min(opts.lines ?? 200, 5e3));
-  const body = (f) => opts.offset !== void 0 ? `tail -c +${Math.max(0, Math.floor(opts.offset)) + 1} -- ${f} | head -c ${LOG_CHUNK} | base64 | tr -d '\\n'` : `tail -n ${n} -- ${f}`;
+  const chunk = Math.max(1, Math.floor(opts.chunk ?? LOG_CHUNK));
+  const body = (f) => {
+    if (opts.offset !== void 0) {
+      const off = Math.max(0, Math.floor(opts.offset));
+      return `if [ "$s" -gt ${off} ]; then m=$(( s - ${off} )); [ "$m" -gt ${chunk} ] && m=${chunk}; tail -c +${off + 1} -- ${f} | head -c "$m" | base64 | tr -d '\\n'; fi`;
+    }
+    if (opts.fromEnd !== void 0) {
+      const want = Math.max(1, Math.floor(opts.fromEnd));
+      return `st=0; [ "$s" -gt ${want} ] && st=$(( s - ${want} )); tail -c +$(( st + 1 )) -- ${f} | head -c $(( s - st )) | base64 | tr -d '\\n'`;
+    }
+    return `tail -n ${n} -- ${f}`;
+  };
   const useLive = opts.stream !== "err";
   return [
     `f=${useLive ? liveQ : "''"}`,
     'if [ -n "$f" ] && [ -f "$f" ]; then',
-    '  printf "@@LOG live %s %s\\n" "$(wc -c < "$f" | tr -d " ")" "$f"',
+    '  s=$(wc -c < "$f" | tr -d " ")',
+    '  printf "@@LOG live %s %s\\n" "$s" "$f"',
     `  ${body('"$f"')}`,
-    ...pbsFile ? [`elif [ -f ${shq(pbsFile)} ]; then`, `  printf "@@LOG pbs %s %s\\n" "$(wc -c < ${shq(pbsFile)} | tr -d " ")" ${shq(pbsFile)}`, `  ${body(shq(pbsFile))}`] : [],
+    ...pbsFile ? [`elif [ -f ${shq(pbsFile)} ]; then`, `  s=$(wc -c < ${shq(pbsFile)} | tr -d " ")`, `  printf "@@LOG pbs %s %s\\n" "$s" ${shq(pbsFile)}`, `  ${body(shq(pbsFile))}`] : [],
     "else",
     '  printf "@@LOG none 0 -\\n"',
     "fi"
@@ -22461,6 +22473,20 @@ function pruneHistory(profile, days, now = Date.now()) {
     }
   }
   return n;
+}
+function fitSnapshot(s, limitBytes) {
+  if (!s) return null;
+  const size = (x) => Buffer.byteLength(JSON.stringify(x));
+  let out = JSON.parse(JSON.stringify(s));
+  if (size(out) <= limitBytes) return out;
+  const active = out.jobs.filter((j) => !isFinished(j.state));
+  let done = out.jobs.filter((j) => isFinished(j.state));
+  for (const keep of [200, 50, 10, 0]) {
+    done = done.slice(0, keep);
+    out = { ...out, jobs: [...active, ...done], errors: [...s.errors, `showing the ${keep} most recent finished jobs: the full snapshot is too large to send at once`] };
+    if (size(out) <= limitBytes) return out;
+  }
+  return { ...out, jobs: out.jobs.map((j) => j.subjobs.length > 50 ? { ...j, subjobs: j.subjobs.slice(0, 50) } : j) };
 }
 
 // src/core/broker.ts
@@ -22892,12 +22918,13 @@ var Toolkit = class {
   }
   // ------------------------------------------------------------ logs & submit
   /** Last `lines` of a job's live log (or its PBS output once it ended), or bytes after `offset`. */
-  async tailLog(profile, jobId, lines = 200, offset, stream = "out") {
+  async tailLog(profile, jobId, lines = 200, offset, stream = "out", bytes) {
     const p = this.profile(profile);
     const job = findJob(readLatest(p.name)?.jobs ?? [], jobId);
     const id = job?.id ?? normalizeJobId(jobId);
-    const r = await this.pool.get(p).runScript(logReadScript(p, id, { lines, offset, outputPath: job?.outputPath, errorPath: job?.errorPath, stream }), { timeoutMs: 6e4 });
-    return { ...parseLogRead(r.stdout, offset !== void 0), jobId: id, state: job?.state ?? null };
+    const fromEnd = offset === void 0 ? bytes?.fromEnd : void 0;
+    const r = await this.pool.get(p).runScript(logReadScript(p, id, { lines, offset, fromEnd, chunk: bytes?.chunk, outputPath: job?.outputPath, errorPath: job?.errorPath, stream }), { timeoutMs: 6e4 });
+    return { ...parseLogRead(r.stdout, offset !== void 0 || fromEnd !== void 0), jobId: id, state: job?.state ?? null };
   }
   async submit(b) {
     const p = this.profile(b.profile);
@@ -22939,10 +22966,7 @@ var Toolkit = class {
       tee = t.injected ? { injected: true, ...t.warning ? { warning: t.warning } : {} } : { injected: false, reason: t.reason };
     }
     const args = [...b.qsubArgs ?? []];
-    const hasProject = args.includes("-P") || /^#PBS\s+-P\s+\S+/m.test(script);
-    const project = b.project ?? (hasProject ? void 0 : p.defaultProject);
-    if (!hasProject && !project) throw new RpcError("no_project", `no charge code: pass --project <code>, add "#PBS -P <code>", or set a default project on profile ${p.name}`);
-    if (project && !hasProject) args.unshift("-P", project);
+    const project = chargeCode(args, b.project, script, p);
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
     const scriptsDir = `${scratch ?? "$HOME"}/.opbs/scripts`;
     const remoteScript = `${scriptsDir}/${stamp}-${randomBytes2(4).toString("hex")}-${baseName}`;
@@ -23228,6 +23252,24 @@ var Toolkit = class {
     return h;
   }
 };
+function chargeCode(args, explicit, script, p) {
+  const i = args.indexOf("-P");
+  const passed = i >= 0 ? args[i + 1] : void 0;
+  if (i >= 0 && !passed) throw new RpcError("invalid", "qsub -P needs a charge code");
+  if (passed && explicit && passed !== explicit) throw new RpcError("invalid", `two charge codes: --project ${explicit} and -P ${passed}; give one`);
+  const inScript = /^#PBS\s+-P\s+(\S+)/m.exec(script)?.[1];
+  if (passed) return passed;
+  if (explicit) {
+    args.unshift("-P", explicit);
+    return explicit;
+  }
+  if (inScript) return inScript;
+  if (explicit === void 0 && p.defaultProject) {
+    args.unshift("-P", p.defaultProject);
+    return p.defaultProject;
+  }
+  throw new RpcError("no_project", `no charge code: pass --project <code>, add "#PBS -P <code>" to the script, or set a default project on profile ${p.name}`);
+}
 function notificationTitle(e) {
   const name = e.job?.name ? ` ${e.job.name}` : "";
   switch (e.kind) {
@@ -23244,16 +23286,125 @@ function notificationTitle(e) {
   }
 }
 
+// src/worker/dashboard.ts
+import { execFile as execFile2 } from "node:child_process";
+import { existsSync as existsSync6, lstatSync, mkdirSync as mkdirSync2, readFileSync as readFileSync3, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname3, isAbsolute, join as join4 } from "node:path";
+
+// src/core/projectfile.ts
+var DASHBOARD_DIR = ".openpbs";
+var DASHBOARD_NAME = "dashboard.opbs";
+var DASHBOARD_FILE = `${DASHBOARD_DIR}/${DASHBOARD_NAME}`;
+
+// src/worker/dashboard.ts
+function isLocalWorkspace(w) {
+  return (w.hostId === "local" || w.hostId === null) && !/^(\\\\wsl(\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(w.path);
+}
+var EXCLUDE_LINE = `/${DASHBOARD_DIR}/`;
+var samePath = (a, b) => {
+  const norm = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+};
+function focusedWorkspace(ctx, rows) {
+  if (!ctx) return void 0;
+  const id = ctx.workspaceId;
+  if (id) {
+    const exact = rows.find((r) => r.id === id);
+    if (exact) return exact;
+    const cut = id.indexOf("::");
+    if (cut >= 0) {
+      const byPath = rows.filter((r) => samePath(r.path, id.slice(cut + 2)));
+      if (byPath.length === 1) return byPath[0];
+    }
+  }
+  if (!ctx.displayName) return void 0;
+  const byName = rows.filter((r) => r.name === ctx.displayName && (r.branch ?? "") === (ctx.branch ?? ""));
+  return byName.length === 1 ? byName[0] : void 0;
+}
+function withExcludeLine(current) {
+  const lines = current.split(/\r?\n/).map((l) => l.trim());
+  if (lines.some((l) => l === EXCLUDE_LINE || l === `${DASHBOARD_DIR}/` || l === DASHBOARD_DIR || l === `/${DASHBOARD_DIR}`)) return null;
+  const head = current && !current.endsWith("\n") ? `${current}
+` : current;
+  return `${head}# OpenPBS Toolkit (Orca plugin): the dashboard's placeholder file
+${EXCLUDE_LINE}
+`;
+}
+function gitPath(root, name) {
+  return new Promise((resolve) => {
+    execFile2("git", ["-C", root, "rev-parse", "--git-path", name], { timeout: 1e4, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout.trim() || null));
+  });
+}
+async function excludeFromGit(root) {
+  try {
+    lstatSync(join4(root, ".git"));
+  } catch {
+    return false;
+  }
+  const reported = await gitPath(root, "info/exclude");
+  if (!reported) return false;
+  const file = isAbsolute(reported) ? reported : join4(root, reported);
+  let current = "";
+  try {
+    current = readFileSync3(file, "utf8");
+  } catch {
+  }
+  const next = withExcludeLine(current);
+  if (next === null) return true;
+  mkdirSync2(dirname3(file), { recursive: true });
+  writeFileSync2(file, next);
+  return true;
+}
+async function openDashboard(host) {
+  const ctx = await host.readContext();
+  if (!ctx?.workspaceId && !ctx?.displayName) throw new Error("open a project or folder in Orca first: the dashboard opens as a tab in it");
+  const w = focusedWorkspace(ctx, await host.listWorkspaces());
+  if (!w) throw new Error(`could not tell which workspace is focused (${ctx.displayName ?? ctx.workspaceId}); click into the project and try again`);
+  if (!isLocalWorkspace(w) || !isAbsolute(w.path)) throw new Error(`${w.name} is not a folder on this computer; the dashboard needs a local one`);
+  if (!existsSync6(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
+  const dir = join4(w.path, DASHBOARD_DIR);
+  const path = join4(w.path, DASHBOARD_FILE);
+  let created = false;
+  let madeDir = false;
+  try {
+    if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+    mkdirSync2(dir);
+    madeDir = true;
+  }
+  try {
+    writeFileSync2(path, "", { flag: "wx" });
+    created = true;
+  } catch (err) {
+    if (err.code !== "EEXIST") throw err;
+    if (!lstatSync(path).isFile()) throw new Error(`${path} exists but is not a regular file (a link or folder?); remove it and try again`);
+  }
+  try {
+    await excludeFromGit(w.path);
+  } catch {
+  }
+  try {
+    await host.openEditor(w.id, DASHBOARD_FILE);
+  } catch (err) {
+    if (created) rmSync3(path, { force: true });
+    if (madeDir) rmSync3(dir, { recursive: true, force: true });
+    throw err;
+  }
+  return { path, created };
+}
+
 // src/worker/main.ts
 var LOCKS_KEY = "lockedProfiles";
+var FRAME_BYTES = 512 * 1024;
 var secretKey = (profile) => `password:${profile}`;
 var toolkit = null;
 function installShims(log) {
   try {
-    const here = dirname3(fileURLToPath(import.meta.url));
-    const cli = join4(here, "opbs.mjs");
-    if (!existsSync6(cli)) return null;
-    const bin2 = join4(toolkitHome(), "bin");
+    const here = dirname4(fileURLToPath(import.meta.url));
+    const cli = join5(here, "opbs.mjs");
+    if (!existsSync7(cli)) return null;
+    const bin2 = join5(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtime2 = process.execPath;
     const sh = `#!/bin/sh
@@ -23269,15 +23420,15 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text, mode2) => {
-      if (existsSync6(file) && readFileSync3(file, "utf8") === text) return;
-      writeFileSync2(file, text);
+      if (existsSync7(file) && readFileSync4(file, "utf8") === text) return;
+      writeFileSync3(file, text);
       try {
         chmodSync2(file, mode2);
       } catch {
       }
     };
-    write(join4(bin2, "opbs"), sh, 493);
-    write(join4(bin2, "opbs.cmd"), cmd, 420);
+    write(join5(bin2, "opbs"), sh, 493);
+    write(join5(bin2, "opbs.cmd"), cmd, 420);
     return bin2;
   } catch (err) {
     log(`could not install the opbs CLI shim: ${err.message}`);
@@ -23338,8 +23489,7 @@ async function activate(orca) {
     try {
       const { workspaces } = await host.call("workspace.list", {});
       const w = workspaces.find((x) => x.id === event.workspaceId);
-      const local = w && (w.hostId === "local" || w.hostId === null) && !/^(\\\\wsl(\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(w.path);
-      if (!local) return next(event);
+      if (!w || !isLocalWorkspace(w)) return next(event);
     } catch {
       return next(event);
     }
@@ -23347,6 +23497,15 @@ async function activate(orca) {
     if (binDir) env.OPENPBS_TOOLKIT_BIN = binDir;
     if (event.terminalId) env.OPENPBS_ORCA_TERMINAL = event.terminalId;
     return next({ ...event, env });
+  });
+  const openDashboard2 = () => openDashboard({
+    readContext: () => host.call("workspace.readContext", {}),
+    listWorkspaces: async () => (await host.call("workspace.list", {})).workspaces,
+    openEditor: async (workspaceId, path) => void await host.call("editor.open", { workspaceId, path })
+  });
+  orca.commands.register("openpbs.dashboard", async () => {
+    const r = await openDashboard2();
+    return r.created ? `Created ${r.path}` : `Opened ${r.path}`;
   });
   orca.commands.register("openpbs.refresh", async () => {
     const names = (await tk.panelState()).profiles.map((p) => p.name);
@@ -23379,7 +23538,12 @@ async function activate(orca) {
     await tk.refresh(name, { cluster: true });
     return tk.panelState();
   });
-  orca.panels.handle("log.tail", async ({ profile, jobId, lines }) => tk.tailLog(profile, jobId, lines ?? 200));
+  orca.panels.handle("log.tail", async ({ profile, jobId, lines, offset, fromEnd, stream }) => {
+    const r = await tk.tailLog(profile, jobId, lines ?? 200, offset, stream ?? "out", { fromEnd: fromEnd === void 0 ? void 0 : Math.min(fromEnd, FRAME_BYTES), chunk: FRAME_BYTES });
+    return r.text.length > FRAME_BYTES ? { ...r, text: r.text.slice(-FRAME_BYTES) } : r;
+  });
+  orca.panels.handle("snapshot.get", async ({ profile }) => fitSnapshot(readLatest(profile), 900 * 1024));
+  orca.panels.handle("dashboard.open", async () => openDashboard2());
   orca.panels.handle("watch.remove", async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch({ profile, jobId });
     return tk.panelState();

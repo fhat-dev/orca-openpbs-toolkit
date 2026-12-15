@@ -95,6 +95,11 @@ async function act<T>(label: string, fn: () => Promise<T>, done?: (v: T) => stri
   }
 }
 
+/** The full-page dashboard, in a tab of the focused project (on an empty placeholder file, created when missing). */
+async function openDashboard(): Promise<void> {
+  await act('Opening the dashboard…', () => plugin.request('dashboard.open', null), (r) => (r.created ? `Opened the dashboard. Its tab needs a file, so the project now has an empty ${r.path}; it holds nothing and is kept out of Git.` : undefined))
+}
+
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
 
 export function setup(ctx: PanelContext): void {
@@ -207,9 +212,12 @@ function JobsTab({ snap, profile }: { snap: Snapshot | null; profile: string }) 
   }
   return (
     <Stack gap="md">
-      <Text muted size="xs">
-        Snapshot {new Date(snap.collectedAt).toLocaleTimeString()} · {snap.durationMs} ms{snap.ok ? '' : ` · ${snap.errors.length} error(s)`}
-      </Text>
+      <Row justify="between" align="center">
+        <Text muted size="xs">{`Snapshot ${new Date(snap.collectedAt).toLocaleTimeString()} · ${snap.durationMs} ms${snap.ok ? '' : ` · ${snap.errors.length} error(s)`}`}</Text>
+        <Button size="sm" variant="ghost" icon="open-external" onPress={() => void openDashboard()}>
+          Full view
+        </Button>
+      </Row>
       {!snap.ok ? (
         <Callout tone="warning" title="Collection errors">
           {snap.errors.slice(0, 5).join('\n')}
@@ -792,6 +800,7 @@ export default function Panel() {
         )}
         <Row gap="xs" align="center">
           {p ? connBadge(p) : null}
+          {p ? <IconButton icon="open-external" label="Open dashboard" tooltip="Open the full-page dashboard" disabled={!!b} onPress={() => void openDashboard()} /> : null}
           {p ? <IconButton icon="refresh" label="Refresh now" disabled={!!b} onPress={() => void act('Refreshing…', () => plugin.request('refresh', { name: p.name }))} /> : null}
         </Row>
       </Row>

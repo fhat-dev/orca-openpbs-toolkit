@@ -9,6 +9,14 @@ import { connect } from 'node:net'
 import { spawn } from 'node:child_process'
 import ssh2 from 'ssh2'
 
+/** ssh2 now and then generates an ed25519 key its own parser rejects; take one that parses. */
+function genKey(): { private: string; public: string } {
+  for (;;) {
+    const k = ssh2.utils.generateKeyPairSync('ed25519')
+    if (!(ssh2.utils.parseKey(k.private) instanceof Error) && !(ssh2.utils.parseKey(k.public) instanceof Error)) return k
+  }
+}
+
 const root = mkdtempSync(join(tmpdir(), 'opbs-jump-'))
 process.env.OPENPBS_TOOLKIT_HOME = join(root, 'home')
 // A stale agent socket (common after a reboot) must not stop key files from being tried.
@@ -16,14 +24,14 @@ process.env.SSH_AUTH_SOCK = join(root, 'no-such-agent.sock')
 const { Toolkit } = await import('../src/worker/service.ts')
 
 const listen = (s: ssh2.Server) => new Promise<number>((r) => s.listen(0, '127.0.0.1', () => r((s.address() as { port: number }).port)))
-const hostKey = () => ssh2.utils.generateKeyPairSync('ed25519').private
+const hostKey = () => genKey().private
 
 // A key pair the "user" has, and one nobody trusts.
-const userKey = ssh2.utils.generateKeyPairSync('ed25519')
+const userKey = genKey()
 const keyFile = join(root, 'id_ed25519')
 writeFileSync(keyFile, userKey.private, { mode: 0o600 })
 const wrongKeyFile = join(root, 'id_wrong')
-writeFileSync(wrongKeyFile, ssh2.utils.generateKeyPairSync('ed25519').private, { mode: 0o600 })
+writeFileSync(wrongKeyFile, genKey().private, { mode: 0o600 })
 const allowed = ssh2.utils.parseKey(userKey.public) as ssh2.ParsedKey
 
 const log: string[] = []

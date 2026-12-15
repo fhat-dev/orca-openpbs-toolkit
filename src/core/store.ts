@@ -134,3 +134,23 @@ export function pruneHistory(profile: string, days: number, now = Date.now()): n
   }
   return n
 }
+
+/**
+ * The snapshot sized for one reply over Orca's frame bridge (which refuses replies above 1 MiB):
+ * whole when it fits, else with the oldest finished jobs and then long array subjob lists
+ * dropped until it does. A note in `errors` says what was left out.
+ */
+export function fitSnapshot(s: Snapshot | null, limitBytes: number): Snapshot | null {
+  if (!s) return null
+  const size = (x: unknown) => Buffer.byteLength(JSON.stringify(x))
+  let out: Snapshot = JSON.parse(JSON.stringify(s))
+  if (size(out) <= limitBytes) return out
+  const active = out.jobs.filter((j) => !isFinished(j.state))
+  let done = out.jobs.filter((j) => isFinished(j.state))
+  for (const keep of [200, 50, 10, 0]) {
+    done = done.slice(0, keep)
+    out = { ...out, jobs: [...active, ...done], errors: [...s.errors, `showing the ${keep} most recent finished jobs: the full snapshot is too large to send at once`] }
+    if (size(out) <= limitBytes) return out
+  }
+  return { ...out, jobs: out.jobs.map((j) => (j.subjobs.length > 50 ? { ...j, subjobs: j.subjobs.slice(0, 50) } : j)) }
+}

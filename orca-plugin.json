@@ -18,14 +18,19 @@
     { "kind": "notifications:show" },
     { "kind": "terminal:send" },
     { "kind": "agent:read" },
-    { "kind": "workspace:read" }
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" }
   ],
   "contributes": {
     "panels": [
       { "id": "pbs", "title": "OpenPBS", "icon": "gauge", "entry": "src/panel/panel.tsx", "ui": "components" }
     ],
+    "customEditors": [
+      { "id": "dashboard", "title": "OpenPBS dashboard", "filenames": ["dashboard.opbs"], "icon": "images/dashboard-tab.png", "entry": "editor/main.ts", "frame": "isolated" }
+    ],
     "commands": [
-      { "id": "openpbs.refresh", "title": "OpenPBS: Refresh all profiles now" }
+      { "id": "openpbs.refresh", "title": "OpenPBS: Refresh all profiles now" },
+      { "id": "openpbs.dashboard", "title": "OpenPBS: Open dashboard" }
     ],
     "events": [
       { "on": "agent.status.changed" }
@@ -34,7 +39,7 @@
       { "event": "agent.launch.before", "onError": "pass" }
     ],
     "statusBarItems": [
-      { "id": "pbs", "text": "PBS", "icon": "gauge", "tooltip": "PBS jobs", "command": "openpbs.refresh", "alignment": "right" }
+      { "id": "pbs", "text": "PBS", "icon": "gauge", "tooltip": "PBS jobs: open the dashboard", "command": "openpbs.dashboard", "alignment": "right" }
     ],
     "settings": [
       { "key": "pollMinutes", "title": "Poll my jobs every (minutes)", "type": "integer", "default": 3, "minimum": 1, "maximum": 60 },

@@ -22,6 +22,13 @@ Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents wor
   folders, so nothing lands in a small home directory by accident. The default folder is where
   `qsub` runs when a job names none, and holds the toolkit's `.opbs/scripts` and `.opbs/live`.
   Free space and quota per folder are collected with the account info.
+- **Dashboard** — a full-page view in an editor tab: every job with filters and a large
+  live-following log, and the cluster's node pools, queues and reservations with all columns.
+  Open it from the status bar item, the sidebar (the ↗ button, or **Full view**) or the command
+  **OpenPBS: Open dashboard**. Orca shows plugin pages only as editors for a file, so the tab
+  opens on an empty placeholder, `.openpbs/dashboard.opbs`, created in the project on first open
+  and added to the checkout's local `.git/info/exclude`: it never shows in `git status`, holds
+  nothing and sets no defaults.
 - **Monitor** — background polling of your jobs (merged across PBS servers), queues, node
   pools and reservations. A sidebar panel and a status-bar item, plus optional history.
 - **Job events instead of polling** — `opbs submit`/`opbs watch` register the calling agent;
@@ -87,4 +94,6 @@ the CLI. Fixtures in `test/fixtures/` are real PBS dumps with personal and site 
 before committing).
 
 Layout: `src/core/` (pure logic: SSH, route, discovery, PBS parsers, collector, events, store,
-broker), `src/worker/` (Orca worker), `src/panel/` (sidebar panel, no build step), `src/cli/`.
+broker), `src/worker/` (Orca worker), `src/panel/` (sidebar panel, no build step),
+`src/dashboard/` (the full-page dashboard: Preact, bundled to `dist/dashboard.js` and loaded by
+`editor/main.ts`), `src/cli/`.

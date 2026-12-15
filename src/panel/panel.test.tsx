@@ -243,3 +243,16 @@ test('a new profile leaves its folders to the first connect', async () => {
   assert.equal(saved[0]!.profile.folders, undefined)
   await view.unmount()
 })
+
+test('the sidebar opens the full-page dashboard for this project', async () => {
+  const asked: unknown[] = []
+  const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.open': (i) => (asked.push(i), { path: '/w/.openpbs/dashboard.opbs', created: true }) } })
+  const view = await mount(panel, { host })
+  await view.press({ label: 'Open dashboard' })
+  assert.deepEqual(asked, [null], 'the dashboard file carries no settings, so nothing is sent')
+  assert.ok(view.find({ text: /empty \/w\/\.openpbs\/dashboard\.opbs; it holds nothing and is kept out of Git/ }), view.summary().join('\n'))
+  await view.press({ text: 'Full view' })
+  assert.equal(asked.length, 2)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

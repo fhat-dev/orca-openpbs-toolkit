@@ -10,6 +10,14 @@ import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import ssh2 from 'ssh2'
 
+/** ssh2 now and then generates an ed25519 key its own parser rejects; take one that parses. */
+function genKey(): { private: string; public: string } {
+  for (;;) {
+    const k = ssh2.utils.generateKeyPairSync('ed25519')
+    if (!(ssh2.utils.parseKey(k.private) instanceof Error) && !(ssh2.utils.parseKey(k.public) instanceof Error)) return k
+  }
+}
+
 const root = mkdtempSync(join(tmpdir(), 'opbs-e2e-'))
 process.env.OPENPBS_TOOLKIT_HOME = join(root, 'home')
 const scratch = join(root, 'scratch')
@@ -31,8 +39,8 @@ writeFileSync(pbsConf, `PBS_SERVER=pbs101\nPBS_EXEC=${join(root, 'pbs-exec')}\nP
 let authAttempts = 0
 let keyAttempts = 0
 const PASSWORD = 'correct horse'
-const hostKey = ssh2.utils.generateKeyPairSync('ed25519').private
-const userKey = ssh2.utils.generateKeyPairSync('ed25519')
+const hostKey = genKey().private
+const userKey = genKey()
 const allowedKey = ssh2.utils.parseKey(userKey.public) as ssh2.ParsedKey
 const server = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
   client.on('authentication', (ctx) => {
@@ -94,8 +102,8 @@ after(() => {
   server.close()
 })
 
-const cli = (args: string[], env: Record<string, string> = {}) =>
-  promisify(execFile)(process.execPath, [cliPath, ...args], { env: { ...process.env, ...env }, timeout: 60_000 }).then(
+const cli = (args: string[], env: Record<string, string> = {}, cwd?: string) =>
+  promisify(execFile)(process.execPath, [cliPath, ...args], { env: { ...process.env, ...env }, timeout: 60_000, cwd: cwd ?? root }).then(
     (r) => ({ code: 0, ...r }),
     (e) => ({ code: e.code as number, stdout: e.stdout as string, stderr: e.stderr as string })
   )
@@ -274,7 +282,7 @@ test('key login: nothing stored, no password sent, and the PBS setup is discover
   assert.ok(snap.jobs.some((j) => j.id === '1000.pbs101'), snap.errors.join('; '))
 
   const wrong = join(root, 'id_wrong')
-  writeFileSync(wrong, ssh2.utils.generateKeyPairSync('ed25519').private, { mode: 0o600 })
+  writeFileSync(wrong, genKey().private, { mode: 0o600 })
   await tk.saveProfile({ name: 'badkey', host: '127.0.0.1', port, user: userInfo().username, auth: 'key', keyPath: wrong, sshConfig: false, enabled: false })
   const keysBefore = keyAttempts
   const bad = await tk.test('badkey')

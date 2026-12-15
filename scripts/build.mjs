@@ -22,4 +22,18 @@ const common = {
 
 await build({ ...common, entryPoints: ['src/worker/main.ts'], outfile: 'dist/worker.mjs' })
 await build({ ...common, entryPoints: ['src/cli/opbs.ts'], outfile: 'dist/opbs.mjs', banner: { js: '#!/usr/bin/env node\n' + common.banner.js } })
-console.log('built dist/worker.mjs and dist/opbs.mjs')
+// The dashboard runs in Orca's editor frame (a browser): Preact and our pure modules only.
+await build({
+  entryPoints: ['src/dashboard/main.tsx'],
+  outfile: 'dist/dashboard.js',
+  bundle: true,
+  platform: 'browser',
+  format: 'esm',
+  target: 'es2022',
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  minify: true,
+  legalComments: 'none',
+  logLevel: 'warning'
+})
+console.log('built dist/worker.mjs, dist/opbs.mjs and dist/dashboard.js')

@@ -2,6 +2,7 @@
 import type { PanelState } from '../worker/service.ts'
 import type { LogRead } from '../core/livelog.ts'
 import type { ProfileInput } from '../core/profiles.ts'
+import type { Snapshot } from '../core/types.ts'
 
 export type { PanelState }
 
@@ -15,7 +16,15 @@ declare module 'orca' {
     'profile.password': { input: { name: string; password: string }; output: PanelState }
     'profile.test': { input: { name: string }; output: { ok: boolean; message: string } }
     refresh: { input: { name: string }; output: PanelState }
-    'log.tail': { input: { profile: string; jobId: string; lines?: number }; output: LogRead & { jobId: string; state: string | null } }
+    /**
+     * `offset`: the bytes after it; `fromEnd`: the last bytes (both base64 in `data`, at most
+     * 512 KiB so a reply stays under Orca's 1 MiB limit); else the last `lines` as text.
+     */
+    'log.tail': { input: { profile: string; jobId: string; lines?: number; offset?: number; fromEnd?: number; stream?: 'out' | 'err' }; output: LogRead & { jobId: string; state: string | null } }
+    /** The full latest snapshot (all finished jobs, cluster info), for the dashboard. */
+    'snapshot.get': { input: { profile: string }; output: Snapshot | null }
+    /** Open (creating if missing) the focused workspace's .cluster.opbs in the dashboard. */
+    'dashboard.open': { input: Record<string, never> | null; output: { path: string; created: boolean } }
     'watch.remove': { input: { profile: string; jobId: string }; output: PanelState }
   }
   interface PluginPanelEvents {

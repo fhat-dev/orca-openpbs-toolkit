@@ -6,10 +6,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Toolkit, type AgentState, type HostAdapter, type ToolkitSettings } from './service.ts'
 import { ensureDir, toolkitHome } from '../core/paths.ts'
+import { readLatest } from '../core/store.ts'
+import { isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
+import { fitSnapshot } from '../core/store.ts'
 import type { ProfileInput } from '../core/profiles.ts'
 import '../panel/protocol.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
+/** Orca refuses a frame request's reply above 1 MiB; base64 adds a third, so 512 KiB of log is safe. */
+const FRAME_BYTES = 512 * 1024
 const secretKey = (profile: string) => `password:${profile}`
 
 let toolkit: Toolkit | null = null
@@ -112,8 +117,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       const { workspaces } = await host.call('workspace.list', {})
       const w = workspaces.find((x) => x.id === event.workspaceId)
-      const local = w && (w.hostId === 'local' || w.hostId === null) && !/^(\\\\wsl(\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(w.path)
-      if (!local) return next(event)
+      if (!w || !isLocalWorkspace(w)) return next(event)
     } catch {
       return next(event)
     }
@@ -121,6 +125,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (binDir) env.OPENPBS_TOOLKIT_BIN = binDir
     if (event.terminalId) env.OPENPBS_ORCA_TERMINAL = event.terminalId
     return next({ ...event, env })
+  })
+
+  const openDashboard = () =>
+    openDashboardIn({
+      readContext: () => host.call('workspace.readContext', {}),
+      listWorkspaces: async () => (await host.call('workspace.list', {})).workspaces,
+      openEditor: async (workspaceId, path) => void (await host.call('editor.open', { workspaceId, path }))
+    })
+
+  orca.commands.register('openpbs.dashboard', async () => {
+    const r = await openDashboard()
+    return r.created ? `Created ${r.path}` : `Opened ${r.path}`
   })
 
   orca.commands.register('openpbs.refresh', async () => {
@@ -156,7 +172,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await tk.refresh(name, { cluster: true })
     return tk.panelState()
   })
-  orca.panels.handle('log.tail', async ({ profile, jobId, lines }) => tk.tailLog(profile, jobId, lines ?? 200))
+  orca.panels.handle('log.tail', async ({ profile, jobId, lines, offset, fromEnd, stream }) => {
+    const r = await tk.tailLog(profile, jobId, lines ?? 200, offset, stream ?? 'out', { fromEnd: fromEnd === undefined ? undefined : Math.min(fromEnd, FRAME_BYTES), chunk: FRAME_BYTES })
+    // Text mode: long lines could still pass the limit; keep the end, which is what matters.
+    return r.text.length > FRAME_BYTES ? { ...r, text: r.text.slice(-FRAME_BYTES) } : r
+  })
+  orca.panels.handle('snapshot.get', async ({ profile }) => fitSnapshot(readLatest(profile), 900 * 1024))
+  orca.panels.handle('dashboard.open', async () => openDashboard())
   orca.panels.handle('watch.remove', async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch!({ profile, jobId })
     return tk.panelState()
