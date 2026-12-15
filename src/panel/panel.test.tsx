@@ -98,6 +98,9 @@ test('with no profiles: an empty list and a button that opens the form; saving a
   const view = await mount(panel, { host })
   assert.match(view.summary().join('\n'), /EmptyState "No cluster profiles yet"/)
   assert.ok(!view.find({ text: 'Add a profile' }), 'the form stays closed until asked for')
+  for (const label of ['Jobs', 'Cluster', 'Events']) {
+    assert.equal((view.find({ text: label }) as unknown as { props?: { disabled?: boolean } } | null)?.props?.disabled, true, `${label} needs a profile`)
+  }
   await view.press({ text: 'Add profile' })
   assert.ok(view.find({ text: 'Add a profile' }), view.summary().join('\n'))
   assert.ok(view.find({ label: 'Username' }) && view.find({ label: 'Login host' }), 'plain host and username fields, no cluster presets')

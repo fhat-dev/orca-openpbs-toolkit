@@ -516,7 +516,7 @@ function ProfileForm({ s }: { s: PanelState }) {
         </Field>
       )}
       <Field label="Project codes (optional)" description="Charge codes for qsub -P, comma separated; the first is the default.">
-        <Input label="Project codes" labelHidden value={read(fProjects)} onChange={(v) => set(fProjects, v)} />
+        <Input label="Project codes" labelHidden placeholder="e.g. 12345678, gpu-proj" value={read(fProjects)} onChange={(v) => set(fProjects, v)} />
       </Field>
       <Switch label="Poll in the background" checked={read(fEnabled)} onChange={(v) => set(fEnabled, v)} />
       <Collapsible title="Advanced" description="Jump hosts, SSH config, work directory" defaultOpen={!!(read(fJump) || read(fScratch) || !read(fSshConfig))}>
@@ -606,7 +606,7 @@ export default function Panel() {
         <Tab value="cluster" label="Cluster" icon="gauge" disabled={!p}>
           <ClusterTab snap={snap} />
         </Tab>
-        <Tab value="events" label="Events" icon="bell">
+        <Tab value="events" label="Events" icon="bell" disabled={!p}>
           <EventsTab s={s} />
         </Tab>
         <Tab value="profiles" label="Profiles" icon="settings">
