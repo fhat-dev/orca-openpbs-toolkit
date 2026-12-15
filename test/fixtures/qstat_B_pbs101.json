@@ -16,7 +16,7 @@
             "acl_resv_user_enable": "True",
             "acl_resv_users": "pbsadmin@*",
             "managers": "accessadmin@*,amadmin@*,elasticsearch@host,pbsadmin@*,root@host,root@host,root@host,root@host,root@*",
-            "operators": "anon52934b@*,pbsadmin@*",
+            "operators": "user1@*,pbsadmin@*",
             "default_queue": "normal",
             "log_events": 511,
             "mailer": "/usr/sbin/sendmail",
