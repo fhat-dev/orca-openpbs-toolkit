@@ -1,0 +1,261 @@
+{
+    "timestamp": 1791861897,
+    "pbs_version": "2025.2.2.20260209105947",
+    "pbs_server": "pbs101",
+    "Queue": {
+        "workq": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "user1,anonb40b90,anon1faed7,anoncf0ab8",
+            "resources_min": {
+                "ncpus": 1,
+                "ngpus": 1
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "gpu4": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "resources_min": {
+                "ncpus": 1,
+                "ngpus": 1
+            },
+            "enabled": "False",
+            "started": "False"
+        },
+        "aiq1": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 7,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:6 Exiting:0 Begun:1 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 1,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 1,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "4gpu"
+            },
+            "resources_assigned": {
+                "mem": "660gb",
+                "mpiprocs": 0,
+                "ncpus": 96,
+                "nodect": 6
+            },
+            "max_run": "[u:user3=20]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "aiq2": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 3,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 2,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "4gpu"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=5]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "aiq3": {
+            "queue_type": "Execution",
+            "Priority": 20,
+            "total_jobs": 13,
+            "state_count": "Transit:0 Queued:4 Held:0 Waiting:0 Running:9 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 4,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 4,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "4gpu"
+            },
+            "resources_assigned": {
+                "mem": "3960gb",
+                "mpiprocs": 0,
+                "ncpus": 576,
+                "nodect": 9
+            },
+            "max_run": "[u:user4=10]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "aiq4": {
+            "queue_type": "Execution",
+            "Priority": 30,
+            "total_jobs": 2,
+            "state_count": "Transit:0 Queued:2 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 5,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "4gpu"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=5]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "aidev": {
+            "queue_type": "Execution",
+            "Priority": 100,
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 4,
+                "walltime": "02:00:00"
+            },
+            "resources_min": {
+                "ngpus": 1
+            },
+            "default_chunk": {
+                "node_pool": "4gpu"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=2]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "ailong": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 1,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:1 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 4,
+                "walltime": "120:00:00"
+            },
+            "resources_min": {
+                "ngpus": 1,
+                "walltime": "24:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "4gpu"
+            },
+            "resources_assigned": {
+                "mem": "330gb",
+                "mpiprocs": 0,
+                "ncpus": 48,
+                "nodect": 1
+            },
+            "max_run": "[u:PBS_GENERIC=1]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "aindustry": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "resources_min": {
+                "ngpus": 1
+            },
+            "enabled": "False",
+            "started": "False"
+        },
+        "ai": {
+            "queue_type": "Route",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "resources_min": {
+                "ngpus": 1
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "route_destinations": "aiq1,aiq2,aiq3,aiq4,aidev,ailong",
+            "enabled": "True",
+            "started": "True"
+        },
+        "aiq5": {
+            "queue_type": "Execution",
+            "Priority": 30,
+            "total_jobs": 6,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:6 Exiting:0 Begun:0 ",
+            "resources_max": {
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 8,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "8gpu"
+            },
+            "resources_assigned": {
+                "mem": "5280gb",
+                "mpiprocs": 0,
+                "ncpus": 768,
+                "nodect": 6
+            },
+            "max_run": "[u:PBS_GENERIC=5]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "dedicated": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "user1,anon3848e9,anonc5ff5b,anon141f56",
+            "enabled": "True",
+            "started": "True"
+        },
+        "ms-testing": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "anonb40b90,anonfefbdb,anon4ecb69,anon564615,anon44d55d,anon1faed7,anonf280f8,anoncf0ab8,anon5851c2",
+            "default_chunk": {
+                "node_pool": "job-1"
+            },
+            "enabled": "True",
+            "started": "True"
+        }
+    }
+}

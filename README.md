@@ -1,0 +1,83 @@
+# OpenPBS Toolkit — an Orca plugin for PBS clusters
+
+Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents working in
+[Orca](https://github.com/stablyai/orca):
+
+- **Cluster profiles** — any number of cluster logins: a login host, a username, and an SSH
+  key or a password. The plugin holds one persistent SSH connection per profile, so agents
+  never type or see credentials. Works on macOS, Linux and Windows.
+  - **SSH key** (default): your ssh-agent, then `IdentityFile` from `~/.ssh/config`, then
+    `~/.ssh/id_*`, or a key file you name. Nothing secret is stored.
+  - **Password**: entered once and kept in Orca's encrypted secrets (OS keychain). Each
+    connect tries it once; if the cluster rejects it, the profile stops until you enter it
+    again, so a wrong password cannot lock your account.
+  - Jump hosts (ProxyJump chains) and `~/.ssh/config` aliases work as they do for `ssh`.
+- **Nothing cluster-specific to configure** — on first connect the plugin asks the cluster
+  where `qstat` lives (login `PATH` or `/etc/pbs.conf`), which PBS server it talks to and which
+  peer servers its routing queues send jobs to, the time zone PBS prints times in, and your
+  login shell. You can override any of these on the profile.
+- **Monitor** — background polling of your jobs (merged across PBS servers), queues, node
+  pools and reservations. A sidebar panel and a status-bar item, plus optional history.
+- **Job events instead of polling** — `opbs submit`/`opbs watch` register the calling agent;
+  when the job starts, nears its walltime or finishes, the plugin types a one-line event into
+  that agent's Orca terminal (only while it is idle) and shows a desktop notification.
+  `opbs wait` blocks without its own SSH traffic.
+- **Live job output** — `opbs submit` adds a `tee` preamble so `opbs log <id> -f` shows output
+  while the job runs (PBS itself only copies `.OU` back at the end).
+
+Requirements: PBS Pro 18+ or OpenPBS on the cluster (`qstat -F json`). Slurm, Torque and SGE
+are not supported. Logins that need a second factor (a one-time code after the key or
+password) are not supported yet; a key with a passphrase must be loaded into ssh-agent.
+
+## Install (local, while in development)
+
+```sh
+npm install
+npm run build                # bundles dist/worker.mjs and dist/opbs.mjs (commit dist/)
+orca plugin validate . --json
+orca plugin dev load . --json   # prints the access it asks for and an --approve fingerprint
+```
+
+The plugin runs code (`trusted-worker`), so Orca asks you to approve it and the access it
+requests: storage, secrets, settings, notifications, typing into terminals (for job
+events), reading agent status and workspaces, and a hook on agent launch.
+
+Then open the **OpenPBS** panel in the right sidebar → **Profiles** → **Add profile**.
+
+## The `opbs` CLI
+
+The plugin writes a shim to `~/.openpbs-toolkit/bin/opbs` (and `opbs.cmd` on Windows) each
+time it starts. Agents that Orca launches also get `OPENPBS_TOOLKIT_BIN` and
+`OPENPBS_ORCA_TERMINAL` in their environment.
+
+```sh
+opbs doctor                                   # plugin, profiles, connections
+opbs profile add --name hpc --host login.hpc.example.org --user me --key
+opbs status                                   # my jobs, live + PBS history
+opbs queues --refresh                         # limits, per-user caps, backlog, free GPUs
+opbs submit train.pbs --cwd /scratch/me/proj  # upload, tee, qsub, watch
+opbs log 1234567.pbs1 -f                      # live output
+opbs wait 1234567.pbs1                        # exit 0 ok, 1 failed, 2 timeout
+opbs job 1234567.pbs1                         # scheduler outcome, resources, next step
+opbs exec -- 'ls $HOME'                       # anything else, over the shared connection
+```
+
+`--profile NAME` (or `OPBS_PROFILE`) picks a profile; `--json` gives machine-readable
+output. State lives in `~/.openpbs-toolkit/` (`OPENPBS_TOOLKIT_HOME` overrides).
+
+## Develop
+
+```sh
+orca plugin types .     # regenerate .orca/types (git-ignored)
+npm run check           # tsc + Node tests (parsers, discovery, events, an end-to-end run) + build
+orca plugin test .      # panel tests in Orca's runtime
+```
+
+`test/e2e.spec.ts` runs the whole chain without a cluster: an in-process SSH server (password
+and key logins), fake `qsub`/`qstat` that really run the job script, the worker service and
+the CLI. Fixtures in `test/fixtures/` are real PBS dumps with personal and site data replaced
+(`scripts/scrub-fixtures.mjs <your-username>` handles personal data; run it on any new dump
+before committing).
+
+Layout: `src/core/` (pure logic: SSH, route, discovery, PBS parsers, collector, events, store,
+broker), `src/worker/` (Orca worker), `src/panel/` (sidebar panel, no build step), `src/cli/`.

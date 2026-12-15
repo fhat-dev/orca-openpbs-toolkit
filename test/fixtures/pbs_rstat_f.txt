@@ -1,0 +1,68 @@
+Resv ID: R25699184.pbs101
+Reserve_Name = RITM0000001
+Reserve_Owner = pbsadmin@hpc-pbs01.cluster.example
+reserve_state = RESV_CONFIRMED
+reserve_substate = 2
+reserve_start = Wed Oct 21 00:01:00 2026
+reserve_end = Wed Oct 21 23:59:00 2026
+reserve_duration = 86280
+queue = R25699184
+Resource_List.jobprio = 1
+Resource_List.mem = 1320gb
+Resource_List.ncpus = 192
+Resource_List.ngpus = 12
+Resource_List.organisation = org_default
+Resource_List.parent_organisation = parent_org_default
+Resource_List.project_category = category_default
+Resource_List.queue_charge_rate = 1
+Resource_List.scientific_area = area_default
+Resource_List.software = software_default
+Resource_List.user_organisation = user_org_default
+Resource_List.nodect = 3
+Resource_List.select = 3:ncpus=64:mem=440GB:ngpus=4:node_pool=gpu
+Resource_List.place = free
+Resource_List.walltime = 23:58:00
+resv_nodes = (x1000c0s0b0n0:ncpus=64:mem=461373440kb:ngpus=4)+(x1000c0s0b0n1:ncpus=64:mem=461373440kb:ngpus=4)+(x1000c0s1b0n0:ncpus=64:mem=461373440kb:ngpus=4)
+Authorized_Users = pbsadmin@host,+anon67f4f2@*,+anon4c9edf@*,+anonf07ea8@*,+anon47b4b8@*,+anon140481@*,+anon7173b4@*,+anon22f197@*,+anonafaaf8@*,+anon18bb29@*,+anon6d0f6d@*,+anon6bec2f@*
+server = pbs101
+ctime = Tue Oct 06 10:00:27 2026
+mtime = Sat Oct 10 17:56:47 2026
+Variable_List = PBS_O_LOGNAME=pbsadmin,PBS_O_HOST=hpc-pbs01.cluster.example,PBS_O_MAIL=/var/spool/mail/pbsadmin
+reserve_count = 1
+reserve_retry = Thu Jan 01 07:30:00 1970
+partition = pbs-default
+
+Resv ID: R25733775.pbs101
+Reserve_Name = RITM0000002
+Reserve_Owner = pbsadmin@hpc-vis03.cluster.example
+reserve_state = RESV_CONFIRMED
+reserve_substate = 2
+reserve_start = Wed Oct 14 13:00:00 2026
+reserve_end = Wed Oct 14 18:00:00 2026
+reserve_duration = 18000
+queue = R25733775
+Resource_List.jobprio = 1
+Resource_List.mem = 1760gb
+Resource_List.ncpus = 384
+Resource_List.ngpus = 8
+Resource_List.organisation = org_default
+Resource_List.parent_organisation = parent_org_default
+Resource_List.project_category = category_default
+Resource_List.queue_charge_rate = 1
+Resource_List.scientific_area = area_default
+Resource_List.software = software_default
+Resource_List.user_organisation = user_org_default
+Resource_List.nodect = 4
+Resource_List.select = 2:ncpus=128:mem=440GB+2:ngpus=4:ncpus=64:mem=440GB
+Resource_List.place = free
+Resource_List.walltime = 05:00:00
+resv_nodes = (x1001c0s0b0n1:ncpus=128:mem=461373440kb)+(x1001c0s0b1n1:ncpus=128:mem=461373440kb)+(x1000c0s0b0n0:ngpus=4:ncpus=64:mem=461373440kb)+(x1000c0s0b0n1:ngpus=4:ncpus=64:mem=461373440kb)
+Authorized_Users = pbsadmin@host,+anoncf0ab8@*,+anonb40b90@*,+anon1623bf@*,+anond4224c@*,+anon1cb00e@*,+anon8698c9@*,+anon22a4c3@*,+anon240464@*,+anon03ffd9@*,+anonbe29ad@*,+anon477723@*,+anon05a1d7@*,+anona09832@*,+anonbd6a62@*,+anone4705e@*,+anon8d7b66@*,+anone77d1b@*,+anon9f74f2@*,+anon0f6a90@*,+anon9058d4@*,+anon45faf3@*,+anon08677d@*,+anonea6c40@*,+anonbf1309@*,+anonbb7a9d@*,+anon6ffc6a@*,+anon4a943f@*,+anon465065@*,+anon18d6c9@*,+anone901ce@*,+anon7537f9@*
+server = pbs101
+ctime = Fri Oct 09 09:48:46 2026
+mtime = Sun Oct 11 16:47:29 2026
+Variable_List = PBS_O_LOGNAME=pbsadmin,PBS_O_HOST=hpc-vis03.cluster.example,PBS_O_MAIL=/var/spool/mail/pbsadmin
+reserve_count = 1
+reserve_retry = Thu Jan 01 07:30:00 1970
+partition = pbs-default
+

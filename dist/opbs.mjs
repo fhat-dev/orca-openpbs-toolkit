@@ -1,0 +1,773 @@
+#!/usr/bin/env node
+import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);
+
+// src/cli/opbs.ts
+import { readFileSync as readFileSync2 } from "node:fs";
+import { basename } from "node:path";
+
+// src/core/broker.ts
+import { createServer, request } from "node:http";
+
+// src/core/paths.ts
+import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync, existsSync, appendFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+function toolkitHome() {
+  return process.env.OPENPBS_TOOLKIT_HOME || join(homedir(), ".openpbs-toolkit");
+}
+var paths = {
+  home: () => toolkitHome(),
+  profiles: () => join(toolkitHome(), "profiles.json"),
+  broker: () => join(toolkitHome(), "broker.json"),
+  knownHosts: () => join(toolkitHome(), "known_hosts.json"),
+  watches: () => join(toolkitHome(), "watches.json"),
+  events: () => join(toolkitHome(), "events.jsonl"),
+  pending: () => join(toolkitHome(), "pending-pushes.json"),
+  monitorDir: (profile) => join(toolkitHome(), "monitor", safeName(profile)),
+  latest: (profile) => join(toolkitHome(), "monitor", safeName(profile), "latest.json"),
+  historyDir: (profile) => join(toolkitHome(), "monitor", safeName(profile), "history"),
+  factsDir: (profile) => join(toolkitHome(), "facts", safeName(profile))
+};
+function safeName(s) {
+  return s.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+function readJson(file, fallback) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+function readJsonl(file) {
+  if (!existsSync(file)) return [];
+  const out = [];
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line));
+    } catch {
+    }
+  }
+  return out;
+}
+
+// src/core/broker.ts
+var RpcError = class extends Error {
+  code;
+  status;
+  constructor(code, message, status = 400) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+};
+var BrokerUnavailable = class extends Error {
+};
+function brokerInfo() {
+  return readJson(paths.broker(), null);
+}
+function call(method, body = {}, timeoutMs = 18e4) {
+  const info = brokerInfo();
+  if (!info) return Promise.reject(new BrokerUnavailable("the OpenPBS Toolkit plugin is not running (no broker.json). Open Orca and enable the plugin."));
+  const payload = JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: "127.0.0.1",
+        port: info.port,
+        method: "POST",
+        path: `/v1/${method}`,
+        headers: { authorization: `Bearer ${info.token}`, "content-type": "application/json", "content-length": Buffer.byteLength(payload) },
+        timeout: timeoutMs
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          try {
+            const doc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (doc.ok) resolve(doc.result);
+            else reject(new RpcError(doc.error?.code ?? "error", doc.error?.message ?? "request failed", res.statusCode ?? 500));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error(`broker call ${method} timed out`)));
+    req.on("error", (err) => {
+      if (err.code === "ECONNREFUSED" || err.code === "ECONNRESET") reject(new BrokerUnavailable("the OpenPBS Toolkit plugin is not running (broker refused the connection). Open Orca and enable the plugin."));
+      else reject(err);
+    });
+    req.end(payload);
+  });
+}
+
+// src/core/profiles.ts
+function loadProfiles() {
+  const f = readJson(paths.profiles(), { version: 1, profiles: [] });
+  if (!Array.isArray(f.profiles)) f.profiles = [];
+  return f;
+}
+function getProfile(name) {
+  const f = loadProfiles();
+  const want = name || process.env.OPBS_PROFILE || f.defaultProfile || (f.profiles.length === 1 ? f.profiles[0].name : void 0);
+  return f.profiles.find((p) => p.name === want) ?? null;
+}
+
+// src/core/route.ts
+function parseJumpSpec(spec) {
+  const s = spec.trim();
+  const m = /^(?:([^@]+)@)?(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(s);
+  if (!m) throw new Error(`bad jump host "${spec}" (user@host[:port])`);
+  return { user: m[1], host: m[2].replace(/^\[|\]$/g, ""), port: m[3] ? Number(m[3]) : void 0 };
+}
+function parseJumpList(spec) {
+  if (!spec || !spec.trim() || spec.trim() === "none") return [];
+  return spec.split(",").map(parseJumpSpec);
+}
+function formatJumps(jumps) {
+  return (jumps ?? []).map((j) => `${j.user ? `${j.user}@` : ""}${j.host}${j.port ? `:${j.port}` : ""}`).join(",");
+}
+
+// src/core/pbs/units.ts
+var MEM_UNITS = { b: 1 / 1024, kb: 1, mb: 1024, gb: 1024 ** 2, tb: 1024 ** 3, pb: 1024 ** 4 };
+function formatWalltime(seconds) {
+  if (seconds === null || seconds === void 0) return "-";
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s % 3600 / 60);
+  const sec = s % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+}
+function describeExit(status) {
+  if (status === null || status === void 0) return "no exit status";
+  if (status === 0) return "exit 0 (success)";
+  if (status === 143) return "exit 143 (SIGTERM: qdel or walltime kill)";
+  if (status === 137) return "exit 137 (SIGKILL: usually out of memory, or qdel -W force)";
+  if (status === 139) return "exit 139 (SIGSEGV: crash)";
+  if (status === 134) return "exit 134 (SIGABRT: crash/assert)";
+  if (status > 128) return `exit ${status} (signal ${status - 128})`;
+  if (status < 0) return `exit ${status} (PBS failure before the script ran)`;
+  return `exit ${status} (program's own exit code)`;
+}
+
+// src/core/pbs/parse.ts
+var FINISHED_STATES = /* @__PURE__ */ new Set(["F", "X"]);
+var isFinished = (state) => FINISHED_STATES.has(state);
+var BYTES = { "": 1024, k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 1024 ** 4, p: 1024 ** 5 };
+
+// src/core/events.ts
+function normalizeJobId(id) {
+  return id.trim().split("@")[0];
+}
+function sameJob(a, b) {
+  const na = normalizeJobId(a);
+  const nb = normalizeJobId(b);
+  if (na === nb) return true;
+  const seq = (s) => s.split(".")[0];
+  return (!na.includes(".") || !nb.includes(".")) && seq(na) === seq(nb);
+}
+function findJob(jobs, id) {
+  const top = jobs.find((j) => sameJob(j.id, id));
+  if (top) return top;
+  const m = /^(\d+)\[(\d+)\](?:\.([^@]+))?/.exec(normalizeJobId(id));
+  if (!m) return void 0;
+  const parent = jobs.find((j) => j.isArray && j.id.startsWith(`${m[1]}[]`) && (!m[3] || j.id.endsWith(`.${m[3]}`)));
+  const sj = parent?.subjobs.find((x) => x.index === Number(m[2]));
+  if (!parent || !sj) return void 0;
+  return {
+    ...parent,
+    id: sj.id,
+    name: `${parent.name}[${sj.index}]`,
+    state: sj.state,
+    nodes: sj.nodes,
+    stime: sj.stime ?? null,
+    obittime: sj.obittime ?? null,
+    exitStatus: sj.exitStatus ?? null,
+    comment: sj.comment ?? null,
+    used: {},
+    isArray: false,
+    array: null,
+    subjobs: []
+  };
+}
+function summarizeSubjobs(j) {
+  const by = /* @__PURE__ */ new Map();
+  let failed = 0;
+  for (const s of j.subjobs) {
+    by.set(s.state, (by.get(s.state) ?? 0) + 1);
+    if (isFinished(s.state) && s.exitStatus !== null && s.exitStatus !== void 0 && s.exitStatus !== 0) failed++;
+  }
+  const parts = [...by.entries()].map(([k, v]) => `${v} ${k}`);
+  return `${j.subjobs.length} total (${parts.join(", ")})${failed ? `, ${failed} failed` : ""}`;
+}
+function readEvents(sinceMs = 0, profile) {
+  return readJsonl(paths.events()).filter((e) => e.at >= sinceMs && (!profile || e.profile === profile));
+}
+
+// src/core/store.ts
+function readLatest(profile) {
+  return readJson(paths.latest(profile), null);
+}
+
+// src/core/livelog.ts
+var LOG_CHUNK = 1024 * 1024;
+
+// src/cli/opbs.ts
+import { StringDecoder } from "node:string_decoder";
+var VERSION = "0.1.0";
+var BOOL_FLAGS = /* @__PURE__ */ new Set(["stderr", "enabled", "no-ssh-config", "json", "help", "h", "f", "follow", "refresh", "cluster", "account", "no-tee", "no-watch", "no-push", "push", "remote", "password", "password-stdin", "all", "disabled"]);
+var OPTIONAL_VALUE = /* @__PURE__ */ new Set(["key"]);
+function parseArgs(argv) {
+  const out = { _: [], flags: {}, rest: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--") {
+      out.rest = argv.slice(i + 1);
+      break;
+    }
+    if (a.startsWith("--")) {
+      const [k, v] = a.slice(2).split(/=(.*)/s, 2);
+      if (v !== void 0) out.flags[k] = v;
+      else if (BOOL_FLAGS.has(k)) out.flags[k] = true;
+      else if (OPTIONAL_VALUE.has(k) && (i + 1 >= argv.length || argv[i + 1].startsWith("-"))) out.flags[k] = true;
+      else out.flags[k] = argv[++i] ?? "";
+    } else if (a.startsWith("-") && a.length > 1 && !/^-\d/.test(a)) {
+      const k = a.slice(1);
+      if (BOOL_FLAGS.has(k)) out.flags[k] = true;
+      else out.flags[k] = argv[++i] ?? "";
+    } else out._.push(a);
+  }
+  return out;
+}
+var str = (a, ...keys) => {
+  for (const k of keys) if (typeof a.flags[k] === "string") return a.flags[k];
+  return void 0;
+};
+var bool = (a, ...keys) => keys.some((k) => a.flags[k] === true);
+var UsageError = class extends Error {
+};
+function die(message, code = 1) {
+  process.stderr.write(`opbs: ${message}
+`);
+  process.exit(code);
+}
+function print(v, json, human) {
+  process.stdout.write(json ? JSON.stringify(v, null, 2) + "\n" : human() + "\n");
+}
+function parseDuration(s, fallbackMs) {
+  if (!s) return fallbackMs;
+  const m = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?$/.exec(s.trim());
+  if (!m) throw new UsageError(`bad duration "${s}" (e.g. 90s, 30m, 4h)`);
+  const mult = { ms: 1, s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[m[2] ?? "s"];
+  return Number(m[1]) * mult;
+}
+function resolveProfile(a) {
+  const name = str(a, "profile", "p");
+  const p = getProfile(name);
+  if (!p) {
+    const names = loadProfiles().profiles.map((x) => x.name);
+    die(name ? `no profile "${name}" (have: ${names.join(", ") || "none"})` : names.length ? `several profiles (${names.join(", ")}); pass --profile or set a default (opbs profile default <name>)` : "no profile yet: add one in the OpenPBS panel in Orca, or `opbs profile add`", 5);
+  }
+  return p;
+}
+function callerIdentity() {
+  return {
+    terminalId: process.env.OPENPBS_ORCA_TERMINAL || process.env.ORCA_TERMINAL_ID || void 0,
+    sessionId: process.env.ORCA_AGENT_SESSION_ID || void 0,
+    cwd: process.cwd()
+  };
+}
+var ago = (ms) => {
+  if (!ms) return "-";
+  const s = Math.round((Date.now() - ms) / 1e3);
+  if (s < 90) return `${s}s ago`;
+  if (s < 5400) return `${Math.round(s / 60)}m ago`;
+  if (s < 172800) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+};
+function table(rows) {
+  if (!rows.length) return "";
+  const w = rows[0].map((_, i) => Math.max(...rows.map((r) => (r[i] ?? "").length)));
+  return rows.map((r) => r.map((c, i) => i === r.length - 1 ? c : c.padEnd(w[i])).join("  ")).join("\n");
+}
+function jobRow(j) {
+  const res = `${j.requested.ngpus ? `${j.requested.ngpus}g ` : ""}${j.requested.ncpus ?? "?"}c`;
+  const wall = `${formatWalltime(j.used.walltimeS)}/${formatWalltime(j.requested.walltimeS)}`;
+  const tail = isFinished(j.state) ? `exit ${j.exitStatus ?? "?"} ${ago(j.obittime)}` : j.state === "Q" ? `queued ${ago(j.qtime)}` : (j.comment ?? "").slice(0, 50);
+  return [j.id, j.name.slice(0, 24), j.state, j.queue, res, wall, j.isArray && j.subjobs.length ? `[${summarizeSubjobs(j)}] ${tail}` : tail];
+}
+function jobDetail(j, p) {
+  const lines = [
+    `${j.id}  ${j.name}  (profile ${p.name}, ${p.host})`,
+    `state      ${j.state}${j.movedTo ? ` (routed to ${j.movedTo})` : ""}   queue ${j.queue}   server ${j.pbsServer}   project ${j.project ?? "-"}`,
+    `requested  ${j.requested.ngpus ?? 0} GPU, ${j.requested.ncpus ?? "?"} CPU, ${j.requested.memKb ? Math.round(j.requested.memKb / 1048576) + " GB" : "?"} mem, walltime ${formatWalltime(j.requested.walltimeS)}${j.select ? `   select=${j.select}` : ""}`,
+    `used       walltime ${formatWalltime(j.used.walltimeS)}, cput ${formatWalltime(j.used.cputS)}, mem ${j.used.memKb ? Math.round(j.used.memKb / 1048576) + " GB" : "-"}`,
+    `times      queued ${j.qtime ? new Date(j.qtime).toLocaleString() : "-"}, started ${j.stime ? new Date(j.stime).toLocaleString() : "-"}, ended ${j.obittime ? new Date(j.obittime).toLocaleString() : "-"}`
+  ];
+  if (j.nodes.length) lines.push(`nodes      ${j.nodes.join(", ")}`);
+  if (isFinished(j.state)) lines.push(`outcome    ${describeExit(j.exitStatus)} (scheduler outcome; check the log for the program's own result)`);
+  if (j.comment) lines.push(`comment    ${j.comment}`);
+  if (j.gpuUsage.length) lines.push(`gpus       ${j.gpuUsage.map((g) => `${g.host}#${g.index} sm ${g.smUtilAvg ?? "?"}% mem ${g.maxMemUsedMb ?? "?"}MB`).join("; ")}`);
+  if (j.isArray && j.subjobs.length) {
+    lines.push(`subjobs    ${summarizeSubjobs(j)}`);
+    const failed = j.subjobs.filter((s) => isFinished(s.state) && s.exitStatus && s.exitStatus !== 0);
+    if (failed.length) lines.push(`failed     ${failed.slice(0, 20).map((s) => `${s.index}:${s.exitStatus}`).join(" ")}`);
+  }
+  lines.push(`output     ${j.outputPath ?? "-"}`);
+  lines.push(`next       opbs log ${j.id}${p.name !== loadProfiles().defaultProfile ? ` --profile ${p.name}` : ""}`);
+  return lines.join("\n");
+}
+async function snapshot(a, p) {
+  if (bool(a, "refresh")) await call("refresh", { profile: p.name, cluster: bool(a, "cluster") });
+  return readLatest(p.name);
+}
+async function readPassword(a) {
+  if (bool(a, "password-stdin")) return readFileSync2(0, "utf8").replace(/\r?\n$/, "");
+  if (!process.stdin.isTTY) throw new UsageError("no terminal to read the password from; use --password-stdin, or set it in the OpenPBS panel in Orca");
+  process.stderr.write("Cluster password (not echoed): ");
+  return new Promise((resolve, reject) => {
+    const stdin = process.stdin;
+    let pw = "";
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+    const onData = (ch) => {
+      for (const c of ch) {
+        if (c === "\r" || c === "\n") {
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdin.off("data", onData);
+          process.stderr.write("\n");
+          return resolve(pw);
+        }
+        if (c === "") {
+          stdin.setRawMode(false);
+          process.stderr.write("\n");
+          return reject(new UsageError("cancelled"));
+        }
+        if (c === "\x7F" || c === "\b") pw = pw.slice(0, -1);
+        else pw += c;
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+async function cmdProfile(a) {
+  const sub = a._[1] ?? "list";
+  const json = bool(a, "json");
+  if (sub === "list") {
+    const r = await call("profiles").catch((err) => {
+      if (!(err instanceof BrokerUnavailable)) throw err;
+      const f = loadProfiles();
+      return { defaultProfile: f.defaultProfile, profiles: f.profiles.map((p) => ({ ...p, status: null, hasPassword: false, locked: false })) };
+    });
+    return print(
+      r,
+      json,
+      () => r.profiles.length ? table([
+        ["", "NAME", "AUTH", "USER@HOST", "PROJECTS", "CONNECTION"],
+        ...r.profiles.map((p) => [
+          p.name === r.defaultProfile ? "*" : "",
+          p.name,
+          p.auth ?? "password",
+          `${p.user}@${p.host}${p.jumps?.length ? ` via ${formatJumps(p.jumps)}` : ""}`,
+          p.projects.map((x) => x.code === p.defaultProject ? `${x.code}*` : x.code).join(",") || "-",
+          p.locked ? "LOCKED (password rejected)" : p.auth !== "key" && !p.hasPassword && p.status ? "no password" : p.status ? `${p.status.state}${p.status.message ? `: ${p.status.message}` : ""}` : "(Orca not running)"
+        ])
+      ]) : "No profiles. Add one: opbs profile add --name hpc --host <login-host> --user <user> [--key [PATH] | --password]"
+    );
+  }
+  if (sub === "add" || sub === "update") {
+    const name2 = str(a, "name") ?? a._[2];
+    if (!name2) throw new UsageError(PROFILE_ADD_USAGE);
+    const existing = getProfile(name2);
+    if (!existing && (!str(a, "host") || !str(a, "user"))) throw new UsageError(PROFILE_ADD_USAGE);
+    const keyFlag = a.flags.key;
+    const authFlag = str(a, "auth");
+    if (authFlag && authFlag !== "key" && authFlag !== "password") throw new UsageError("--auth key|password");
+    const auth = keyFlag !== void 0 || authFlag === "key" ? "key" : bool(a, "password") || authFlag === "password" ? "password" : existing?.auth ?? (existing ? "password" : "key");
+    const projects = str(a, "project", "projects")?.split(",").map((c) => ({ code: c.trim() })).filter((x) => x.code);
+    const jumpSpec = str(a, "jump");
+    let jumps = existing?.jumps;
+    try {
+      if (jumpSpec !== void 0) jumps = parseJumpList(jumpSpec).map((j) => ({ ...j, keyPath: str(a, "jump-key") }));
+    } catch (err) {
+      throw new UsageError(err.message);
+    }
+    const profile = {
+      name: name2,
+      user: str(a, "user") ?? existing?.user ?? "",
+      host: str(a, "host") ?? existing?.host,
+      port: str(a, "port") ? Number(str(a, "port")) : void 0,
+      auth,
+      keyPath: typeof keyFlag === "string" && keyFlag ? keyFlag : void 0,
+      pbsServers: str(a, "pbs-servers")?.split(","),
+      scratch: str(a, "scratch"),
+      timezone: str(a, "timezone"),
+      pbsBin: str(a, "pbs-bin"),
+      projects: projects ?? existing?.projects,
+      defaultProject: str(a, "default-project") ?? projects?.[0]?.code ?? existing?.defaultProject,
+      jumps,
+      sshConfig: bool(a, "no-ssh-config") ? false : existing?.sshConfig ?? true,
+      enabled: bool(a, "disabled") ? false : bool(a, "enabled") ? true : void 0
+    };
+    const needPassword = auth === "password" && (!existing || existing.auth === "key" || bool(a, "password-stdin"));
+    const password = needPassword ? await readPassword(a) : void 0;
+    const saved = await call("profile.save", { profile, password });
+    process.stdout.write(`saved profile ${saved.name} (${saved.user}@${saved.host})
+`);
+    const t = await call("profile.test", { name: saved.name });
+    process.stdout.write(t.ok ? `connection ok: ${t.message}
+` : `connection failed: ${t.message}
+`);
+    return;
+  }
+  const name = a._[2] ?? str(a, "name", "profile");
+  if (!name) throw new UsageError(`opbs profile ${sub} <name>`);
+  if (sub === "set-password") {
+    await call("profile.password", { name, password: await readPassword(a) });
+    const t = await call("profile.test", { name });
+    process.stdout.write(t.ok ? `password stored; ${t.message}
+` : `password stored, but: ${t.message}
+`);
+  } else if (sub === "test") {
+    const t = await call("profile.test", { name });
+    print(t, json, () => t.ok ? `ok: ${t.message}` : `failed: ${t.message}`);
+    if (!t.ok) process.exitCode = 1;
+  } else if (sub === "remove") {
+    await call("profile.remove", { name });
+    process.stdout.write(`removed ${name} and its stored password
+`);
+  } else if (sub === "default") {
+    await call("profile.default", { name });
+    process.stdout.write(`default profile: ${name}
+`);
+  } else if (sub === "forget-host-key") {
+    await call("profile.forgetHostKey", { name });
+    process.stdout.write(`forgot the pinned host key for ${name}; the next connection pins the new one
+`);
+  } else throw new UsageError(`unknown: opbs profile ${sub}`);
+}
+async function cmdStatus(a) {
+  const p = resolveProfile(a);
+  const s = await snapshot(a, p);
+  const json = bool(a, "json");
+  if (!s) return print(null, json, () => `${p.name}: no snapshot yet (the Orca plugin polls every few minutes; \`opbs status --refresh\` collects now)`);
+  const jobs = bool(a, "all") ? s.jobs : [...s.jobs.filter((j) => !isFinished(j.state)), ...s.jobs.filter((j) => isFinished(j.state)).slice(0, 10)];
+  print({ ...s, jobs }, json, () => {
+    const head = `${p.name} (${p.host}) \u2014 snapshot ${ago(s.collectedAt)}${s.ok ? "" : `, with errors: ${s.errors.join("; ")}`}`;
+    if (!jobs.length) return `${head}
+No jobs in PBS (live or within its history window).`;
+    return `${head}
+${table([["JOB", "NAME", "S", "QUEUE", "RES", "WALL USED/REQ", "NOTE"], ...jobs.map(jobRow)])}`;
+  });
+}
+async function cmdJob(a) {
+  const id = a._[1];
+  if (!id) throw new UsageError("opbs job <job-id>");
+  const p = resolveProfile(a);
+  let s = await snapshot(a, p);
+  let j = s && findJob(s.jobs, id);
+  if (!j && !bool(a, "refresh")) {
+    await call("refresh", { profile: p.name });
+    s = readLatest(p.name);
+    j = s && findJob(s.jobs, id);
+  }
+  if (!j) die(`${id}: not in PBS on ${p.name} (live or history). PBS keeps finished jobs only for its history window.`, 4);
+  print(j, bool(a, "json"), () => jobDetail(j, p));
+}
+async function cmdQueues(a) {
+  const p = resolveProfile(a);
+  if (bool(a, "refresh")) a.flags.cluster = true;
+  const s = await snapshot(a, p);
+  if (!s?.info.queues.length) die(`${p.name}: no queue data yet; try \`opbs queues --refresh\``, 4);
+  const json = bool(a, "json");
+  print(s.info, json, () => {
+    const q = s.info.queues.filter((x) => x.enabled).map((x) => [
+      x.name,
+      x.pbsServer,
+      x.type.slice(0, 5),
+      x.routeDestinations.length ? `\u2192 ${x.routeDestinations.join(",")}` : `${x.minNgpus ?? 0}-${x.maxNgpus ?? "\u221E"} gpu, ${x.minNcpus ?? 1}-${x.maxNcpus ?? "\u221E"} cpu, \u2264${formatWalltime(x.maxWalltimeS)}`,
+      x.maxRunPerUser === null || x.maxRunPerUser === void 0 ? "-" : String(x.maxRunPerUser),
+      x.maxQueuedPerUser === null || x.maxQueuedPerUser === void 0 ? "-" : String(x.maxQueuedPerUser),
+      `${x.counts.running}R ${x.counts.queued}Q`
+    ]);
+    const pools = s.info.pools.map((x) => [x.pool, x.pbsServer, `${x.nodesTotal} nodes`, `${x.ngpusFree}/${x.ngpusUsable} GPU free`, `${x.ncpusFree}/${x.ncpusUsable} CPU free`, `${x.down + x.offline} down`]);
+    return `Queues on ${p.name} (snapshot ${ago(s.collectedAt)}):
+${table([["QUEUE", "SERVER", "TYPE", "LIMITS / ROUTE", "RUN/USER", "QUEUED/USER", "NOW"], ...q])}
+
+Node pools:
+${table(pools)}`;
+  });
+}
+async function cmdSubmit(a) {
+  const target = a._[1];
+  if (!target) throw new UsageError("opbs submit <script.pbs | --remote /path/on/cluster.pbs> [--cwd REMOTE_DIR] [--project CODE] [--no-tee] [--no-watch] [--no-push] [-- extra qsub args]");
+  const p = resolveProfile(a);
+  const remote = bool(a, "remote");
+  const req = {
+    profile: p.name,
+    script: remote ? void 0 : readFileSync2(target, "utf8"),
+    remotePath: remote ? target : void 0,
+    name: basename(target),
+    workdir: str(a, "cwd"),
+    qsubArgs: a.rest,
+    project: str(a, "project"),
+    tee: !bool(a, "no-tee"),
+    watch: bool(a, "no-watch") ? false : { ...callerIdentity(), push: bool(a, "no-push") ? false : void 0 }
+  };
+  const r = await call("submit", req);
+  print(r, bool(a, "json"), () => {
+    if (!r.ok) return `qsub failed on ${p.name}:
+$ ${r.command}
+${(r.stderr || r.stdout).trim()}`;
+    return [
+      `submitted ${r.jobId} on ${p.name}${r.project ? ` (project ${r.project})` : ""}`,
+      `script     ${r.remoteScript}${r.workdir ? `   (qsub ran in ${r.workdir})` : ""}`,
+      r.tee.injected ? `live log   ${r.liveLog}   \u2192 opbs log ${r.jobId} -f` : `live log   not added: ${r.tee.reason}`,
+      r.watch ? `watching   yes \u2014 ${r.watch.terminalId || r.watch.sessionId ? "events will be typed into this agent\u2019s terminal when idle" : "desktop notification; use `opbs wait` to block"}` : "watching   no"
+    ].join("\n");
+  });
+  if (!r.ok) process.exitCode = 1;
+}
+async function cmdLog(a) {
+  const id = a._[1];
+  if (!id) throw new UsageError("opbs log <job-id> [-n LINES] [-f] [--stderr]");
+  const p = resolveProfile(a);
+  const lines = Number(str(a, "n", "lines") ?? 200);
+  const follow = bool(a, "f", "follow");
+  const stream = bool(a, "stderr") ? "err" : "out";
+  const first = await call("log.read", { profile: p.name, jobId: id, lines, stream });
+  if (bool(a, "json") && !follow) return print(first, true, () => "");
+  if (first.source === "none") {
+    process.stderr.write(`no log yet for ${first.jobId} (${first.state ? `state ${first.state}` : "job not in snapshot"}). Live logs exist only for jobs submitted with \`opbs submit\` (or scripts that tee themselves); PBS's own .OU/.ER appear when the job ends.
+`);
+    if (!follow) return void (process.exitCode = 4);
+  } else {
+    process.stderr.write(`== ${first.source === "live" ? "live log" : `PBS ${stream === "err" ? "stderr" : "output"}`}: ${first.path}
+`);
+    process.stdout.write(first.text);
+  }
+  if (!follow) return;
+  const decoder = new StringDecoder("utf8");
+  let source = first.source;
+  let path = first.path;
+  let offset = first.size;
+  const interval = parseDuration(str(a, "interval"), 5e3);
+  let endedAt = 0;
+  let quietSinceEnd = 0;
+  for (; ; ) {
+    const r = await call("log.read", { profile: p.name, jobId: id, offset, stream });
+    if (r.source !== "none" && (r.source !== source || r.path !== path)) {
+      if (source !== "none") process.stderr.write(`== now reading ${r.source === "live" ? "live log" : "PBS copy"}: ${r.path}
+`);
+      source = r.source;
+      path = r.path;
+      offset = 0;
+      continue;
+    }
+    const n = r.bytes ?? 0;
+    if (n) {
+      process.stdout.write(decoder.write(Buffer.from(r.data ?? "", "base64")));
+      offset += n;
+    }
+    if (n >= LOG_CHUNK) continue;
+    const state = findJob(readLatest(p.name)?.jobs ?? [], id)?.state;
+    const ended = state && isFinished(state) || readEvents(Date.now() - 7 * 864e5, p.name).some((e) => sameJob(e.jobId, id) && (e.kind === "finished" || e.kind === "vanished"));
+    if (ended) {
+      endedAt ||= Date.now();
+      quietSinceEnd = n ? 0 : quietSinceEnd + 1;
+      if (quietSinceEnd >= 2 && source !== "none" || Date.now() - endedAt > 9e4) {
+        process.stdout.write(decoder.end());
+        process.stderr.write(`== job ${id} ended${state ? ` (state ${state})` : ""}; stopped following
+`);
+        return;
+      }
+    }
+    await new Promise((res) => setTimeout(res, ended ? 3e3 : interval));
+  }
+}
+async function cmdWatch(a) {
+  const id = a._[1];
+  if (!id) throw new UsageError("opbs watch <job-id> [--no-push] [--note TEXT]");
+  const p = resolveProfile(a);
+  const w = await call("watch", { profile: p.name, jobId: id, ...callerIdentity(), push: bool(a, "no-push") ? false : bool(a, "push") ? true : void 0, note: str(a, "note") });
+  print(w, bool(a, "json"), () => `watching ${w.jobId} on ${p.name}: ${w.terminalId || w.sessionId ? w.push === false ? "desktop notification only" : "events are typed into this agent\u2019s terminal when it is idle" : "desktop notification (no Orca terminal detected; use `opbs wait` to block)"}`);
+}
+async function cmdUnwatch(a) {
+  const id = a._[1];
+  if (!id) throw new UsageError("opbs unwatch <job-id>");
+  const p = resolveProfile(a);
+  const r = await call("unwatch", { profile: p.name, jobId: id });
+  process.stdout.write(r.removed ? `stopped watching ${id}
+` : `${id} was not watched
+`);
+}
+async function cmdWatches(a) {
+  const ws = await call("watches");
+  print(ws, bool(a, "json"), () => ws.length ? table([["JOB", "PROFILE", "LAST", "PUSH TO", "SINCE"], ...ws.map((w) => [w.jobId, w.profile, w.done ? "done" : w.lastState ?? "?", w.terminalId ?? w.sessionId ?? "-", ago(w.createdAt)])]) : "No watches.");
+}
+async function cmdWait(a) {
+  const id = a._[1];
+  if (!id) throw new UsageError("opbs wait <job-id> [--timeout 4h]");
+  const p = resolveProfile(a);
+  const timeout = parseDuration(str(a, "timeout"), 4 * 36e5);
+  const started = Date.now();
+  const existing = (await call("watches", {}, 3e4)).find((w) => w.profile === p.name && sameJob(w.jobId, id) && !w.done);
+  if (!existing) await call("watch", { profile: p.name, jobId: id, push: false, note: "opbs wait" }, 3e4);
+  let lastState = "";
+  let lastCollected = 0;
+  let missing = 0;
+  let staleNoted = false;
+  for (; ; ) {
+    const ev = readEvents(started - 6e4, p.name).filter((e) => sameJob(e.jobId, id) && (e.kind === "finished" || e.kind === "vanished")).at(-1);
+    const s = readLatest(p.name);
+    const j = s && findJob(s.jobs, id);
+    if (j && isFinished(j.state)) {
+      print(j, bool(a, "json"), () => jobDetail(j, p));
+      process.exitCode = j.exitStatus === 0 ? 0 : 1;
+      return;
+    }
+    if (ev && !(j && !isFinished(j.state))) {
+      print(ev, bool(a, "json"), () => ev.text);
+      if (ev.kind === "vanished") die(ev.text, 3);
+      process.exitCode = ev.exitStatus === 0 ? 0 : 1;
+      return;
+    }
+    if (j) {
+      missing = 0;
+      if (j.state !== lastState) {
+        process.stderr.write(`[${(/* @__PURE__ */ new Date()).toLocaleTimeString()}] ${j.id}: ${j.state} (${j.queue})
+`);
+        lastState = j.state;
+      }
+    } else if (s && s.collectedAt > started && s.collectedAt !== lastCollected && s.jobsComplete !== false) {
+      lastCollected = s.collectedAt;
+      if (++missing >= 3) die(`${id}: not in PBS on ${p.name} (live or history)`, 4);
+    }
+    const stale = !s || Date.now() - s.collectedAt > 9e4;
+    if (Date.now() - started > timeout && stale && Date.now() - started < timeout + 18e4) {
+      if (!staleNoted) process.stderr.write(`[${(/* @__PURE__ */ new Date()).toLocaleTimeString()}] timeout reached but the last snapshot is ${s ? Math.round((Date.now() - s.collectedAt) / 1e3) + " s" : "not"} old (asleep or offline?); waiting for a fresh poll
+`);
+      staleNoted = true;
+    } else if (Date.now() - started > timeout) die(`timed out after ${formatWalltime(timeout / 1e3)} waiting for ${id} (last state ${lastState || "unknown"}); run opbs wait again to keep waiting`, 2);
+    await new Promise((res) => setTimeout(res, Math.min(15e3, Math.max(1e3, timeout - (Date.now() - started)))));
+  }
+}
+async function cmdEvents(a) {
+  const since = Date.now() - parseDuration(str(a, "since"), 24 * 36e5);
+  const profile = str(a, "profile", "p");
+  const show = (es2) => es2.forEach((e) => process.stdout.write(bool(a, "json") ? JSON.stringify(e) + "\n" : `${new Date(e.at).toLocaleString()}  ${e.text}
+`));
+  let es = readEvents(since, profile);
+  show(es);
+  if (!bool(a, "f", "follow")) return;
+  let last = es.at(-1)?.at ?? since;
+  for (; ; ) {
+    await new Promise((res) => setTimeout(res, 5e3));
+    es = readEvents(last + 1, profile);
+    show(es);
+    last = es.at(-1)?.at ?? last;
+  }
+}
+async function cmdExec(a) {
+  const p = resolveProfile(a);
+  const command = a.rest.length ? a.rest.join(" ") : a._.slice(1).join(" ");
+  if (!command) throw new UsageError("opbs exec [--profile P] -- <remote command>");
+  const r = await call("exec", { profile: p.name, command, timeoutMs: parseDuration(str(a, "timeout"), 12e4) });
+  process.stdout.write(r.stdout);
+  process.stderr.write(r.stderr);
+  process.exitCode = r.code ?? 1;
+}
+async function cmdRefresh(a) {
+  const p = resolveProfile(a);
+  const r = await call("refresh", { profile: p.name, cluster: bool(a, "cluster"), account: bool(a, "account") });
+  print(r, bool(a, "json"), () => `${p.name}: ${r.jobs} jobs${r.ok ? "" : `; errors: ${r.errors.join("; ")}`}`);
+}
+async function cmdDoctor() {
+  const out = [];
+  try {
+    const h = await call("health", {}, 5e3);
+    out.push(`\u2713 Orca plugin running (worker pid ${h.pid})`);
+  } catch (err) {
+    out.push(`\u2717 Orca plugin not reachable: ${err.message}`);
+    process.stdout.write(out.join("\n") + "\n");
+    return void (process.exitCode = 5);
+  }
+  const r = await call("profiles");
+  if (!r.profiles.length) out.push("\u2717 no profiles: add one in the OpenPBS panel or with `opbs profile add`");
+  for (const p of r.profiles) {
+    if (p.locked) {
+      out.push(`\u2717 ${p.name}: password was rejected; set it again (opbs profile set-password ${p.name}) \u2014 nothing retries until then`);
+      continue;
+    }
+    if (p.auth !== "key" && !p.hasPassword) {
+      out.push(`\u2717 ${p.name}: no password stored`);
+      continue;
+    }
+    const t = await call("profile.test", { name: p.name });
+    out.push(`${t.ok ? "\u2713" : "\u2717"} ${p.name}: ${t.message}`);
+    const s = readLatest(p.name);
+    out.push(`  snapshot: ${s ? `${ago(s.collectedAt)}, ${s.jobs.length} jobs${s.ok ? "" : `, errors: ${s.errors.join("; ")}`}` : "none yet"}`);
+  }
+  const id = callerIdentity();
+  out.push(id.terminalId ? `\u2713 this shell is Orca terminal ${id.terminalId}: job events can be typed into it` : id.sessionId ? `~ Orca agent session ${id.sessionId}: events reach this agent if Orca reports its terminal` : "~ not inside an Orca agent terminal: watches give desktop notifications; use `opbs wait` to block");
+  process.stdout.write(out.join("\n") + "\n");
+}
+var PROFILE_ADD_USAGE = "opbs profile add --name <name> --host <login-host> --user <user> [--key [PATH] | --password] [--port N] [--project CODE[,CODE]] [--scratch DIR] [--jump user@host[:port][,next...]|none] [--jump-key PATH] [--no-ssh-config] [--pbs-servers a,b] [--timezone ZONE]";
+var HELP = `opbs ${VERSION} \u2014 PBS Pro / OpenPBS clusters from Orca (needs the OpenPBS Toolkit plugin running in Orca)
+
+  opbs doctor                          check plugin, profiles, connections
+  opbs profile list|add|set-password|test|default|remove|forget-host-key
+  opbs status [--refresh] [--all]      my jobs (live + PBS history)
+  opbs job <id>                        one job: state, resources, outcome, next step
+  opbs queues [--refresh]              queue limits, per-user caps, backlog, free GPUs
+  opbs submit <script> [--cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
+  opbs submit --remote <path-on-cluster> ...
+                                         upload, add live-log tee, qsub, watch for you
+  opbs log <id> [-n N] [-f]            live output (tee'd log) or PBS .OU when ended
+  opbs watch <id> [--no-push]          get an event (typed into this agent's terminal) on start/finish
+  opbs wait <id> [--timeout 4h]        block until it ends (exit 0 ok, 1 failed, 2 timeout)
+  opbs events [--since 24h] [-f]       job events
+  opbs exec -- <command>               run a command on the login node over the shared connection
+  opbs refresh [--cluster] [--account] collect now
+
+Global: --profile NAME (or OPBS_PROFILE), --json for machine-readable output.`;
+async function main() {
+  const a = parseArgs(process.argv.slice(2));
+  const cmd = a._[0];
+  if (!cmd || bool(a, "help", "h") || cmd === "help") return void process.stdout.write(HELP + "\n");
+  const table2 = {
+    profile: cmdProfile,
+    profiles: async (x) => cmdProfile({ ...x, _: ["profile", "list"] }),
+    status: cmdStatus,
+    jobs: cmdStatus,
+    job: cmdJob,
+    queues: cmdQueues,
+    submit: cmdSubmit,
+    log: cmdLog,
+    watch: cmdWatch,
+    unwatch: cmdUnwatch,
+    watches: cmdWatches,
+    wait: cmdWait,
+    events: cmdEvents,
+    exec: cmdExec,
+    refresh: cmdRefresh,
+    doctor: cmdDoctor,
+    version: async () => void process.stdout.write(VERSION + "\n")
+  };
+  const fn = table2[cmd];
+  if (!fn) throw new UsageError(`unknown command "${cmd}" (opbs help)`);
+  await fn(a);
+}
+main().catch((err) => {
+  if (err instanceof UsageError) die(err.message, 64);
+  if (err instanceof BrokerUnavailable) die(err.message, 5);
+  if (err instanceof RpcError) {
+    const code = err.code === "locked" || err.code === "no_password" || err.code === "no_profile" ? 5 : 1;
+    die(`${err.message}${err.code !== "error" ? ` [${err.code}]` : ""}`, code);
+  }
+  die(err.stack ?? String(err));
+});

@@ -1,0 +1,62 @@
+{
+    "timestamp": 1785846218,
+    "pbs_version": "2025.2.2.20260209105947",
+    "pbs_server": "pbs101",
+    "Jobs": {
+        "10000008.pbs101": {
+            "Job_Name": "job-30",
+            "Job_Owner": "alice@hpc-login02.cluster.example",
+            "job_state": "M",
+            "queue": "ai@pbs102",
+            "server": "pbs101",
+            "Checkpoint": "u",
+            "ctime": "Tue Aug  4 19:12:25 2026",
+            "Error_Path": "hpc-login02.cluster.example:/scratch/users/alice/project-1/logs/pbs/job_%j.err",
+            "Hold_Types": "n",
+            "Join_Path": "n",
+            "Keep_Files": "n",
+            "Mail_Points": "a",
+            "mtime": "Tue Aug  4 19:37:10 2026",
+            "Output_Path": "hpc-login02.cluster.example:/scratch/users/alice/project-1/logs/pbs/job_%j.out",
+            "Priority": 0,
+            "qtime": "Tue Aug  4 19:12:25 2026",
+            "Rerunable": "True",
+            "Resource_List": {
+                "am_job_cache": "{\"job.walltime\": 86400, \"job.ncpus\": 64.0, \"job.ngpus\": 4.0, \"job.queue_charge_rate\": 1.0, \"formula_constants\": \"\", \"am_cloud_enabled\": false}",
+                "jobprio": 1,
+                "mem": "440gb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "nodect": 1,
+                "organisation": "org_default",
+                "parent_organisation": "parent_org_default",
+                "place": "free",
+                "project_category": "category_default",
+                "queue_charge_rate": 1,
+                "scientific_area": "area_default",
+                "select": "1:ngpus=4:ncpus=64:mem=440GB",
+                "software": "software_default",
+                "user_organisation": "user_org_default",
+                "walltime": "24:00:00"
+            },
+            "substate": 92,
+            "Variable_List": {
+                "PBS_O_HOME": "/home/users/alice",
+                "PBS_O_LANG": "en_US.UTF-8",
+                "PBS_O_LOGNAME": "alice",
+                "PBS_O_PATH": "/home/users/alice/.conda/envs/tmux_env/bin:/home/users/alice/.local/bin:/home/users/alice/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin",
+                "PBS_O_SHELL": "/bin/bash",
+                "PBS_O_INTERACTIVE_AUTH_METHOD": "resvport",
+                "PBS_O_HOST": "hpc-login02.cluster.example",
+                "PBS_O_WORKDIR": "/home/users/alice",
+                "PBS_O_SYSTEM": "Linux",
+                "PBS_O_QUEUE": "ai"
+            },
+            "comment": "Job finished at \"pbs102\"",
+            "Submit_arguments": "/scratch/users/alice/project-1/submit.pbs",
+            "history_timestamp": 1785841945,
+            "project": "10000001",
+            "Submit_Host": "hpc-login02.cluster.example"
+        }
+    }
+}

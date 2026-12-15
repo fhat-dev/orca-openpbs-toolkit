@@ -1,0 +1,12 @@
+Disk quotas for usr alice (uid 10001):
+     Filesystem    used   quota   limit   grace   files   quota   limit   grace
+/scratch/users/alice
+                 47.08T    100T    100T       - 10000027  200000000 250000000       -
+uid 10001 is using default block quota setting
+uid 10001 is using default file quota setting
+Disk quotas for grp alice (gid 10001):
+     Filesystem    used   quota   limit   grace   files   quota   limit   grace
+/scratch/users/alice
+                 47.08T      0k      0k       - 10000028       0       0       -
+gid 10001 is using default block quota setting
+gid 10001 is using default file quota setting

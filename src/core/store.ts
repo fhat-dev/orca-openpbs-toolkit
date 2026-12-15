@@ -1,0 +1,136 @@
+// The latest snapshot per profile (read by the CLI, MCP server and panels) and the optional
+// history the user opts into. Plain files: no native database inside Orca's worker.
+import { existsSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Job, Snapshot } from './types.ts'
+import { appendJsonl, ensureDir, paths, readJson, readJsonl, writeJsonAtomic } from './paths.ts'
+import { isFinished } from './pbs/parse.ts'
+
+export type HistoryMode = 'off' | 'jobs' | 'summary'
+
+export function readLatest(profile: string): Snapshot | null {
+  return readJson<Snapshot | null>(paths.latest(profile), null)
+}
+
+export function writeLatest(s: Snapshot): void {
+  writeJsonAtomic(paths.latest(s.profile), s)
+}
+
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+export interface SummaryRow {
+  at: number
+  pools: { server: string; pool: string; nodes: number; free: number; busy: number; down: number; ngpusFree: number; ngpusUsable: number; ncpusFree: number; ncpusUsable: number }[]
+  queues: { server: string; name: string; queued: number; running: number }[]
+  mine: { running: number; queued: number; held: number }
+}
+
+export function summarize(s: Snapshot): SummaryRow {
+  return {
+    at: s.collectedAt,
+    pools: s.info.pools.map((p) => ({
+      server: p.pbsServer,
+      pool: p.pool,
+      nodes: p.nodesTotal,
+      free: p.free,
+      busy: p.busy + p.exclusive,
+      down: p.down + p.offline,
+      ngpusFree: p.ngpusFree,
+      ngpusUsable: p.ngpusUsable,
+      ncpusFree: p.ncpusFree,
+      ncpusUsable: p.ncpusUsable
+    })),
+    queues: s.info.queues.filter((q) => q.type.toLowerCase().startsWith('exec')).map((q) => ({ server: q.pbsServer, name: q.name, queued: q.counts.queued, running: q.counts.running })),
+    mine: {
+      running: s.jobs.filter((j) => j.state === 'R' || j.state === 'B').length,
+      queued: s.jobs.filter((j) => j.state === 'Q').length,
+      held: s.jobs.filter((j) => j.state === 'H').length
+    }
+  }
+}
+
+interface Recorded {
+  ids: string[]
+}
+
+/** Slim record of a finished job: enough for wait-time and failure statistics. */
+export function jobRecord(j: Job) {
+  return {
+    id: j.id,
+    name: j.name,
+    queue: j.queue,
+    project: j.project,
+    exitStatus: j.exitStatus,
+    ngpus: j.requested.ngpus,
+    ncpus: j.requested.ncpus,
+    memKb: j.requested.memKb,
+    walltimeReqS: j.requested.walltimeS,
+    walltimeUsedS: j.used.walltimeS,
+    qtime: j.qtime,
+    stime: j.stime,
+    obittime: j.obittime,
+    waitS: j.qtime && j.stime ? Math.round((j.stime - j.qtime) / 1000) : null,
+    isArray: j.isArray,
+    comment: j.comment
+  }
+}
+
+/** Append what this snapshot adds to the history the user asked for. */
+export function recordHistory(s: Snapshot, mode: HistoryMode, clusterCollected: boolean): void {
+  if (mode === 'off') return
+  const dir = paths.historyDir(s.profile)
+  ensureDir(dir)
+  // Finished jobs, each once (the PBS history window shows a job on many polls).
+  const recFile = join(dir, 'recorded.json')
+  const rec = readJson<Recorded>(recFile, { ids: [] })
+  const seen = new Set(rec.ids)
+  let changed = false
+  for (const j of s.jobs) {
+    if (!isFinished(j.state) || seen.has(j.id)) continue
+    appendJsonl(join(dir, `jobs-${day(j.obittime ?? s.collectedAt).slice(0, 7)}.jsonl`), jobRecord(j))
+    seen.add(j.id)
+    changed = true
+  }
+  if (changed) writeJsonAtomic(recFile, { ids: [...seen].slice(-5000) })
+  if (mode === 'summary' && clusterCollected) appendJsonl(join(dir, `summary-${day(s.collectedAt)}.jsonl`), summarize(s))
+}
+
+export function readSummary(profile: string, sinceMs: number): SummaryRow[] {
+  const dir = paths.historyDir(profile)
+  if (!existsSync(dir)) return []
+  const first = day(sinceMs)
+  return readdirSync(dir)
+    .filter((f) => f.startsWith('summary-') && f.slice(8, 18) >= first)
+    .sort()
+    .flatMap((f) => readJsonl<SummaryRow>(join(dir, f)))
+    .filter((r) => r.at >= sinceMs)
+}
+
+export function readJobHistory(profile: string): ReturnType<typeof jobRecord>[] {
+  const dir = paths.historyDir(profile)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((f) => f.startsWith('jobs-'))
+    .sort()
+    .flatMap((f) => readJsonl<ReturnType<typeof jobRecord>>(join(dir, f)))
+}
+
+/** Delete history files older than `days` (0 keeps everything). */
+export function pruneHistory(profile: string, days: number, now = Date.now()): number {
+  if (!days || days <= 0) return 0
+  const dir = paths.historyDir(profile)
+  if (!existsSync(dir)) return 0
+  const cutoff = day(now - days * 86400_000)
+  let n = 0
+  for (const f of readdirSync(dir)) {
+    const m = /^summary-(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(f) ?? /^jobs-(\d{4}-\d{2})\.jsonl$/.exec(f)
+    if (!m) continue
+    // Monthly job files go when their whole month is past the cutoff.
+    const stamp = m[1]!.length === 7 ? `${m[1]}-31` : m[1]!
+    if (stamp < cutoff) {
+      rmSync(join(dir, f), { force: true })
+      n++
+    }
+  }
+  return n
+}

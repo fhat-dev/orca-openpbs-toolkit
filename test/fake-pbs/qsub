@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { write, all, dir } from './state.mjs'
+const args = process.argv.slice(2)
+const script = args.at(-1)
+let project = null
+for (let i = 0; i < args.length - 1; i++) if (args[i] === '-P') project = args[++i]
+const text = readFileSync(script, 'utf8')
+const name = /^#PBS\s+-N\s+(\S+)/m.exec(text)?.[1] ?? 'job'
+if (!project && !/^#PBS\s+-P\s+\S+/m.test(text)) { console.error('qsub: Project not specified'); process.exit(1) }
+// Claim a job number atomically (two qsubs can run at once).
+let seq = 1000 + all().length
+for (;; seq++) {
+  try {
+    writeFileSync(join(dir, `${seq}.json`), '{}', { flag: 'wx' })
+    break
+  } catch {}
+}
+const id = `${seq}.pbs101`
+const now = Date.now()
+write(seq, { id, seq, name, project, state: 'Q', qtime: now, cwd: process.cwd(), script })
+const here = dirname(fileURLToPath(import.meta.url))
+spawn(process.execPath, [join(here, 'run.mjs'), String(seq)], { detached: true, stdio: 'ignore', env: process.env }).unref()
+console.log(id)

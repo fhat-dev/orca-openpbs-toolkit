@@ -1,0 +1,683 @@
+{
+    "timestamp": 1791858348,
+    "pbs_version": "2025.2.2.20260209105947",
+    "pbs_server": "pbs101",
+    "Queue": {
+        "normal": {
+            "queue_type": "Route",
+            "total_jobs": 11,
+            "state_count": "Transit:0 Queued:0 Held:1 Waiting:10 Running:0 Exiting:0 Begun:0 ",
+            "max_queued": "[u:user2=0]",
+            "resources_min": {
+                "ncpus": 1
+            },
+            "route_destinations": "q1,q2,q3,q4,q5,q6,qlong,qdev,g1,g2,g3,g4,glong,gdev",
+            "enabled": "True",
+            "started": "True"
+        },
+        "qdev": {
+            "queue_type": "Execution",
+            "Priority": 100,
+            "total_jobs": 10,
+            "state_count": "Transit:0 Queued:1 Held:2 Waiting:0 Running:6 Exiting:1 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "mem": "440gb",
+                "ncpus": 128,
+                "ngpus": 0,
+                "walltime": "02:00:00"
+            },
+            "default_chunk": {
+                "node_pool": "ex"
+            },
+            "resources_assigned": {
+                "mem": "220200960kb",
+                "mpiprocs": 4,
+                "ncpus": 220,
+                "nodect": 8
+            },
+            "max_run": "[u:PBS_GENERIC=100]",
+            "max_run_res": {
+                "ncpus": "[o:PBS_ALL=256]"
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "gdev": {
+            "queue_type": "Execution",
+            "Priority": 100,
+            "total_jobs": 73,
+            "state_count": "Transit:0 Queued:45 Held:10 Waiting:0 Running:16 Exiting:0 Begun:2 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "mem": "440gb",
+                "ngpus": 4,
+                "walltime": "02:00:00"
+            },
+            "resources_min": {
+                "ngpus": 1
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "gpu"
+            },
+            "resources_assigned": {
+                "mem": "1760gb",
+                "mpiprocs": 0,
+                "ncpus": 256,
+                "nodect": 16
+            },
+            "max_run": "[u:PBS_GENERIC=10]",
+            "max_run_res": {
+                "ngpus": "[o:PBS_ALL=16]"
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "q1": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 14,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:14 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ncpus": 1,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ncpus": 1,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "q1"
+            },
+            "resources_assigned": {
+                "mem": "185344mb",
+                "mpiprocs": 1,
+                "ncpus": 14,
+                "nodect": 14
+            },
+            "max_run": "[u:PBS_GENERIC=20]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "q2": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 554,
+            "state_count": "Transit:0 Queued:0 Held:49 Waiting:0 Running:501 Exiting:1 Begun:3 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ncpus": 64,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ncpus": 2,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "ex"
+            },
+            "resources_assigned": {
+                "mem": "50451226624kb",
+                "mpiprocs": 6570,
+                "ncpus": 15063,
+                "nodect": 502
+            },
+            "max_run": "[u:PBS_GENERIC=100]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "q3": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 186,
+            "state_count": "Transit:0 Queued:67 Held:0 Waiting:0 Running:119 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ncpus": 127,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ncpus": 65,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "ex"
+            },
+            "resources_assigned": {
+                "mem": "26600275968kb",
+                "mpiprocs": 7338,
+                "ncpus": 10533,
+                "nodect": 122
+            },
+            "max_run": "[u:PBS_GENERIC=25]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "q4": {
+            "queue_type": "Execution",
+            "Priority": 40,
+            "total_jobs": 213,
+            "state_count": "Transit:0 Queued:91 Held:11 Waiting:0 Running:111 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ncpus": 128,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ncpus": 128,
+                "walltime": "02:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "ex"
+            },
+            "resources_assigned": {
+                "mem": "28833742848kb",
+                "mpiprocs": 11968,
+                "ncpus": 14208,
+                "nodect": 113
+            },
+            "max_run": "[u:PBS_GENERIC=25]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "q5": {
+            "queue_type": "Execution",
+            "Priority": 60,
+            "total_jobs": 117,
+            "state_count": "Transit:0 Queued:24 Held:7 Waiting:0 Running:86 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ncpus": 2048,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ncpus": 129
+            },
+            "default_chunk": {
+                "node_pool": "ex"
+            },
+            "resources_assigned": {
+                "mem": "131680174080kb",
+                "mpiprocs": 26322,
+                "ncpus": 37216,
+                "nodect": 325
+            },
+            "max_run": "[u:PBS_GENERIC=20]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "q6": {
+            "queue_type": "Execution",
+            "Priority": 80,
+            "total_jobs": 4,
+            "state_count": "Transit:0 Queued:4 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ncpus": 98304,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ncpus": 2049
+            },
+            "default_chunk": {
+                "node_pool": "ex"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=10]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "qlong": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 124,
+            "state_count": "Transit:0 Queued:6 Held:2 Waiting:0 Running:113 Exiting:0 Begun:3 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ncpus": 128,
+                "ngpus": 0,
+                "walltime": "120:00:00"
+            },
+            "resources_min": {
+                "walltime": "24:00:01"
+            },
+            "default_chunk": {
+                "node_pool": "ex"
+            },
+            "resources_assigned": {
+                "mem": "16305356800kb",
+                "mpiprocs": 8169,
+                "ncpus": 8208,
+                "nodect": 120
+            },
+            "max_run": "[u:PBS_GENERIC=5]",
+            "max_run_res": {
+                "ncpus": "[u:PBS_GENERIC=128]"
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "g1": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 110,
+            "state_count": "Transit:0 Queued:27 Held:24 Waiting:0 Running:59 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 1,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 1,
+                "walltime": "02:00:01"
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "gpu"
+            },
+            "resources_assigned": {
+                "mem": "6645760mb",
+                "mpiprocs": 8,
+                "ncpus": 944,
+                "nodect": 59
+            },
+            "max_run": "[u:PBS_GENERIC=1]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "g2": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 39,
+            "state_count": "Transit:0 Queued:0 Held:23 Waiting:0 Running:16 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 3,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 2,
+                "walltime": "02:00:01"
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "gpu"
+            },
+            "resources_assigned": {
+                "mem": "3630gb",
+                "mpiprocs": 1,
+                "ncpus": 528,
+                "nodect": 16
+            },
+            "max_run": "[u:PBS_GENERIC=1]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "g3": {
+            "queue_type": "Execution",
+            "Priority": 20,
+            "total_jobs": 29,
+            "state_count": "Transit:0 Queued:3 Held:12 Waiting:-1 Running:13 Exiting:0 Begun:2 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 4,
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 4,
+                "walltime": "02:00:01"
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "gpu"
+            },
+            "resources_assigned": {
+                "mem": "5720gb",
+                "mpiprocs": 17,
+                "ncpus": 832,
+                "nodect": 13
+            },
+            "max_run": "[u:PBS_GENERIC=1]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "g4": {
+            "queue_type": "Execution",
+            "Priority": 30,
+            "total_jobs": 2,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:2 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "walltime": "24:00:00"
+            },
+            "resources_min": {
+                "ngpus": 5,
+                "walltime": "02:00:01"
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "gpu"
+            },
+            "resources_assigned": {
+                "mem": "1845493760kb",
+                "mpiprocs": 2,
+                "ncpus": 256,
+                "ngpus": 0,
+                "nodect": 4
+            },
+            "max_run": "[u:PBS_GENERIC=1]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "glong": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 16,
+            "state_count": "Transit:0 Queued:1 Held:1 Waiting:0 Running:14 Exiting:0 Begun:0 ",
+            "from_route_only": "True",
+            "resources_max": {
+                "ngpus": 64,
+                "walltime": "120:00:00"
+            },
+            "resources_min": {
+                "ngpus": 1,
+                "walltime": "24:00:01"
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "gpu"
+            },
+            "resources_assigned": {
+                "mem": "5767168000kb",
+                "mpiprocs": 28,
+                "ncpus": 800,
+                "ngpus": 0,
+                "nodect": 18
+            },
+            "max_run": "[u:PBS_GENERIC=1]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "l1": {
+            "queue_type": "Execution",
+            "Priority": 10,
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "resources_max": {
+                "ncpus": 128,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "default_chunk": {
+                "node_pool": "large_mem"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=2]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "l2": {
+            "queue_type": "Execution",
+            "Priority": 20,
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "resources_max": {
+                "ncpus": 128,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "default_chunk": {
+                "node_pool": "large_mem"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=2]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "l3": {
+            "queue_type": "Execution",
+            "Priority": 30,
+            "total_jobs": 5,
+            "state_count": "Transit:0 Queued:1 Held:0 Waiting:0 Running:4 Exiting:0 Begun:0 ",
+            "resources_max": {
+                "ncpus": 128,
+                "ngpus": 0,
+                "walltime": "24:00:00"
+            },
+            "default_chunk": {
+                "node_pool": "l3"
+            },
+            "resources_assigned": {
+                "mem": "11500gb",
+                "mpiprocs": 0,
+                "ncpus": 125,
+                "nodect": 4
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "workq": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "user1,anon1faed7,anoncf0ab8",
+            "resources_default": {
+                "ngpus": 0
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "ai": {
+            "queue_type": "Route",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "max_queued": "[p:17001770_R2=0]",
+            "resources_min": {
+                "ngpus": 1
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "route_destinations": "ai@pbs102",
+            "enabled": "True",
+            "started": "True"
+        },
+        "dedicated": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "user1,anon3848e9,anonc5ff5b,anon141f56,anon5316b8",
+            "resources_default": {
+                "ngpus": 0
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "ms-testing": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "anonb40b90,anonfefbdb,anon4ecb69,anon564615,anon44d55d,anon1faed7,anonf280f8,anoncf0ab8,anon5851c2",
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "job-1"
+            },
+            "enabled": "True",
+            "started": "True"
+        },
+        "cpe25_gpu": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "anonb40b90,anonfefbdb,anon52934b,anon564615,anon44d55d,anon1faed7,anon5851c2",
+            "resources_max": {
+                "ngpus": 8,
+                "walltime": "02:00:00"
+            },
+            "resources_min": {
+                "ngpus": 1
+            },
+            "resources_default": {
+                "ngpus": 0
+            },
+            "default_chunk": {
+                "node_pool": "cpe25_gpu"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=2]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "cpe25_cpu": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "anonb40b90,anonfefbdb,anon52934b,anon564615,anon44d55d,anon1faed7,anon5851c2",
+            "resources_max": {
+                "ncpus": 512,
+                "ngpus": 0,
+                "walltime": "02:00:00"
+            },
+            "resources_min": {
+                "ncpus": 1
+            },
+            "default_chunk": {
+                "node_pool": "cpe25_cpu"
+            },
+            "resources_assigned": {
+                "mem": "0gb",
+                "mpiprocs": 0,
+                "ncpus": 0,
+                "nodect": 0
+            },
+            "max_run": "[u:PBS_GENERIC=2]",
+            "enabled": "True",
+            "started": "True"
+        },
+        "R25699184": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "max_queued": "[p:PBS_GENERIC=0]",
+            "acl_user_enable": "True",
+            "acl_users": "+anon18bb29@*,+anon47b4b8@*,+anon6d0f6d@*,+anonf07ea8@*,+anon7173b4@*,+anon6bec2f@*,+anon4c9edf@*,+anon22f197@*,pbsadmin@host,+anon140481@*,+anon67f4f2@*,+anonafaaf8@*",
+            "resources_max": {
+                "jobprio": 1,
+                "mem": "1320gb",
+                "ncpus": 192,
+                "ngpus": 12,
+                "organisation": "org_default",
+                "parent_organisation": "parent_org_default",
+                "project_category": "category_default",
+                "queue_charge_rate": 1,
+                "scientific_area": "area_default",
+                "software": "software_default",
+                "user_organisation": "user_org_default"
+            },
+            "resources_available": {
+                "jobprio": 1,
+                "mem": "1320gb",
+                "ncpus": 192,
+                "ngpus": 12,
+                "organisation": "org_default",
+                "parent_organisation": "parent_org_default",
+                "project_category": "category_default",
+                "queue_charge_rate": 1,
+                "scientific_area": "area_default",
+                "software": "software_default",
+                "user_organisation": "user_org_default"
+            },
+            "enabled": "True",
+            "started": "False",
+            "partition": "pbs-default"
+        },
+        "R25733775": {
+            "queue_type": "Execution",
+            "total_jobs": 0,
+            "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
+            "acl_user_enable": "True",
+            "acl_users": "+anon477723@*,+anon1cb00e@*,+anon45faf3@*,+user1@*,+anonb40b90@*,+anonea6c40@*,+anon7537f9@*,+anonbd6a62@*,+anon4a943f@*,+anonbf1309@*,+anon8698c9@*,+anon18d6c9@*,+anon05a1d7@*,+anona09832@*,+anone77d1b@*,+anone901ce@*,+anonbe29ad@*,+anone4705e@*,+anon08677d@*,+anon22a4c3@*,+anon465065@*,+anon9058d4@*,+anond4224c@*,pbsadmin@host,+anon240464@*,+anonbb7a9d@*,+anon8d7b66@*,+anon9f74f2@*,+anoncf0ab8@*,+anon6ffc6a@*,+anon03ffd9@*,+anon0f6a90@*",
+            "resources_max": {
+                "jobprio": 1,
+                "mem": "1760gb",
+                "ncpus": 384,
+                "ngpus": 8,
+                "organisation": "org_default",
+                "parent_organisation": "parent_org_default",
+                "project_category": "category_default",
+                "queue_charge_rate": 1,
+                "scientific_area": "area_default",
+                "software": "software_default",
+                "user_organisation": "user_org_default"
+            },
+            "resources_available": {
+                "jobprio": 1,
+                "mem": "1760gb",
+                "ncpus": 384,
+                "ngpus": 8,
+                "organisation": "org_default",
+                "parent_organisation": "parent_org_default",
+                "project_category": "category_default",
+                "queue_charge_rate": 1,
+                "scientific_area": "area_default",
+                "software": "software_default",
+                "user_organisation": "user_org_default"
+            },
+            "enabled": "True",
+            "started": "False",
+            "partition": "pbs-default"
+        }
+    }
+}

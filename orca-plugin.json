@@ -1,0 +1,51 @@
+{
+  "manifestVersion": 2,
+  "id": "openpbs-toolkit",
+  "name": "OpenPBS Toolkit",
+  "version": "0.1.0",
+  "description": "PBS Pro / OpenPBS clusters for agents in Orca: saved cluster profiles with unattended SSH (keys or a stored password), job monitor, live job logs, and job-finished events pushed to the agent that submitted.",
+  "author": { "name": "miaopas" },
+  "repository": "https://github.com/fhat-dev/orca-openpbs-toolkit",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.300" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "dist/worker.mjs",
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" },
+    { "kind": "terminal:send" },
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" }
+  ],
+  "contributes": {
+    "panels": [
+      { "id": "pbs", "title": "OpenPBS", "icon": "gauge", "entry": "src/panel/panel.tsx", "ui": "components" }
+    ],
+    "commands": [
+      { "id": "openpbs.refresh", "title": "OpenPBS: Refresh all profiles now" }
+    ],
+    "events": [
+      { "on": "agent.status.changed" }
+    ],
+    "hooks": [
+      { "event": "agent.launch.before", "onError": "pass" }
+    ],
+    "statusBarItems": [
+      { "id": "pbs", "text": "PBS", "icon": "gauge", "tooltip": "PBS jobs", "command": "openpbs.refresh", "alignment": "right" }
+    ],
+    "settings": [
+      { "key": "pollMinutes", "title": "Poll my jobs every (minutes)", "type": "integer", "default": 3, "minimum": 1, "maximum": 60 },
+      { "key": "watchPollSeconds", "title": "Poll while a job is watched (seconds)", "description": "Faster polling while any agent waits on a job.", "type": "integer", "default": 60, "minimum": 30, "maximum": 600 },
+      { "key": "clusterEveryMinutes", "title": "Collect queues and nodes every (minutes)", "type": "integer", "default": 15, "minimum": 5, "maximum": 240 },
+      { "key": "accountEveryMinutes", "title": "Collect allocation and quota every (minutes)", "type": "integer", "default": 60, "minimum": 15, "maximum": 1440 },
+      { "key": "historyMode", "title": "History to keep", "type": "string", "default": "jobs", "enum": ["off", "jobs", "summary"], "enumLabels": ["Nothing", "My finished jobs", "My jobs + cluster load over time"] },
+      { "key": "historyRetentionDays", "title": "Keep history for (days, 0 = forever)", "type": "integer", "default": 90, "minimum": 0, "maximum": 3650 },
+      { "key": "pushToAgents", "title": "Type job events into the submitting agent's terminal", "description": "Only when the agent is idle; queued while it is working.", "type": "boolean", "default": true },
+      { "key": "notifyDesktop", "title": "Desktop notifications", "type": "string", "default": "all", "enum": ["all", "watched", "off"], "enumLabels": ["Any of my jobs finishing", "Watched jobs only", "Off"] },
+      { "key": "walltimeWarnPercent", "title": "Warn watched jobs at this % of walltime", "type": "integer", "default": 90, "minimum": 50, "maximum": 99 }
+    ]
+  }
+}

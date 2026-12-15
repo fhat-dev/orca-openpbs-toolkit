@@ -1,0 +1,289 @@
+// End to end without a cluster: a real SSH server (ssh2's server side) that runs commands in a
+// local shell, fake PBS commands that really run the submitted job, the real Toolkit (worker
+// service) with a fake Orca host, and the real `opbs` CLI talking to it over the broker.
+import { test, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
+import { join } from 'node:path'
+import { spawn, execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import ssh2 from 'ssh2'
+
+const root = mkdtempSync(join(tmpdir(), 'opbs-e2e-'))
+process.env.OPENPBS_TOOLKIT_HOME = join(root, 'home')
+const scratch = join(root, 'scratch')
+const fakeBin = new URL('./fake-pbs', import.meta.url).pathname
+const cliPath = new URL('../src/cli/opbs.ts', import.meta.url).pathname
+const { Toolkit } = await import('../src/worker/service.ts')
+const { loadWatches, saveWatches } = await import('../src/core/events.ts')
+const { loadProfiles } = await import('../src/core/profiles.ts')
+// Hermetic key tests: no agent of the person running them.
+delete process.env.SSH_AUTH_SOCK
+
+// The fake cluster's /etc/pbs.conf: PBS_EXEC/bin is the fake PBS commands, as on a real install.
+mkdirSync(join(root, 'pbs-exec'))
+symlinkSync(fakeBin, join(root, 'pbs-exec', 'bin'))
+const pbsConf = join(root, 'pbs.conf')
+writeFileSync(pbsConf, `PBS_SERVER=pbs101\nPBS_EXEC=${join(root, 'pbs-exec')}\nPBS_HOME=/var/spool/pbs\n`)
+
+// ---------------------------------------------------------------- SSH server
+let authAttempts = 0
+let keyAttempts = 0
+const PASSWORD = 'correct horse'
+const hostKey = ssh2.utils.generateKeyPairSync('ed25519').private
+const userKey = ssh2.utils.generateKeyPairSync('ed25519')
+const allowedKey = ssh2.utils.parseKey(userKey.public) as ssh2.ParsedKey
+const server = new ssh2.Server({ hostKeys: [hostKey] }, (client) => {
+  client.on('authentication', (ctx) => {
+    if (ctx.method === 'none') return ctx.reject(['password', 'publickey'])
+    if (ctx.method === 'publickey') {
+      keyAttempts++
+      const ok = ctx.key.algo === allowedKey.type && ctx.key.data.equals(allowedKey.getPublicSSH())
+      if (!ok) return ctx.reject(['password', 'publickey'])
+      // Without a signature the client is only asking whether this key would do.
+      if (ctx.signature && allowedKey.verify(ctx.blob!, ctx.signature, ctx.hashAlgo) !== true) return ctx.reject(['password', 'publickey'])
+      return ctx.accept()
+    }
+    authAttempts++
+    if (ctx.method === 'password' && ctx.password === PASSWORD) return ctx.accept()
+    ctx.reject(['password', 'publickey'])
+  })
+  client.on('ready', () => {
+    client.on('session', (accept) => {
+      const session = accept()
+      session.on('exec', (acceptExec, _reject, info) => {
+        const stream = acceptExec()
+        const child = spawn('bash', ['-c', info.command], { env: { ...process.env, FAKE_PBS_STATE: join(root, 'pbs'), PBS_CONF_FILE: pbsConf } })
+        stream.pipe(child.stdin)
+        child.stdout.pipe(stream, { end: false })
+        child.stderr.pipe(stream.stderr, { end: false })
+        child.on('close', (code) => {
+          stream.exit(code ?? 1)
+          stream.end()
+        })
+      })
+    })
+  })
+})
+await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+const port = (server.address() as { port: number }).port
+
+// ---------------------------------------------------------------- fake Orca host
+const secrets = new Map<string, string>()
+const typed: { terminalId: string; text: string }[] = []
+const notifications: string[] = []
+let locks: string[] = []
+const tk = new Toolkit({
+  getPassword: async (p) => secrets.get(p) ?? null,
+  setPassword: async (p, pw) => void secrets.set(p, pw),
+  deletePassword: async (p) => void secrets.delete(p),
+  getLocks: async () => locks,
+  setLocks: async (l) => void (locks = l),
+  settings: async () => ({ pollMinutes: 60, historyMode: 'summary' as const }),
+  notify: (title) => void notifications.push(title),
+  statusBar: () => {},
+  changed: () => {},
+  sendToTerminal: async (terminalId, text) => (typed.push({ terminalId, text }), true),
+  agentInfo: async () => ({ state: 'done' as const }),
+  log: () => {}
+})
+await tk.start()
+after(() => {
+  tk.stop()
+  server.close()
+})
+
+const cli = (args: string[], env: Record<string, string> = {}) =>
+  promisify(execFile)(process.execPath, [cliPath, ...args], { env: { ...process.env, ...env }, timeout: 60_000 }).then(
+    (r) => ({ code: 0, ...r }),
+    (e) => ({ code: e.code as number, stdout: e.stdout as string, stderr: e.stderr as string })
+  )
+
+const profile = { name: 'fake', host: '127.0.0.1', port, user: userInfo().username, pbsServers: ['pbs101'], projects: [{ code: 'P123' }], scratch, pbsBin: fakeBin, timezone: 'UTC' }
+
+test('a wrong password is tried once, then nothing retries until it is set again', async () => {
+  await tk.saveProfile(profile, 'wrong')
+  const first = await tk.test('fake')
+  assert.equal(first.ok, false)
+  assert.equal(authAttempts, 1, 'exactly one attempt for one connect')
+  const second = await tk.test('fake')
+  assert.equal(second.ok, false)
+  assert.match(second.message, /rejected|Re-enter/i)
+  assert.equal(authAttempts, 1, 'locked: no second attempt')
+  assert.deepEqual(locks, [`${userInfo().username}@127.0.0.1:${port}`], 'the account is locked, not just the profile')
+  assert.ok(notifications.some((n) => /password rejected/i.test(n)))
+  await tk.setPassword('fake', PASSWORD)
+  assert.deepEqual(locks, [])
+  const ok = await tk.test('fake')
+  assert.equal(ok.ok, true, ok.message)
+})
+
+test('CLI: profile list and doctor go through the broker', async () => {
+  const r = await cli(['profile', 'list', '--json'])
+  assert.equal(r.code, 0, r.stderr)
+  const doc = JSON.parse(r.stdout)
+  assert.equal(doc.profiles[0].name, 'fake')
+  assert.equal(doc.profiles[0].hasPassword, true)
+  assert.ok(!JSON.stringify(doc).includes(PASSWORD), 'password never leaves the worker')
+  const d = await cli(['doctor'])
+  assert.match(d.stdout, /✓ fake: connected as/)
+})
+
+test('submit -> live log -> watch event typed into the agent terminal -> wait', async () => {
+  const local = join(root, 'train.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N train\n#PBS -l walltime=00:10:00\nfor i in 1 2 3; do echo "step $i"; sleep 0.4; done\necho "boom" >&2\nexit 0\n')
+  const sub = await cli(['submit', local, '--json'], { OPENPBS_ORCA_TERMINAL: 'term-1' })
+  assert.equal(sub.code, 0, sub.stderr)
+  const r = JSON.parse(sub.stdout)
+  assert.equal(r.ok, true, r.stderr)
+  assert.equal(r.jobId, '1000.pbs101')
+  assert.equal(r.project, 'P123', 'default charge code applied')
+  assert.equal(r.tee.injected, true)
+  assert.equal(r.watch.terminalId, 'term-1')
+
+  // Poll as the worker would until the fake job ends.
+  for (let i = 0; i < 40; i++) {
+    const s = await tk.refresh('fake', { cluster: i === 0 })
+    if (s.jobs.find((j) => j.id === '1000.pbs101')?.state === 'F') break
+    await new Promise((res) => setTimeout(res, 300))
+  }
+  await tk.flushPushes()
+  if (typed.some((t) => /started/.test(t.text))) {
+    // Typing the start event made the agent busy: the finish waits until Orca says its turn ended.
+    assert.ok(!typed.some((t) => /finished/.test(t.text)), 'held while the agent is working')
+    const saved = readFileSync(join(process.env.OPENPBS_TOOLKIT_HOME!, 'pending-pushes.json'), 'utf8')
+    assert.match(saved, /finished/, 'held events are on disk, so a worker restart does not lose them')
+    tk.onAgentStatus({ terminalId: 'term-1', state: 'done' })
+  }
+  await tk.flushPushes()
+
+  const live = join(scratch, '.opbs/live/1000.pbs101.log')
+  assert.ok(existsSync(live), 'live log written by the tee preamble')
+  assert.match(readFileSync(live, 'utf8'), /step 3[\s\S]*boom|boom[\s\S]*step 3/)
+
+  const log = await cli(['log', '1000.pbs101'])
+  assert.equal(log.code, 0, log.stderr)
+  assert.match(log.stdout, /step 1/)
+  assert.match(log.stderr, /live log/)
+
+  const events = typed.filter((t) => t.terminalId === 'term-1').map((t) => t.text)
+  assert.ok(events.some((t) => /finished: exit 0/.test(t)), `pushed: ${JSON.stringify(typed)}`)
+  assert.ok(notifications.some((n) => /done/.test(n)))
+
+  const w = await cli(['wait', '1000', '--timeout', '20s'])
+  assert.equal(w.code, 0, w.stderr)
+  assert.match(w.stdout, /exit 0 \(success\)/)
+
+  const st = await cli(['status', '--json'])
+  assert.equal(JSON.parse(st.stdout).jobs[0].id, '1000.pbs101')
+  const q = await cli(['queues'])
+  assert.equal(q.code, 0, q.stderr)
+  assert.match(q.stdout, /gdev .*2:00:00/)
+  assert.match(q.stdout, /GPU free/)
+})
+
+test('a failing job exits wait with 1, and qsub errors are reported', async () => {
+  const local = join(root, 'fail.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N fail\necho dying\nexit 7\n')
+  const sub = JSON.parse((await cli(['submit', local, '--json', '--no-push'])).stdout)
+  assert.equal(sub.ok, true)
+  for (let i = 0; i < 40; i++) {
+    const s = await tk.refresh('fake')
+    if (s.jobs.find((j) => j.id === sub.jobId)?.state === 'F') break
+    await new Promise((res) => setTimeout(res, 300))
+  }
+  const w = await cli(['wait', sub.jobId, '--timeout', '10s'])
+  assert.equal(w.code, 1)
+  assert.match(w.stdout, /exit 7/)
+
+  const noProject = await cli(['submit', local, '--project', '', '--json'])
+  assert.notEqual(noProject.code, 0)
+})
+
+test('laptop closed past PBS history: the exit status is recovered from the live log', async () => {
+  const local = join(root, 'overnight.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N overnight\necho working\nexit 3\n')
+  const sub = JSON.parse((await cli(['submit', local, '--json'], { OPENPBS_ORCA_TERMINAL: 'term-2' })).stdout)
+  assert.equal(sub.ok, true)
+  const seq = sub.jobId.split('.')[0]
+  const stateFile = join(root, 'pbs', `${seq}.json`)
+  // The worker is "asleep": no polls while the job runs and finishes.
+  for (let i = 0; i < 40 && JSON.parse(readFileSync(stateFile, 'utf8')).state !== 'F'; i++) await new Promise((r) => setTimeout(r, 250))
+  // Then PBS forgets it (history window passed) and the watch is old.
+  rmSync(stateFile)
+  const wf = loadWatches()
+  wf.watches.find((w) => w.jobId === sub.jobId)!.createdAt = Date.now() - 13 * 3600_000
+  saveWatches(wf)
+  tk.onAgentStatus({ terminalId: 'term-2', state: 'done' })
+  tk.onWake(13 * 3600_000)
+  for (let i = 0; i < 3; i++) await tk.refresh('fake')
+  await tk.flushPushes()
+  const msg = typed.find((t) => t.terminalId === 'term-2')?.text ?? ''
+  assert.match(msg, /finished at .*exit 3 .*read from its live log because PBS no longer has the record/, msg || JSON.stringify(typed))
+})
+
+test('concurrent submits of the same script get separate uploads; qsub path is quoted', async () => {
+  const local = join(root, 'same.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N same\necho same\n')
+  const [a, b] = await Promise.all([cli(['submit', local, '--json', '--no-watch']), cli(['submit', local, '--json', '--no-watch'])])
+  const ra = JSON.parse(a.stdout)
+  const rb = JSON.parse(b.stdout)
+  assert.equal(ra.ok && rb.ok, true, JSON.stringify({ a: [ra.ok, ra.stderr, ra.stdout], b: [rb.ok, rb.stderr, rb.stdout] }))
+  assert.notEqual(ra.remoteScript, rb.remoteScript)
+  assert.notEqual(ra.jobId, rb.jobId)
+  assert.ok(ra.command.includes(`'${fakeBin}/qsub'`), ra.command)
+})
+
+test('opbs log -f streams a running job and drains to its last line after it ends', async () => {
+  const local = join(root, 'stream.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N stream\nfor i in 1 2 3 4; do echo "tick $i é"; sleep 0.5; done\necho "last line"\n')
+  const sub = JSON.parse((await cli(['submit', local, '--json', '--no-push'])).stdout)
+  assert.equal(sub.ok, true)
+  const follow = cli(['log', sub.jobId, '-f', '--interval', '1s'])
+  for (let i = 0; i < 60; i++) {
+    const s = await tk.refresh('fake')
+    if (s.jobs.find((j) => j.id === sub.jobId)?.state === 'F') break
+    await new Promise((res) => setTimeout(res, 300))
+  }
+  const r = await follow
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(r.stdout, /tick 1 é[\s\S]*tick 4 é[\s\S]*last line/)
+  assert.ok(!r.stdout.includes('\ufffd'), 'no broken UTF-8')
+  assert.match(r.stderr, /stopped following/)
+})
+
+test('key login: nothing stored, no password sent, and the PBS setup is discovered', async () => {
+  const keyFile = join(root, 'id_test')
+  writeFileSync(keyFile, userKey.private, { mode: 0o600 })
+  await tk.saveProfile({ name: 'bykey', host: '127.0.0.1', port, user: userInfo().username, auth: 'key', keyPath: keyFile, sshConfig: false, scratch, enabled: false })
+  const passwords = authAttempts
+  const t = await tk.test('bykey')
+  assert.equal(t.ok, true, t.message)
+  assert.match(t.message, /connected as .*PBS servers pbs101, pbs102/, 'the routing queue ai@pbs102 names the peer server')
+  assert.equal(authAttempts, passwords, 'no password was sent')
+  assert.equal(secrets.has('bykey'), false, 'nothing secret stored for a key profile')
+  const d = loadProfiles().profiles.find((p) => p.name === 'bykey')!.discovered!
+  assert.deepEqual(d.pbsServers, ['pbs101', 'pbs102'])
+  assert.equal(d.defaultPbsServer, 'pbs101')
+  assert.equal(d.pbsBin, join(root, 'pbs-exec', 'bin'), 'found through /etc/pbs.conf')
+  assert.ok(d.timezone, 'a time zone was found')
+
+  // The discovered servers are what a poll asks.
+  const snap = await tk.refresh('bykey')
+  assert.ok(snap.jobs.some((j) => j.id === '1000.pbs101'), snap.errors.join('; '))
+
+  const wrong = join(root, 'id_wrong')
+  writeFileSync(wrong, ssh2.utils.generateKeyPairSync('ed25519').private, { mode: 0o600 })
+  await tk.saveProfile({ name: 'badkey', host: '127.0.0.1', port, user: userInfo().username, auth: 'key', keyPath: wrong, sshConfig: false, enabled: false })
+  const keysBefore = keyAttempts
+  const bad = await tk.test('badkey')
+  assert.equal(bad.ok, false)
+  assert.match(bad.message, /no key was accepted .*tried: .*id_wrong/)
+  assert.ok(keyAttempts > keysBefore)
+  assert.equal(authAttempts, passwords, 'a rejected key never falls back to a password')
+  assert.deepEqual(locks, [], 'a rejected key locks nothing')
+
+  await tk.saveProfile({ name: 'nokey', host: '127.0.0.1', port, user: userInfo().username, auth: 'key', keyPath: join(root, 'missing'), sshConfig: false, enabled: false })
+  assert.match((await tk.test('nokey')).message, /key file .*missing not found/)
+})

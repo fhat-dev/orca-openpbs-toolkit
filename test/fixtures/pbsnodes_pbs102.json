@@ -1,0 +1,569 @@
+{
+    "timestamp": 1791861897,
+    "pbs_version": "2025.2.2.20260209105947",
+    "pbs_server": "pbs102",
+    "nodes": {
+        "hpc-gpu001": {
+            "Mom": "hpc-gpu001.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 256,
+            "jobs": [
+                "25768920.pbs101"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu001",
+                "hpmem": "0kb",
+                "mem": "990043820kb",
+                "ncpus": 128,
+                "ngpus": 8,
+                "node_pool": "8gpu",
+                "node_priority": 2,
+                "vmem": "990043820kb",
+                "vnode": "hpc-gpu001"
+            },
+            "resources_assigned": {
+                "mem": "922746880kb",
+                "ncpus": 128,
+                "ngpus": 8
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791792602,
+            "last_used_time": 1791792188
+        },
+        "hpc-gpu002": {
+            "Mom": "hpc-gpu002.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 256,
+            "jobs": [
+                "25782531.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu002",
+                "hpmem": "0kb",
+                "mem": "990043816kb",
+                "ncpus": 128,
+                "ngpus": 8,
+                "node_pool": "8gpu",
+                "node_priority": 2,
+                "vmem": "990043816kb",
+                "vnode": "hpc-gpu002"
+            },
+            "resources_assigned": {
+                "mem": "922746880kb",
+                "ncpus": 128,
+                "ngpus": 8
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791861590,
+            "last_used_time": 1791861353
+        },
+        "hpc-gpu003": {
+            "Mom": "hpc-gpu003.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 256,
+            "jobs": [
+                "25771320.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu003",
+                "hpmem": "0kb",
+                "mem": "990043820kb",
+                "ncpus": 128,
+                "ngpus": 8,
+                "node_pool": "8gpu",
+                "node_priority": 2,
+                "vmem": "990043820kb",
+                "vnode": "hpc-gpu003"
+            },
+            "resources_assigned": {
+                "mem": "922746880kb",
+                "ncpus": 128,
+                "ngpus": 8
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791823229,
+            "last_used_time": 1791810123
+        },
+        "hpc-gpu004": {
+            "Mom": "hpc-gpu004.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 256,
+            "jobs": [
+                "25772647.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu004",
+                "hpmem": "0kb",
+                "mem": "990044060kb",
+                "ncpus": 128,
+                "ngpus": 8,
+                "node_pool": "8gpu",
+                "node_priority": 2,
+                "vmem": "990044060kb",
+                "vnode": "hpc-gpu004"
+            },
+            "resources_assigned": {
+                "mem": "922746880kb",
+                "ncpus": 128,
+                "ngpus": 8
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791823345,
+            "last_used_time": 1791807927
+        },
+        "hpc-gpu005": {
+            "Mom": "hpc-gpu005.cluster.example",
+            "ntype": "PBS",
+            "state": "job-exclusive",
+            "pcpus": 256,
+            "jobs": [
+                "25772692.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu005",
+                "hpmem": "0kb",
+                "mem": "990043820kb",
+                "ncpus": 128,
+                "ngpus": 8,
+                "node_pool": "8gpu",
+                "node_priority": 2,
+                "vmem": "990043820kb",
+                "vnode": "hpc-gpu005"
+            },
+            "resources_assigned": {
+                "mem": "922746880kb",
+                "ncpus": 128,
+                "ngpus": 8
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791859172,
+            "last_used_time": 1791859060
+        },
+        "hpc-gpu006": {
+            "Mom": "hpc-gpu006.cluster.example",
+            "ntype": "PBS",
+            "state": "job-exclusive",
+            "pcpus": 256,
+            "jobs": [
+                "25772685.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu006",
+                "hpmem": "0kb",
+                "mem": "990043820kb",
+                "ncpus": 128,
+                "ngpus": 8,
+                "node_pool": "8gpu",
+                "node_priority": 2,
+                "vmem": "990043820kb",
+                "vnode": "hpc-gpu006"
+            },
+            "resources_assigned": {
+                "mem": "922746880kb",
+                "ncpus": 128,
+                "ngpus": 8
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791854325,
+            "last_used_time": 1791836121
+        },
+        "hpc-gpu007": {
+            "Mom": "hpc-gpu007.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25769122.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu007",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu007"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791845579,
+            "last_used_time": 1791845578
+        },
+        "hpc-gpu008": {
+            "Mom": "hpc-gpu008.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771676.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu008",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu008"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791856552,
+            "last_used_time": 1791856552
+        },
+        "hpc-gpu009": {
+            "Mom": "hpc-gpu009.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771735.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu009",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu009"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791856661,
+            "last_used_time": 1791856661
+        },
+        "hpc-gpu010": {
+            "Mom": "hpc-gpu010.cluster.example",
+            "ntype": "PBS",
+            "state": "free",
+            "pcpus": 128,
+            "jobs": [
+                "25772641.pbs101"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu010",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu010"
+            },
+            "resources_assigned": {
+                "mem": "346030080kb",
+                "ncpus": 48,
+                "ngpus": 3
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791861857,
+            "last_used_time": 1791861857
+        },
+        "hpc-gpu011": {
+            "Mom": "hpc-gpu011.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771674.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu011",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu011"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791853292,
+            "last_used_time": 1791853292
+        },
+        "hpc-gpu012": {
+            "Mom": "hpc-gpu012.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771675.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu012",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu012"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791856331,
+            "last_used_time": 1791856331
+        },
+        "hpc-gpu013": {
+            "Mom": "hpc-gpu013.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771736.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu013",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu013"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791858733,
+            "last_used_time": 1791858732
+        },
+        "hpc-gpu014": {
+            "Mom": "hpc-gpu014.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25770388[0].pbs101",
+                "25770388[1].pbs101",
+                "25771670.pbs101",
+                "25770388[2].pbs101"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu014",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu014"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791814298,
+            "last_used_time": 1791808888
+        },
+        "hpc-gpu015": {
+            "Mom": "hpc-gpu015.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771673.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu015",
+                "hpmem": "0kb",
+                "mem": "461597552kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597552kb",
+                "vnode": "hpc-gpu015"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791848965,
+            "last_used_time": 1791848964
+        },
+        "hpc-gpu016": {
+            "Mom": "hpc-gpu016.cluster.example",
+            "ntype": "PBS",
+            "state": "free",
+            "pcpus": 128,
+            "jobs": [
+                "25770388[3].pbs101",
+                "25770388[4].pbs101"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu016",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu016"
+            },
+            "resources_assigned": {
+                "mem": "230686720kb",
+                "ncpus": 32,
+                "ngpus": 2
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791861855,
+            "last_used_time": 1791861855
+        },
+        "hpc-gpu017": {
+            "Mom": "hpc-gpu017.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771671.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu017",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu017"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791845902,
+            "last_used_time": 1791845902
+        },
+        "hpc-gpu018": {
+            "Mom": "hpc-gpu018.cluster.example",
+            "ntype": "PBS",
+            "state": "job-busy",
+            "pcpus": 128,
+            "jobs": [
+                "25771672.pbs102"
+            ],
+            "resources_available": {
+                "arch": "linux",
+                "host": "hpc-gpu018",
+                "hpmem": "0kb",
+                "mem": "461597560kb",
+                "ncpus": 64,
+                "ngpus": 4,
+                "node_pool": "4gpu",
+                "node_priority": 1,
+                "vmem": "461597560kb",
+                "vnode": "hpc-gpu018"
+            },
+            "resources_assigned": {
+                "mem": "461373440kb",
+                "ncpus": 64,
+                "ngpus": 4
+            },
+            "resv_enable": "True",
+            "sharing": "default_shared",
+            "license": "l",
+            "last_state_change_time": 1791847530,
+            "last_used_time": 1791847530
+        }
+    }
+}

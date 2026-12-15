@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs'
+import { all, ctime } from './state.mjs'
+const args = process.argv.slice(2)
+const fx = (f) => process.stdout.write(readFileSync(new URL(`../fixtures/${f}`, import.meta.url), 'utf8'))
+if (args.includes('-Q')) fx('qstat_Q_pbs101.json')
+else if (args.includes('-B')) fx('qstat_B_pbs101.json')
+else {
+  const server = (args.find((a) => a.includes('@')) ?? '@pbs101').split('@')[1]
+  const Jobs = {}
+  if (server === 'pbs101') {
+    for (const r of all()) {
+      if (!args.includes('-x') && r.state === 'F') continue
+      const rec = {
+        Job_Name: r.name, Job_Owner: `${process.env.USER}@login`, job_state: r.state, queue: 'aiq1', project: r.project ?? '_pbs_project_default',
+        Resource_List: { ncpus: 16, ngpus: 1, mem: '110gb', walltime: '00:10:00', select: '1:ngpus=1' },
+        ctime: ctime(r.qtime), qtime: ctime(r.qtime), Output_Path: `login:${r.cwd}/`, Error_Path: `login:${r.cwd}/`
+      }
+      if (r.stime) Object.assign(rec, { stime: ctime(r.stime), exec_host: `${r.host}/0*16`, resources_used: { walltime: '00:00:0' + Math.min(9, Math.round(((r.obittime ?? Date.now()) - r.stime) / 1000)) } })
+      if (r.state === 'F') Object.assign(rec, { Exit_status: r.exit, obittime: ctime(r.obittime) })
+      Jobs[r.id] = rec
+    }
+  }
+  process.stdout.write(JSON.stringify({ timestamp: Math.floor(Date.now() / 1000), pbs_version: 'fake', pbs_server: 'pbs101', Jobs }))
+}

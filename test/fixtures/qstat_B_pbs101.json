@@ -1,0 +1,76 @@
+{
+    "timestamp": 1791861897,
+    "pbs_version": "2025.2.2.20260209105947",
+    "pbs_server": "pbs101",
+    "Server": {
+        "pbs101": {
+            "server_state": "Active",
+            "server_host": "pbs101.cluster.example",
+            "scheduling": "True",
+            "max_queued": "[u:user1=500]",
+            "max_run_res": {
+                "ncpus": "[p:10000006=65536]"
+            },
+            "total_jobs": 13214,
+            "state_count": "Transit:0 Queued:298 Held:155 Waiting:9 Running:1052 Exiting:0 Begun:9 ",
+            "acl_resv_user_enable": "True",
+            "acl_resv_users": "pbsadmin@*",
+            "managers": "accessadmin@*,amadmin@*,elasticsearch@host,pbsadmin@*,root@host,root@host,root@host,root@host,root@*",
+            "operators": "anon52934b@*,pbsadmin@*",
+            "default_queue": "normal",
+            "log_events": 511,
+            "mailer": "/usr/sbin/sendmail",
+            "mail_from": "adm",
+            "query_other_jobs": "False",
+            "resources_available": {
+                "am_finished_job": "25771231.pbs101 20261013"
+            },
+            "resources_default": {
+                "jobprio": 1,
+                "mem": "10mb",
+                "ncpus": 1,
+                "organisation": "org_default",
+                "parent_organisation": "parent_org_default",
+                "project_category": "category_default",
+                "queue_charge_rate": 1,
+                "scientific_area": "area_default",
+                "software": "software_default",
+                "user_organisation": "user_org_default",
+                "walltime": "00:05:00"
+            },
+            "default_chunk": {
+                "ncpus": 1
+            },
+            "resources_assigned": {
+                "mem": "303209422848kb",
+                "mpiprocs": 65572,
+                "ncpus": 92261,
+                "ngpus": 0,
+                "nodect": 1308
+            },
+            "scheduler_iteration": 30,
+            "flatuid": "True",
+            "resv_enable": "True",
+            "node_fail_requeue": 700,
+            "max_array_size": 1000,
+            "resend_term_delay": 5,
+            "rpp_highwater": 16384,
+            "pbs_license_info": "6200@hpc-license01:6200@hpc-license02:6200@hpc-license03",
+            "pbs_license_min": 0,
+            "pbs_license_max": 2147483647,
+            "pbs_license_linger_time": 31536000,
+            "license_count": "Avail_Global:10000007 Avail_Local:0 Used:3776000 High_Use:3776000",
+            "pbs_version": "2025.2.2.20260209105947",
+            "job_sort_formula": "fairshare_factor+(1*jobprio)*0.99",
+            "eligible_time_enable": "False",
+            "job_history_enable": "True",
+            "job_history_duration": "12:00:00",
+            "max_concurrent_provision": 5,
+            "python_restart_min_interval": "00:15:00",
+            "max_job_sequence_id": 999999999999,
+            "webapi_enable": "True",
+            "streaming_enable": "True",
+            "webapi_auth_issuers": "hpcgentoken"
+        }
+    }
+}

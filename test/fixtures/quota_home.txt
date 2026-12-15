@@ -1,0 +1,5 @@
+quota: error while getting quota from 192.0.2.10:/cm_shared/image/images_rw_nfs/pe for alice (id 10001): Operation not permitted
+Disk quotas for user alice (uid 10001): 
+     Filesystem   space   quota   limit   grace   files   quota   limit   grace
+192.0.2.10:/home
+                 28724M    200T    250T            232k    100m    150m        
