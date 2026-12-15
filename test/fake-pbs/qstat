@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { all, ctime } from './state.mjs'
 const args = process.argv.slice(2)
 const fx = (f) => process.stdout.write(readFileSync(new URL(`../fixtures/${f}`, import.meta.url), 'utf8'))
-if (args.includes('-Q')) fx('qstat_Q_pbs101.json')
+if (args.includes('-Q')) process.env.FAKE_QSTAT_Q ? process.stdout.write(readFileSync(process.env.FAKE_QSTAT_Q, 'utf8')) : fx('qstat_Q_pbs101.json')
 else if (args.includes('-B')) fx('qstat_B_pbs101.json')
 else {
   const server = (args.find((a) => a.includes('@')) ?? '@pbs101').split('@')[1]

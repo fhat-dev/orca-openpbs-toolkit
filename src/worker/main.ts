@@ -183,6 +183,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await tk.brokerHandlers().unwatch!({ profile, jobId })
     return tk.panelState()
   })
+  orca.panels.handle('facts.ack', async ({ profile }) => {
+    tk.acknowledgeFacts(profile)
+    return tk.panelState()
+  })
 }
 
 export function deactivate(): void {

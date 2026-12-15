@@ -22,6 +22,8 @@ import { addWatch, detectEvents, detectUnwatchedFinishes, exitFromLiveLog, findJ
 import { pruneHistory, readLatest, readSummary, recordHistory, writeLatest, type HistoryMode } from '../core/store.ts'
 import { RpcError, startBroker, type Handler } from '../core/broker.ts'
 import { isFinished } from '../core/pbs/parse.ts'
+import { ackFacts, advise, factsFiles, loadFacts, readChanges, renderAdvice, requestFromScript, unackedChanges, updateFacts, type Advice, type AdviseRequest } from '../core/facts.ts'
+import type { ClusterFacts, FactChange, FactChangeSet } from '../core/types.ts'
 
 export interface ToolkitSettings {
   pollMinutes: number
@@ -33,6 +35,8 @@ export interface ToolkitSettings {
   pushToAgents: boolean
   notifyDesktop: 'all' | 'watched' | 'off'
   walltimeWarnPercent: number
+  /** Desktop notification when a cluster's rules change (limits, routing, maintenance). */
+  notifyFactChanges: boolean
 }
 
 export const DEFAULT_SETTINGS: ToolkitSettings = {
@@ -44,7 +48,8 @@ export const DEFAULT_SETTINGS: ToolkitSettings = {
   historyRetentionDays: 90,
   pushToAgents: true,
   notifyDesktop: 'all',
-  walltimeWarnPercent: 90
+  walltimeWarnPercent: 90,
+  notifyFactChanges: true
 }
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
@@ -134,6 +139,21 @@ export interface PanelState {
   pendingPushes: number
   settings: ToolkitSettings
   brokerPort: number | null
+  /** Per profile: the current facts, changes not yet acknowledged, the last week's changes, file paths. */
+  facts: Record<string, FactsView>
+}
+
+export interface FactsView {
+  facts: ClusterFacts | null
+  unacked: FactChange[]
+  recent: FactChangeSet[]
+  mdPath: string
+  notesPath: string
+}
+
+export function factsView(profile: string, now = Date.now()): FactsView {
+  const files = factsFiles(profile)
+  return { facts: loadFacts(profile), unacked: unackedChanges(profile), recent: readChanges(profile, now - 7 * 86400_000).reverse(), mdPath: files.md, notesPath: files.notes }
 }
 
 export class Toolkit {
@@ -503,11 +523,56 @@ export class Toolkit {
     } catch (err) {
       this.host.log(`history ${name}: ${(err as Error).message}`)
     }
+    if (plan.cluster) this.recordFacts(p, snap)
     if (snap.errors.length) this.host.log(`collect ${name}: ${snap.errors.join('; ')}`)
     await this.handleEvents(p, prev, snap)
     this.updateStatusBar()
     this.host.changed(name)
     return snap
+  }
+
+  // ------------------------------------------------------------ facts
+
+  /** Turn a fresh cluster collection into facts; announce rule changes. Never fails a poll. */
+  private recordFacts(p: Profile, snap: Snapshot): void {
+    try {
+      const u = updateFacts(p, snap)
+      if (!u || u.baseline || !u.changes.length) return
+      this.host.log(`facts ${p.name}: ${u.changes.map((c) => c.text).join('; ')}`)
+      const loud = u.changes.filter((c) => c.notify)
+      if (loud.length && this.settings.notifyFactChanges) {
+        const more = loud.length > 3 ? `\n… and ${loud.length - 3} more: opbs facts --changes` : ''
+        this.host.notify(`Cluster rules changed on ${p.name}`, loud.slice(0, 3).map((c) => c.text).join('\n') + more)
+      }
+    } catch (err) {
+      this.host.log(`facts ${p.name}: ${(err as Error).message}`)
+    }
+  }
+
+  /** Facts for a profile, collecting the cluster first when there are none yet (or on request). */
+  async factsFor(name: string, refresh = false): Promise<ClusterFacts> {
+    const p = this.profile(name)
+    let f = refresh ? null : loadFacts(p.name)
+    if (!f) {
+      await this.refresh(p.name, { cluster: true })
+      f = loadFacts(p.name)
+    }
+    if (!f) throw new RpcError('no_facts', `${p.name}: no cluster facts yet (a PBS server did not answer the last collection; see \`opbs doctor\`)`)
+    return f
+  }
+
+  acknowledgeFacts(name: string): void {
+    ackFacts(this.profile(name).name)
+    this.updateStatusBar()
+    this.host.changed(name)
+  }
+
+  async adviseFor(name: string | undefined, req: AdviseRequest, script?: string, refresh = false): Promise<Advice & { text: string; factsAt: number }> {
+    const p = this.profile(name)
+    const f = await this.factsFor(p.name, refresh)
+    const given = Object.fromEntries(Object.entries(req).filter(([, v]) => v !== undefined && v !== null && v !== '')) as AdviseRequest
+    const a = advise(f, readLatest(p.name), { ...(script ? requestFromScript(script) : {}), ...given }, { defaultServer: p.defaultPbsServer, zone: p.timezone })
+    return { ...a, text: renderAdvice(a), factsAt: f.at }
   }
 
   // ------------------------------------------------------------ logs & submit
@@ -772,6 +837,13 @@ export class Toolkit {
       }
     }
     if (tone === 'neutral' && running) tone = 'success'
+    // Rule changes nobody has acknowledged yet: amber, with the changes in the tooltip.
+    for (const p of profiles) {
+      const unacked = unackedChanges(p.name)
+      if (!unacked.length) continue
+      problems.push(`${p.name}: cluster rules changed (${unacked.length}); acknowledge in the OpenPBS panel or with opbs facts --ack`, ...unacked.slice(0, 3).map((c) => `  ${c.text}`))
+      if (tone !== 'danger') tone = 'warning'
+    }
     const text = `PBS ${running}▶ ${queued}⏸`
     this.host.statusBar(text, tone, problems.length ? problems.join('\n') : `${running} running, ${queued} queued across ${profiles.length} profile(s)`)
   }
@@ -804,7 +876,8 @@ export class Toolkit {
       events: readEvents(Date.now() - 3 * 86400_000).slice(-50).reverse(),
       pendingPushes: this.pending.length,
       settings: this.settings,
-      brokerPort: this.brokerPort
+      brokerPort: this.brokerPort,
+      facts: Object.fromEntries(f.profiles.map((p) => [p.name, factsView(p.name)]))
       })
     ) as PanelState
   }
@@ -864,7 +937,17 @@ export class Toolkit {
       unwatch: async (b) => ({ removed: removeWatch(this.profile(b.profile).name, String(b.jobId)) }),
       watches: async () => loadWatches().watches,
       events: async (b) => readEvents(Number(b.since) || 0, b.profile),
-      history: async (b) => readSummary(this.profile(b.profile).name, Number(b.since) || Date.now() - 7 * 86400_000)
+      history: async (b) => readSummary(this.profile(b.profile).name, Number(b.since) || Date.now() - 7 * 86400_000),
+      'facts.get': async (b) => {
+        const name = this.profile(b.profile).name
+        await this.factsFor(name, !!b.refresh)
+        return factsView(name)
+      },
+      'facts.ack': async (b) => {
+        this.acknowledgeFacts(this.profile(b.profile).name)
+        return { ok: true }
+      },
+      advise: async (b) => this.adviseFor(b.profile, (b.request ?? {}) as AdviseRequest, typeof b.script === 'string' ? b.script : undefined, !!b.refresh)
     }
     return h
   }

@@ -16,6 +16,12 @@ for (const file of files) {
   let t = readFileSync(file, 'utf8')
   // Other users named in queue limits: [u:name=N]
   t = t.replace(/\[u:([A-Za-z0-9._-]+)=/g, (m, u) => (u === 'PBS_GENERIC' ? m : `[u:${alias(users, u, (n) => `user${n}`)}=`))
+  // People allowed into a queue or reservation: acl_users (qstat -Qf) and Authorized_Users
+  // (pbs_rstat), as `name`, `+name@*` or `name@host`. Service accounts stay.
+  const person = (name) => (/^(pbsadmin|root|PBS_GENERIC)$/.test(name) ? name : alias(users, name, (n) => `user${n}`))
+  const scrubList = (list) => list.replace(/([+-]?)([A-Za-z0-9._-]+)(@[^,"\s]*)?/g, (m, sign, name, at) => `${sign}${person(name)}${at && at !== '@*' ? '@host' : at ?? ''}`)
+  t = t.replace(/("acl_users"\s*:\s*")([^"]*)(")/g, (m, a, list, b) => a + scrubList(list) + b)
+  t = t.replace(/^(Authorized_Users = )(.*)$/gm, (m, a, list) => a + scrubList(list))
   // myprojects: names, member lists, titles, project codes
   t = t.replace(/^(P\.Inves\t?\s*:\s*).*$/gm, '$1Principal Investigator')
   t = t.replace(/^(Appl\.Id\t?\s*:\s*).*$/gm, '$1applicant')

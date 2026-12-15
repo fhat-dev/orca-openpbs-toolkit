@@ -8,7 +8,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "user1,anonb40b90,anon1faed7,anoncf0ab8",
+            "acl_users": "user44,user13,user45,user12",
             "resources_min": {
                 "ncpus": 1,
                 "ngpus": 1
@@ -50,7 +50,7 @@
                 "ncpus": 96,
                 "nodect": 6
             },
-            "max_run": "[u:user3=20]",
+            "max_run": "[u:user57=20]",
             "enabled": "True",
             "started": "True"
         },
@@ -104,7 +104,7 @@
                 "ncpus": 576,
                 "nodect": 9
             },
-            "max_run": "[u:user4=10]",
+            "max_run": "[u:user58=10]",
             "enabled": "True",
             "started": "True"
         },
@@ -241,7 +241,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "user1,anon3848e9,anonc5ff5b,anon141f56",
+            "acl_users": "user44,user46,user47,user48",
             "enabled": "True",
             "started": "True"
         },
@@ -250,7 +250,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "anonb40b90,anonfefbdb,anon4ecb69,anon564615,anon44d55d,anon1faed7,anonf280f8,anoncf0ab8,anon5851c2",
+            "acl_users": "user13,user50,user51,user52,user53,user45,user54,user12,user55",
             "default_chunk": {
                 "node_pool": "job-1"
             },

@@ -23,7 +23,7 @@ Resource_List.select = 3:ncpus=64:mem=440GB:ngpus=4:node_pool=gpu
 Resource_List.place = free
 Resource_List.walltime = 23:58:00
 resv_nodes = (x1000c0s0b0n0:ncpus=64:mem=461373440kb:ngpus=4)+(x1000c0s0b0n1:ncpus=64:mem=461373440kb:ngpus=4)+(x1000c0s1b0n0:ncpus=64:mem=461373440kb:ngpus=4)
-Authorized_Users = pbsadmin@host,+anon67f4f2@*,+anon4c9edf@*,+anonf07ea8@*,+anon47b4b8@*,+anon140481@*,+anon7173b4@*,+anon22f197@*,+anonafaaf8@*,+anon18bb29@*,+anon6d0f6d@*,+anon6bec2f@*
+Authorized_Users = pbsadmin@host,+user1@*,+user2@*,+user3@*,+user4@*,+user5@*,+user6@*,+user7@*,+user8@*,+user9@*,+user10@*,+user11@*
 server = pbs101
 ctime = Tue Oct 06 10:00:27 2026
 mtime = Sat Oct 10 17:56:47 2026
@@ -57,7 +57,7 @@ Resource_List.select = 2:ncpus=128:mem=440GB+2:ngpus=4:ncpus=64:mem=440GB
 Resource_List.place = free
 Resource_List.walltime = 05:00:00
 resv_nodes = (x1001c0s0b0n1:ncpus=128:mem=461373440kb)+(x1001c0s0b1n1:ncpus=128:mem=461373440kb)+(x1000c0s0b0n0:ngpus=4:ncpus=64:mem=461373440kb)+(x1000c0s0b0n1:ngpus=4:ncpus=64:mem=461373440kb)
-Authorized_Users = pbsadmin@host,+anoncf0ab8@*,+anonb40b90@*,+anon1623bf@*,+anond4224c@*,+anon1cb00e@*,+anon8698c9@*,+anon22a4c3@*,+anon240464@*,+anon03ffd9@*,+anonbe29ad@*,+anon477723@*,+anon05a1d7@*,+anona09832@*,+anonbd6a62@*,+anone4705e@*,+anon8d7b66@*,+anone77d1b@*,+anon9f74f2@*,+anon0f6a90@*,+anon9058d4@*,+anon45faf3@*,+anon08677d@*,+anonea6c40@*,+anonbf1309@*,+anonbb7a9d@*,+anon6ffc6a@*,+anon4a943f@*,+anon465065@*,+anon18d6c9@*,+anone901ce@*,+anon7537f9@*
+Authorized_Users = pbsadmin@host,+user12@*,+user13@*,+user14@*,+user15@*,+user16@*,+user17@*,+user18@*,+user19@*,+user20@*,+user21@*,+user22@*,+user23@*,+user24@*,+user25@*,+user26@*,+user27@*,+user28@*,+user29@*,+user30@*,+user31@*,+user32@*,+user33@*,+user34@*,+user35@*,+user36@*,+user37@*,+user38@*,+user39@*,+user40@*,+user41@*,+user42@*
 server = pbs101
 ctime = Fri Oct 09 09:48:46 2026
 mtime = Sun Oct 11 16:47:29 2026

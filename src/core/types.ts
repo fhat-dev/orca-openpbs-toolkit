@@ -319,6 +319,8 @@ export interface ClusterInfo {
   pools: PoolSummary[]
   queues: Queue[]
   reservations: Reservation[]
+  /** Rule attributes for facts (core/facts.ts); absent in snapshots from older versions. */
+  rules?: ClusterRules
 }
 
 export interface Snapshot {
@@ -395,4 +397,122 @@ export interface JobEvent {
   /** One line, the text pushed to agents and shown in notifications. */
   text: string
   job?: Job
+}
+
+// ---------------------------------------------------------------- facts (rules, not load)
+
+/**
+ * One entry of a PBS limit attribute such as `max_run = [u:PBS_GENERIC=10]`. Only entries that
+ * apply to everyone, to all users together, or to this account (its user or one of its
+ * project codes) are kept: other people's names never reach the facts.
+ */
+export interface LimitEntry {
+  /** `max_run`, `max_queued`, `max_run_res.ngpus`, ... */
+  attr: string
+  /** generic: per user/group/project; all: everyone together; me / project: this account. */
+  scope: 'user' | 'group' | 'project' | 'all' | 'me' | 'my-project'
+  /** Project code for `my-project`. */
+  who?: string
+  value: number
+}
+
+export interface QueueRules {
+  name: string
+  server: string
+  type: 'route' | 'execution' | 'other'
+  enabled: boolean
+  started: boolean
+  priority?: number | null
+  fromRouteOnly: boolean
+  /** As PBS lists them: `q1`, `ai@pbs102`. */
+  routeTo: string[]
+  nodePool?: string | null
+  /** Resource bounds and defaults as PBS prints them (`24:00:00`, `440gb`, `4`). */
+  min: Record<string, string>
+  max: Record<string, string>
+  defaults: Record<string, string>
+  defaultChunk: Record<string, string>
+  limits: LimitEntry[]
+  /** Set when the queue has a user ACL: whether this account is on it. */
+  aclMe?: boolean | null
+  /** Set when the queue has a group ACL (membership is not checked). */
+  aclGroups?: boolean
+}
+
+export interface ServerRules {
+  name: string
+  version?: string | null
+  defaultQueue?: string | null
+  /** `job_history_duration` as printed (`12:00:00`): how long finished jobs stay visible. */
+  history?: string | null
+  maxArraySize?: number | null
+  queryOtherJobs?: boolean | null
+  defaults: Record<string, string>
+  defaultChunk: Record<string, string>
+  limits: LimitEntry[]
+}
+
+/** What one cluster collection said about the rules, before they become facts. */
+export interface ClusterRules {
+  servers: ServerRules[]
+  queues: QueueRules[]
+  /** Servers whose `qstat -Q` and `qstat -B` both answered. */
+  serversOk: string[]
+  /** Servers whose `pbsnodes` answered. */
+  nodesOk: string[]
+  /** Reservation id -> nodes it holds per pool (`pool@server`). */
+  resvPools: Record<string, Record<string, number>>
+  /** `pbs_rstat` answered (an empty list then means no reservations). */
+  resvOk?: boolean
+}
+
+export interface PoolFact {
+  server: string
+  pool: string
+  nodes: number
+  ncpusPerNode?: number | null
+  ngpusPerNode?: number | null
+  memPerNodeKb?: number | null
+}
+
+export interface ReservationFact {
+  id: string
+  name?: string | null
+  queue?: string | null
+  start?: Millis | null
+  end?: Millis | null
+  nodes: number
+  /** Nodes held per pool (`pool@server`). */
+  pools: Record<string, number>
+  mine: boolean
+}
+
+export interface ClusterFacts {
+  version: 1
+  profile: string
+  host: string
+  at: Millis
+  servers: ServerRules[]
+  queues: QueueRules[]
+  pools: PoolFact[]
+  reservations: ReservationFact[]
+}
+
+export interface FactChange {
+  /** `queue gdev@pbs101`, `server pbs101`, `pool gpu@pbs101`, `reservation R12.pbs101`. */
+  entity: string
+  /** What changed within it (`running jobs per user`), absent when the whole entity came or went. */
+  what?: string
+  before?: string | null
+  after?: string | null
+  text: string
+  kind: 'rule' | 'reservation'
+  /** Worth a desktop notification. */
+  notify: boolean
+}
+
+export interface FactChangeSet {
+  at: Millis
+  profile: string
+  changes: FactChange[]
 }

@@ -226,8 +226,50 @@ var LOG_CHUNK = 1024 * 1024;
 
 // src/cli/opbs.ts
 import { StringDecoder } from "node:string_decoder";
+
+// src/core/facts.ts
+import { join as join2 } from "node:path";
+
+// src/core/factlabels.ts
+function fmtTime(ms, zone = "UTC") {
+  if (!ms) return "?";
+  try {
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ms);
+  } catch {
+    return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+
+// src/core/facts.ts
+var factsFiles = (profile) => {
+  const dir = paths.factsDir(profile);
+  return {
+    dir,
+    current: join2(dir, "current.json"),
+    changes: join2(dir, "changes.jsonl"),
+    md: join2(dir, "FACTS.md"),
+    notes: join2(dir, "notes.md"),
+    ack: join2(dir, "ack.json"),
+    days: join2(dir, "days")
+  };
+};
+function loadFacts(profile) {
+  const f = readJson(factsFiles(profile).current, null);
+  return f && f.version === 1 ? f : null;
+}
+function readChanges(profile, sinceMs = 0) {
+  return readJsonl(factsFiles(profile).changes).filter((c) => c.at >= sinceMs);
+}
+function arraySize(spec) {
+  const m = /^(\d+)-(\d+)(?::(\d+))?/.exec(spec.trim());
+  if (!m) return null;
+  const [a, b, step] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 1)];
+  return b >= a && step > 0 ? Math.floor((b - a) / step) + 1 : null;
+}
+
+// src/cli/opbs.ts
 var VERSION = "0.1.0";
-var BOOL_FLAGS = /* @__PURE__ */ new Set(["stderr", "enabled", "no-ssh-config", "json", "help", "h", "f", "follow", "refresh", "cluster", "account", "no-tee", "no-watch", "no-push", "push", "remote", "password", "password-stdin", "all", "disabled", "restrict", "no-restrict"]);
+var BOOL_FLAGS = /* @__PURE__ */ new Set(["ack", "changes", "path", "stderr", "enabled", "no-ssh-config", "json", "help", "h", "f", "follow", "refresh", "cluster", "account", "no-tee", "no-watch", "no-push", "push", "remote", "password", "password-stdin", "all", "disabled", "restrict", "no-restrict"]);
 var OPTIONAL_VALUE = /* @__PURE__ */ new Set(["key"]);
 function parseArgs(argv) {
   const out = { _: [], flags: {}, rest: [] };
@@ -304,9 +346,9 @@ function table(rows) {
 }
 function jobRow(j) {
   const res = `${j.requested.ngpus ? `${j.requested.ngpus}g ` : ""}${j.requested.ncpus ?? "?"}c`;
-  const wall = `${formatWalltime(j.used.walltimeS)}/${formatWalltime(j.requested.walltimeS)}`;
+  const wall2 = `${formatWalltime(j.used.walltimeS)}/${formatWalltime(j.requested.walltimeS)}`;
   const tail = isFinished(j.state) ? `exit ${j.exitStatus ?? "?"} ${ago(j.obittime)}` : j.state === "Q" ? `queued ${ago(j.qtime)}` : (j.comment ?? "").slice(0, 50);
-  return [j.id, j.name.slice(0, 24), j.state, j.queue, res, wall, j.isArray && j.subjobs.length ? `[${summarizeSubjobs(j)}] ${tail}` : tail];
+  return [j.id, j.name.slice(0, 24), j.state, j.queue, res, wall2, j.isArray && j.subjobs.length ? `[${summarizeSubjobs(j)}] ${tail}` : tail];
 }
 function jobDetail(j, p) {
   const lines = [
@@ -709,6 +751,71 @@ var size = (b) => {
   while (v >= 1024 && i < u.length - 1) v /= 1024, i++;
   return `${v >= 10 || i === 0 ? Math.round(v) : Number(v.toFixed(1))}${u[i]}`;
 };
+async function cmdFacts(a) {
+  const p = resolveProfile(a);
+  const json = bool(a, "json");
+  const files = factsFiles(p.name);
+  if (bool(a, "path")) return print({ facts: files.md, notes: files.notes, dir: files.dir }, json, () => files.md);
+  if (bool(a, "ack")) {
+    await call("facts.ack", { profile: p.name });
+    return print({ ok: true }, json, () => `${p.name}: rule changes acknowledged`);
+  }
+  let view = null;
+  if (bool(a, "refresh") || !loadFacts(p.name)) view = await call("facts.get", { profile: p.name, refresh: bool(a, "refresh") }, 24e4);
+  const zone = p.timezone ?? p.discovered?.timezone ?? "UTC";
+  if (bool(a, "changes")) {
+    const since = Date.now() - parseDuration(str(a, "since"), 30 * 864e5);
+    const sets = readChanges(p.name, since);
+    return print(
+      sets,
+      json,
+      () => sets.length ? sets.flatMap((c) => c.changes.map((x) => `${fmtTime(c.at, zone)}  ${x.notify ? "!" : " "} ${x.text}`)).join("\n") : `${p.name}: no rule changes recorded since ${fmtTime(since, zone)}`
+    );
+  }
+  if (json) {
+    view ??= await call("facts.get", { profile: p.name });
+    return print(view, true, () => "");
+  }
+  try {
+    process.stdout.write(readFileSync2(files.md, "utf8"));
+  } catch {
+    die(`${p.name}: no FACTS.md yet; try \`opbs facts --refresh\``, 4);
+  }
+}
+async function cmdAdvise(a) {
+  const p = resolveProfile(a);
+  const file = a._[1];
+  let script;
+  if (file) {
+    try {
+      script = readFileSync2(file, "utf8");
+    } catch (err) {
+      throw new UsageError(`cannot read ${file}: ${err.message}`);
+    }
+  }
+  const num = (k) => {
+    const v = str(a, k);
+    if (v === void 0) return void 0;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) throw new UsageError(`--${k} needs a number`);
+    return n;
+  };
+  const arr = str(a, "array", "J");
+  const request2 = {
+    select: str(a, "select"),
+    ncpus: num("ncpus"),
+    ngpus: num("ngpus"),
+    mem: str(a, "mem"),
+    walltime: str(a, "walltime"),
+    queue: str(a, "queue", "q"),
+    array: arr === void 0 ? void 0 : /^\d+$/.test(arr) ? Number(arr) : arraySize(arr) ?? void 0
+  };
+  if (!script && Object.values(request2).every((v) => v === void 0)) throw new UsageError("opbs advise [job.pbs] [--select 1:ncpus=16:ngpus=1] [--ncpus N] [--ngpus N] [--mem 64gb] [--walltime HH:MM:SS] [--queue Q] [--array N]");
+  const r = await call("advise", { profile: p.name, request: JSON.parse(JSON.stringify(request2)), script, refresh: bool(a, "refresh") }, 24e4);
+  print(r, bool(a, "json"), () => `${r.text}
+Facts from ${fmtTime(r.factsAt, p.timezone ?? p.discovered?.timezone ?? "UTC")} (\`opbs facts\` for all queues and limits).`);
+  if (!r.queue) process.exitCode = 1;
+}
 async function cmdFolders(a) {
   const p = resolveProfile(a);
   if (bool(a, "refresh")) await call("refresh", { profile: p.name, account: true });
@@ -787,6 +894,10 @@ var HELP = `opbs ${VERSION} \u2014 PBS Pro / OpenPBS clusters from Orca (needs t
   opbs status [--refresh] [--all]      my jobs (live + PBS history)
   opbs job <id>                        one job: state, resources, outcome, next step
   opbs queues [--refresh]              queue limits, per-user caps, backlog, free GPUs
+  opbs facts [--refresh] [--changes] [--ack] [--path]
+                                         the cluster's rules for agents (FACTS.md): routing, limits, node shapes
+  opbs advise [job.pbs] [--ngpus N] [--walltime T] [--select ...] [--queue Q] [--array N]
+                                         which queue a request lands in, its limits, and what will slow it down
   opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
@@ -810,6 +921,8 @@ async function main() {
     jobs: cmdStatus,
     job: cmdJob,
     queues: cmdQueues,
+    facts: cmdFacts,
+    advise: cmdAdvise,
     submit: cmdSubmit,
     log: cmdLog,
     watch: cmdWatch,

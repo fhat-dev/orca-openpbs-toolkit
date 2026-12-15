@@ -431,11 +431,11 @@ var require_writer = __commonJS({
       buf.copy(this._buf, this._offset, 0, buf.length);
       this._offset += buf.length;
     };
-    Writer.prototype.writeStringArray = function(strings) {
-      if (!strings instanceof Array)
+    Writer.prototype.writeStringArray = function(strings2) {
+      if (!strings2 instanceof Array)
         throw new TypeError("argument must be an Array[String]");
       var self2 = this;
-      strings.forEach(function(s) {
+      strings2.forEach(function(s) {
         self2.writeString(s);
       });
     };
@@ -13003,10 +13003,10 @@ ${suffix}`;
       }
     })();
     exports.ERR_OUT_OF_RANGE = class ERR_OUT_OF_RANGE extends RangeError {
-      constructor(str, range, input, replaceDefaultBoolean) {
+      constructor(str, range2, input, replaceDefaultBoolean) {
         super();
         Error.captureStackTrace(this, ERR_OUT_OF_RANGE);
-        assert(range, 'Missing "range" argument');
+        assert(range2, 'Missing "range" argument');
         let msg = replaceDefaultBoolean ? str : `The value of "${str}" is out of range.`;
         let received;
         if (Number.isInteger(input) && Math.abs(input) > MAX_32BIT_INT) {
@@ -13019,7 +13019,7 @@ ${suffix}`;
         } else {
           received = inspect(input);
         }
-        msg += ` It must be ${range}. Received ${received}`;
+        msg += ` It must be ${range2}. Received ${received}`;
         this.message = msg;
       }
     };
@@ -20152,8 +20152,8 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync7, readFileSync as readFileSync4, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname4, join as join5 } from "node:path";
+import { chmodSync as chmodSync2, existsSync as existsSync8, readFileSync as readFileSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { dirname as dirname4, join as join6 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/core/ssh.ts
@@ -21025,6 +21025,98 @@ function describeExit(status) {
   return `exit ${status} (program's own exit code)`;
 }
 
+// src/core/pbs/rules.ts
+var RESV_QUEUE_RE = /^[RSM]\d+$/;
+var ENTRY_RE = /\[([ugpo]):([^=\]]+)=(\d+)\]/g;
+function parseLimit(attr, value, me) {
+  const out = [];
+  for (const m of String(value ?? "").matchAll(ENTRY_RE)) {
+    const [, kind, who, n] = m;
+    const value2 = Number(n);
+    if (who === "PBS_GENERIC") {
+      const scope = kind === "u" ? "user" : kind === "g" ? "group" : kind === "p" ? "project" : null;
+      if (scope) out.push({ attr, scope, value: value2 });
+    } else if (who === "PBS_ALL") {
+      out.push({ attr, scope: "all", value: value2 });
+    } else if (kind === "u" && who === me.user) {
+      out.push({ attr, scope: "me", value: value2 });
+    } else if (kind === "p" && me.projects.includes(who)) {
+      out.push({ attr, scope: "my-project", who, value: value2 });
+    }
+  }
+  return out;
+}
+function limitsOf(rec, me) {
+  const out = [];
+  for (const [k, v] of Object.entries(rec)) {
+    if (!/^max_(run|queued)/.test(k)) continue;
+    if (v && typeof v === "object") {
+      for (const [res, rv] of Object.entries(v)) out.push(...parseLimit(`${k}.${res}`, rv, me));
+    } else out.push(...parseLimit(k, v, me));
+  }
+  return out.sort((a, b) => a.attr.localeCompare(b.attr) || a.scope.localeCompare(b.scope));
+}
+function strings(v) {
+  const out = {};
+  for (const [k, x] of Object.entries(asRecord(v)).sort(([a], [b]) => a.localeCompare(b))) {
+    if (x !== null && x !== void 0) out[k] = String(x);
+  }
+  return out;
+}
+function onAcl(list, user) {
+  return csv(list).some((e) => e.replace(/^[+]/, "").split("@")[0] === user);
+}
+function parseQueueRules(raw, server, me) {
+  const s = raw.trim();
+  if (!s) return [];
+  const out = [];
+  for (const [name, recRaw] of Object.entries(asRecord(asRecord(JSON.parse(s)).Queue))) {
+    if (RESV_QUEUE_RE.test(name)) continue;
+    const rec = asRecord(recRaw);
+    const t = String(rec.queue_type ?? "").toLowerCase();
+    const chunk = strings(rec.default_chunk);
+    const aclUsers = parseBool(rec.acl_user_enable ?? "False");
+    out.push({
+      name,
+      server,
+      type: t === "route" ? "route" : t === "execution" ? "execution" : "other",
+      enabled: parseBool(rec.enabled ?? "True"),
+      started: parseBool(rec.started ?? "True"),
+      priority: parseIntOrNull(rec.Priority),
+      fromRouteOnly: parseBool(rec.from_route_only ?? "False"),
+      routeTo: csv(rec.route_destinations),
+      nodePool: chunk.node_pool ?? null,
+      min: strings(rec.resources_min),
+      max: strings(rec.resources_max),
+      defaults: strings(rec.resources_default),
+      defaultChunk: chunk,
+      limits: limitsOf(rec, me),
+      aclMe: aclUsers ? onAcl(rec.acl_users, me.user) : null,
+      aclGroups: parseBool(rec.acl_group_enable ?? "False") || void 0
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+function parseServerRules(raw, server, me) {
+  const s = raw.trim();
+  if (!s) return null;
+  const first = Object.entries(asRecord(asRecord(JSON.parse(s)).Server))[0];
+  if (!first) return null;
+  const rec = asRecord(first[1]);
+  const str = (v) => v === null || v === void 0 ? null : String(v);
+  return {
+    name: server || first[0],
+    version: str(rec.pbs_version),
+    defaultQueue: str(rec.default_queue),
+    history: parseBool(rec.job_history_enable ?? "True") ? str(rec.job_history_duration) : "off",
+    maxArraySize: parseIntOrNull(rec.max_array_size),
+    queryOtherJobs: rec.query_other_jobs === void 0 ? null : parseBool(rec.query_other_jobs),
+    defaults: strings(rec.resources_default),
+    defaultChunk: strings(rec.default_chunk),
+    limits: limitsOf(rec, me)
+  };
+}
+
 // src/core/pbs/parse.ts
 var FINISHED_STATES = /* @__PURE__ */ new Set(["F", "X"]);
 var isFinished = (state) => FINISHED_STATES.has(state);
@@ -21873,34 +21965,57 @@ async function collect(p, run, plan, prev) {
   if (plan.cluster) {
     const info = { servers: [], pools: [], queues: [], reservations: [] };
     const nodes = [];
+    const me = { user: p.user, projects: p.projects.map((x) => x.code) };
+    const rules = { servers: [], queues: [], serversOk: [], nodesOk: [], resvPools: {} };
     for (const s of p.pbsServers) {
       const tryParse = (name, what, fn) => {
         const r2 = sec(name, what);
-        if (!r2) return;
-        if (r2.rc !== 0) return void errors.push(`${what}: rc=${r2.rc} ${r2.stderr.trim().slice(0, 200)}`);
+        if (!r2) return false;
+        if (r2.rc !== 0) {
+          errors.push(`${what}: rc=${r2.rc} ${r2.stderr.trim().slice(0, 200)}`);
+          return false;
+        }
         try {
           fn(r2.stdout);
+          return true;
         } catch (err) {
           errors.push(`${what}: parse error: ${err.message}`);
+          return false;
         }
       };
-      tryParse(`qstat_Q.${s}`, `qstat -Q @${s}`, (o) => info.queues.push(...parseQueues(o, s)));
-      tryParse(`qstat_B.${s}`, `qstat -B ${s}`, (o) => {
+      const qOk = tryParse(`qstat_Q.${s}`, `qstat -Q @${s}`, (o) => {
+        info.queues.push(...parseQueues(o, s));
+        rules.queues.push(...parseQueueRules(o, s, me));
+      });
+      const bOk = tryParse(`qstat_B.${s}`, `qstat -B ${s}`, (o) => {
         const srv = parseServer(o, s);
         if (srv) info.servers.push(srv);
+        const sr = parseServerRules(o, s, me);
+        if (sr) rules.servers.push(sr);
       });
-      tryParse(`pbsnodes.${s}`, `pbsnodes ${s}`, (o) => nodes.push(...parseNodes(o, s)));
+      if (qOk && bOk) rules.serversOk.push(s);
+      if (tryParse(`pbsnodes.${s}`, `pbsnodes ${s}`, (o) => nodes.push(...parseNodes(o, s)))) rules.nodesOk.push(s);
     }
     const r = sections.get("pbs_rstat");
     if (r && r.rc === 0) {
       try {
         info.reservations = parseReservations(r.stdout, zone);
+        rules.resvOk = true;
       } catch (err) {
         errors.push(`pbs_rstat: parse error: ${err.message}`);
       }
     }
     info.pools = summarizePools(nodes);
-    snap.info = info;
+    const poolOf = new Map(nodes.map((n) => [n.name, `${n.pool ?? "(none)"}@${n.pbsServer}`]));
+    for (const rv of info.reservations) {
+      const per = {};
+      for (const n of rv.nodes) {
+        const key = poolOf.get(n);
+        if (key) per[key] = (per[key] ?? 0) + 1;
+      }
+      rules.resvPools[rv.id] = per;
+    }
+    snap.info = { ...info, rules };
   }
   if (plan.account) {
     const mp = sections.get("myprojects");
@@ -22173,7 +22288,7 @@ function parseLogRead(stdout, offsetMode = false) {
 
 // src/worker/service.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { existsSync as existsSync5, renameSync as renameSync2 } from "node:fs";
+import { existsSync as existsSync6, renameSync as renameSync2 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 
 // src/core/events.ts
@@ -22569,6 +22684,570 @@ async function startBroker(handlers, log = () => {
   return { server, info, stop };
 }
 
+// src/core/facts.ts
+import { existsSync as existsSync5, readdirSync as readdirSync2, readFileSync as readFileSync3, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join4 } from "node:path";
+
+// src/core/factlabels.ts
+var RES_NAME = { ngpus: "GPUs", ncpus: "CPUs", mem: "memory", nodect: "nodes", walltime: "walltime", mpiprocs: "MPI ranks" };
+var resName = (r) => RES_NAME[r] ?? r;
+function limitLabel(e) {
+  const [base0, res] = e.attr.split(".", 2);
+  const soft = base0.endsWith("_soft") ? " (soft)" : "";
+  const base = base0.replace(/_soft$/, "");
+  const what = base === "max_run" ? "running jobs" : base === "max_queued" ? "queued jobs" : base === "max_run_res" ? `${resName(res ?? "?")} in running jobs` : base === "max_queued_res" ? `${resName(res ?? "?")} in queued jobs` : e.attr;
+  const who = { user: "per user", group: "per group", project: "per project", all: "all users together", me: "for you", "my-project": `for project ${e.who ?? "?"}` }[e.scope];
+  return `${what} ${who}${soft}`;
+}
+function fmtKb(kb) {
+  if (kb === null || kb === void 0) return "-";
+  const gb = kb / 1024 / 1024;
+  if (gb >= 1) return `${gb >= 100 ? Math.round(gb) : Math.round(gb * 10) / 10} GB`;
+  return `${Math.round(kb / 1024)} MB`;
+}
+function fmtTime(ms, zone = "UTC") {
+  if (!ms) return "?";
+  try {
+    return new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ms);
+  } catch {
+    return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+  }
+}
+var yn = (b) => b ? "yes" : "no";
+var wall = (s) => formatWalltime(s).replace(/^(\d):/, "0$1:");
+var range = (min, max) => min && max ? min === max ? min : `${min}\u2013${max}` : min ? `\u2265 ${min}` : max ? Number(max) === 0 ? "0" : `\u2264 ${max}` : "-";
+function perUser(q, attr) {
+  return q.limits.find((l) => l.attr === attr && l.scope === "me")?.value ?? q.limits.find((l) => l.attr === attr && l.scope === "user")?.value ?? null;
+}
+
+// src/core/facts.ts
+var DAY = 864e5;
+function buildFacts(p, snap, prev, now = Date.now()) {
+  const rules = snap.info.rules;
+  if (!rules) return null;
+  const failed = p.pbsServers.filter((s) => !rules.serversOk.includes(s));
+  if (failed.length && !prev) return null;
+  const servers = [...rules.servers.filter((s) => !failed.includes(s.name)), ...(prev?.servers ?? []).filter((s) => failed.includes(s.name))];
+  const queues = [...rules.queues.filter((q) => !failed.includes(q.server)), ...(prev?.queues ?? []).filter((q) => failed.includes(q.server))];
+  const noNodes = p.pbsServers.filter((s) => !rules.nodesOk.includes(s));
+  const pools = [
+    ...snap.info.pools.filter((x) => rules.nodesOk.includes(x.pbsServer)).map((x) => ({ server: x.pbsServer, pool: x.pool, nodes: x.nodesTotal, ncpusPerNode: x.ncpusPerNode ?? null, ngpusPerNode: x.ngpusPerNode ?? null, memPerNodeKb: x.memPerNodeKb ?? null })),
+    ...(prev?.pools ?? []).filter((x) => noNodes.includes(x.server))
+  ];
+  const reservations = rules.resvOk === false ? prev?.reservations ?? [] : snap.info.reservations.map((r) => ({
+    id: r.id,
+    name: r.name ?? null,
+    queue: r.queue ?? null,
+    start: r.start ?? null,
+    end: r.end ?? null,
+    nodes: r.nodes.length,
+    pools: rules.resvPools[r.id] ?? {},
+    mine: !!r.owner && r.owner === p.user
+  }));
+  const byName = (a, b) => (a.server ?? "").localeCompare(b.server ?? "") || a.name.localeCompare(b.name);
+  return {
+    version: 1,
+    profile: p.name,
+    host: p.host,
+    at: now,
+    servers: servers.sort(byName),
+    queues: queues.sort(byName),
+    pools: pools.sort((a, b) => a.server.localeCompare(b.server) || a.pool.localeCompare(b.pool)),
+    reservations: reservations.filter((r) => !r.end || r.end > now).sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || a.id.localeCompare(b.id))
+  };
+}
+function flatten(f, zone = "UTC") {
+  const out = /* @__PURE__ */ new Map();
+  const put = (entity, what, v) => {
+    if (v === null || v === void 0 || v === "") return;
+    let m = out.get(entity);
+    if (!m) out.set(entity, m = /* @__PURE__ */ new Map());
+    m.set(what, String(v));
+  };
+  for (const s of f.servers) {
+    const e = `server ${s.name}`;
+    put(e, "PBS version", s.version ?? "unknown");
+    put(e, "default queue", s.defaultQueue);
+    put(e, "finished jobs visible for", s.history);
+    put(e, "max array size", s.maxArraySize);
+    if (s.queryOtherJobs !== null && s.queryOtherJobs !== void 0) put(e, "other users' jobs visible", yn(s.queryOtherJobs));
+    for (const [k, v] of Object.entries(s.defaults)) put(e, `default ${resName(k)}`, v);
+    for (const [k, v] of Object.entries(s.defaultChunk)) put(e, `default chunk ${resName(k)}`, v);
+    for (const l of s.limits) put(e, limitLabel(l), l.value);
+  }
+  for (const q of f.queues) {
+    const e = `queue ${q.name}@${q.server}`;
+    put(e, "type", q.type);
+    put(e, "enabled", yn(q.enabled));
+    put(e, "started", yn(q.started));
+    put(e, "priority", q.priority);
+    if (q.fromRouteOnly) put(e, "only via routing", "yes");
+    if (q.routeTo.length) put(e, "routes to", q.routeTo.join(", "));
+    put(e, "node pool", q.nodePool);
+    for (const [k, v] of Object.entries(q.min)) put(e, `min ${resName(k)}`, v);
+    for (const [k, v] of Object.entries(q.max)) put(e, `max ${resName(k)}`, v);
+    for (const [k, v] of Object.entries(q.defaults)) put(e, `default ${resName(k)}`, v);
+    for (const [k, v] of Object.entries(q.defaultChunk)) if (k !== "node_pool") put(e, `default chunk ${resName(k)}`, v);
+    for (const l of q.limits) put(e, limitLabel(l), l.value);
+    if (q.aclMe !== null && q.aclMe !== void 0) put(e, "access", q.aclMe ? "restricted; you are on the list" : "restricted; you are not on the list");
+    if (q.aclGroups) put(e, "group access list", "yes");
+  }
+  for (const p of f.pools) {
+    const e = `pool ${p.pool}@${p.server}`;
+    put(e, "nodes", p.nodes);
+    put(e, "CPUs per node", p.ncpusPerNode);
+    put(e, "GPUs per node", p.ngpusPerNode);
+    if (p.memPerNodeKb) put(e, "memory per node", fmtKb(p.memPerNodeKb));
+  }
+  for (const r of f.reservations) {
+    const e = `reservation ${r.id}`;
+    put(e, "name", r.name);
+    put(e, "window", `${fmtTime(r.start, zone)} \u2192 ${fmtTime(r.end, zone)}`);
+    put(e, "nodes", `${r.nodes}${Object.keys(r.pools).length ? ` (${Object.entries(r.pools).map(([k, n]) => `${n} in ${k}`).join(", ")})` : ""}`);
+    if (r.mine) put(e, "yours", "yes");
+  }
+  return out;
+}
+function isMaintenanceSized(r, pools, now = Date.now()) {
+  if (r.mine) return false;
+  if (!r.start || r.start - now > 7 * DAY || r.end && r.end < now) return false;
+  for (const [key, n] of Object.entries(r.pools)) {
+    const pool = pools.find((p) => `${p.pool}@${p.server}` === key);
+    if (pool && pool.nodes > 0 && n / pool.nodes >= 0.25) return true;
+  }
+  return false;
+}
+function diffFacts(before, after, zone = "UTC", now = Date.now()) {
+  const A = flatten(before, zone);
+  const B = flatten(after, zone);
+  const changes = [];
+  const entities = [.../* @__PURE__ */ new Set([...A.keys(), ...B.keys()])].sort();
+  for (const entity of entities) {
+    const a = A.get(entity);
+    const b = B.get(entity);
+    const isResv = entity.startsWith("reservation ");
+    const kind = isResv ? "reservation" : "rule";
+    const resv = isResv ? after.reservations.find((r) => `reservation ${r.id}` === entity) : void 0;
+    const loud = (added) => isResv ? added && !!resv && isMaintenanceSized(resv, after.pools, now) : true;
+    const summary = (m) => isResv ? [m.get("name") && `"${m.get("name")}"`, m.get("window"), m.get("nodes") && `${m.get("nodes")} nodes`].filter(Boolean).join(", ") : "";
+    if (!a && b) {
+      const s = summary(b);
+      changes.push({ entity, after: s || "added", text: `new ${entity}${s ? `: ${s}` : ""}`, kind, notify: loud(true) });
+      continue;
+    }
+    if (a && !b) {
+      if (isResv) continue;
+      changes.push({ entity, before: "present", text: `${entity} removed`, kind, notify: true });
+      continue;
+    }
+    for (const what of [.../* @__PURE__ */ new Set([...a.keys(), ...b.keys()])].sort()) {
+      const x = a.get(what) ?? null;
+      const y = b.get(what) ?? null;
+      if (x === y) continue;
+      const text = x === null ? `${entity}: ${what} is now ${y}` : y === null ? `${entity}: ${what} ${x} \u2192 no longer set` : `${entity}: ${what} ${x} \u2192 ${y}`;
+      changes.push({ entity, what, before: x, after: y, text, kind, notify: loud(true) });
+    }
+  }
+  return changes;
+}
+var factsFiles = (profile) => {
+  const dir = paths.factsDir(profile);
+  return {
+    dir,
+    current: join4(dir, "current.json"),
+    changes: join4(dir, "changes.jsonl"),
+    md: join4(dir, "FACTS.md"),
+    notes: join4(dir, "notes.md"),
+    ack: join4(dir, "ack.json"),
+    days: join4(dir, "days")
+  };
+};
+function loadFacts(profile) {
+  const f = readJson(factsFiles(profile).current, null);
+  return f && f.version === 1 ? f : null;
+}
+function readChanges(profile, sinceMs = 0) {
+  return readJsonl(factsFiles(profile).changes).filter((c) => c.at >= sinceMs);
+}
+function ackedAt(profile) {
+  return readJson(factsFiles(profile).ack, { at: 0 }).at;
+}
+function ackFacts(profile, now = Date.now()) {
+  writeJsonAtomic(factsFiles(profile).ack, { at: now });
+}
+function unackedChanges(profile) {
+  const since = ackedAt(profile);
+  return readChanges(profile).filter((c) => c.at > since).flatMap((c) => c.changes.filter((x) => x.notify));
+}
+function readNotes(profile) {
+  try {
+    return readFileSync3(factsFiles(profile).notes, "utf8");
+  } catch {
+    return "";
+  }
+}
+function ensureNotes(profile, host) {
+  const file = factsFiles(profile).notes;
+  if (existsSync5(file)) return;
+  ensureDir(factsFiles(profile).dir);
+  writeFileSync2(
+    file,
+    `# Notes about ${host}
+
+<!-- What the cluster cannot tell the toolkit: conventions, quirks, module names, who to ask.
+     Written by you or an agent; the toolkit never overwrites this file. It is copied into FACTS.md. -->
+`,
+    { mode: 384, flag: "wx" }
+  );
+}
+var KEEP_DAYS = 60;
+function updateFacts(p, snap, now = Date.now()) {
+  const files = factsFiles(p.name);
+  const prev = loadFacts(p.name);
+  const facts = buildFacts(p, snap, prev, now);
+  if (!facts) return null;
+  const zone = p.timezone ?? "UTC";
+  const comparable = !!prev && prev.host.toLowerCase() === facts.host.toLowerCase();
+  const changes = comparable ? diffFacts(prev, facts, zone, now) : [];
+  ensureDir(files.dir);
+  if (changes.length) appendJsonl(files.changes, { at: now, profile: p.name, changes });
+  if (!comparable || changes.some((c) => c.kind === "rule")) {
+    writeJsonAtomic(join4(files.days, `${new Date(now).toISOString().slice(0, 10)}.json`), facts);
+    pruneDays(files.days, now);
+  }
+  writeJsonAtomic(files.current, facts);
+  ensureNotes(p.name, p.host);
+  writeFileSync2(files.md, renderFactsMd(facts, { zone, changes: readChanges(p.name, now - 7 * DAY), notes: readNotes(p.name), now }), { mode: 384 });
+  return { facts, baseline: !comparable, changes };
+}
+function pruneDays(dir, now) {
+  try {
+    for (const f of readdirSync2(dir)) {
+      const t = Date.parse(f.slice(0, 10));
+      if (Number.isFinite(t) && now - t > KEEP_DAYS * DAY) rmSync3(join4(dir, f), { force: true });
+    }
+  } catch {
+  }
+}
+function otherLimits(q) {
+  return q.limits.filter((l) => !((l.attr === "max_run" || l.attr === "max_queued") && (l.scope === "user" || l.scope === "me"))).map((l) => `${limitLabel(l)}: ${l.value}`).join("; ");
+}
+var cell = (s) => String(s ?? "-").replace(/\|/g, "\\|");
+function renderFactsMd(f, o) {
+  const now = o.now ?? Date.now();
+  const L = [];
+  L.push(`# Cluster facts: ${f.profile} (${f.host})`, "");
+  L.push(`Verified ${fmtTime(f.at, o.zone)} (${o.zone}) from the cluster's own PBS settings; refreshed with every cluster poll.`);
+  L.push("Ask `opbs advise --ngpus N --walltime HH:MM:SS` (or `opbs advise job.pbs`) which queue a job lands in.", "");
+  const recent = o.changes.filter((c) => now - c.at <= 7 * DAY).reverse().flatMap((c) => c.changes.filter((x) => x.kind === "rule" || x.notify).map((x) => ({ at: c.at, x })));
+  if (recent.length) {
+    L.push("## Changed recently", "");
+    for (const { at: at2, x } of recent.slice(0, 30)) L.push(`- ${fmtTime(at2, o.zone)}: ${x.text}`);
+    if (recent.length > 30) L.push(`- \u2026 and ${recent.length - 30} more (\`opbs facts --changes\`)`);
+    L.push("");
+  }
+  L.push("## How jobs are routed", "");
+  const routes = f.queues.filter((q) => q.type === "route");
+  for (const s of f.servers) {
+    const dq = s.defaultQueue ? f.queues.find((q) => q.name === s.defaultQueue && q.server === s.name) : void 0;
+    L.push(`- Server **${s.name}**: a job without \`-q\` goes to **${s.defaultQueue ?? "?"}**${dq?.type === "route" ? " (a routing queue)" : ""}.`);
+  }
+  for (const q of routes) {
+    L.push(`- Route **${q.name}@${q.server}**${q.enabled ? "" : " (disabled)"} tries, in order: ${q.routeTo.join(", ") || "(none)"}. The first queue whose limits fit the request takes the job.`);
+  }
+  L.push("");
+  const exec = f.queues.filter((q) => q.type === "execution");
+  if (exec.length) {
+    L.push("## Queues and per-user limits", "");
+    L.push("| Queue | Walltime | CPUs | GPUs | Memory | Pool | Running / user | Queued / user | Other limits | Notes |");
+    L.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (const q of exec) {
+      const notes2 = [
+        !q.enabled && "disabled",
+        q.enabled && !q.started && "not started (jobs wait)",
+        q.fromRouteOnly && "via routing only",
+        q.aclMe === false && "restricted; you are not on the list",
+        q.aclMe === true && "restricted; you are on the list",
+        q.aclGroups && "group-restricted"
+      ].filter(Boolean);
+      L.push(
+        `| ${cell(`${q.name}@${q.server}`)} | ${cell(range(q.min.walltime, q.max.walltime))} | ${cell(range(q.min.ncpus, q.max.ncpus))} | ${cell(range(q.min.ngpus, q.max.ngpus))} | ${cell(range(q.min.mem, q.max.mem))} | ${cell(q.nodePool)} | ${cell(perUser(q, "max_run"))} | ${cell(perUser(q, "max_queued"))} | ${cell(otherLimits(q) || "-")} | ${cell(notes2.join("; ") || "-")} |`
+      );
+    }
+    L.push("", "Ranges are what the queue accepts (min\u2013max); `-` means no bound. A per-user limit of `-` means none is set on the queue.", "");
+  }
+  if (f.pools.length) {
+    L.push("## Node pools", "");
+    L.push("| Pool | Nodes | CPUs / node | GPUs / node | Memory / node | Per GPU (node share) |");
+    L.push("| --- | --- | --- | --- | --- | --- |");
+    for (const p of f.pools) {
+      const g = p.ngpusPerNode ?? 0;
+      const share = g > 0 ? `${p.ncpusPerNode ? Math.floor(p.ncpusPerNode / g) : "?"} CPUs, ${fmtKb(p.memPerNodeKb ? p.memPerNodeKb / g : null)}` : "-";
+      L.push(`| ${cell(`${p.pool}@${p.server}`)} | ${p.nodes} | ${cell(p.ncpusPerNode)} | ${cell(p.ngpusPerNode)} | ${cell(fmtKb(p.memPerNodeKb))} | ${cell(share)} |`);
+    }
+    L.push("");
+  }
+  L.push("## Servers", "");
+  for (const s of f.servers) {
+    const bits = [
+      `PBS ${s.version ?? "?"}`,
+      s.history && s.history !== "off" ? `finished jobs stay visible in \`qstat -x\` for ${s.history}` : "no job history (finished jobs vanish at once)",
+      s.maxArraySize ? `array jobs up to ${s.maxArraySize} subjobs` : null,
+      Object.keys(s.defaults).length ? `defaults for unspecified requests: ${Object.entries(s.defaults).filter(([k]) => RES_NAME[k]).map(([k, v]) => `${resName(k)} ${v}`).join(", ") || "-"}` : null,
+      s.limits.length ? `limits: ${s.limits.map((l) => `${limitLabel(l)} ${l.value}`).join("; ")}` : null
+    ].filter(Boolean);
+    L.push(`- **${s.name}**: ${bits.join("; ")}.`);
+  }
+  L.push("");
+  const upcoming = f.reservations.filter((r) => !r.end || r.end > now);
+  L.push("## Reservations and maintenance", "");
+  if (!upcoming.length) L.push("None scheduled.");
+  for (const r of upcoming) {
+    const where = Object.entries(r.pools).map(([k, n]) => `${n} in ${k}`).join(", ");
+    const big = isMaintenanceSized(r, f.pools, now) || r.start && r.start <= now && Object.entries(r.pools).some(([k, n]) => {
+      const p = f.pools.find((x) => `${x.pool}@${x.server}` === k);
+      return !!p && n / p.nodes >= 0.25;
+    });
+    L.push(`- ${r.name ? `**${r.name}** ` : ""}(${r.id}): ${fmtTime(r.start, o.zone)} \u2192 ${fmtTime(r.end, o.zone)}, ${r.nodes} node(s)${where ? ` (${where})` : ""}${r.mine ? ", yours" : ""}${big ? " \u2014 **large: jobs on these pools that would run into it wait**" : ""}`);
+  }
+  L.push("");
+  const notes = o.notes.trim();
+  L.push("## Notes (curated)", "");
+  L.push(notes && notes.replace(/<!--[\s\S]*?-->/g, "").replace(/^#.*$/m, "").trim() ? notes.replace(/^# .*\n/, "").trim() : `None yet. Add what the cluster cannot report to \`${factsFiles(f.profile).notes}\`.`);
+  L.push("");
+  return L.join("\n");
+}
+function requestFromScript(script) {
+  const r = {};
+  for (const line of script.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith("#!") || t === "") continue;
+    if (!t.startsWith("#")) break;
+    const m = /^#PBS\s+(.*)$/.exec(t);
+    if (!m) continue;
+    const args = m[1].replace(/\s+#.*$/, "").split(/\s+/);
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      const val = (flag) => a === flag ? args[++i] : a.startsWith(flag) ? a.slice(flag.length) : void 0;
+      const l = val("-l");
+      if (l !== void 0) {
+        for (const kv of l.split(",")) {
+          const eq = kv.indexOf("=");
+          if (eq < 0) continue;
+          const k = kv.slice(0, eq);
+          const v = kv.slice(eq + 1);
+          if (k === "select") r.select = v;
+          else if (k === "walltime") r.walltime = v;
+          else if (k === "ncpus") r.ncpus = Number(v);
+          else if (k === "ngpus") r.ngpus = Number(v);
+          else if (k === "mem") r.mem = v;
+        }
+        continue;
+      }
+      const q = val("-q");
+      if (q !== void 0) {
+        r.queue = q;
+        continue;
+      }
+      const j = val("-J");
+      if (j !== void 0) r.array = arraySize(j) ?? void 0;
+    }
+  }
+  return r;
+}
+function arraySize(spec) {
+  const m = /^(\d+)-(\d+)(?::(\d+))?/.exec(spec.trim());
+  if (!m) return null;
+  const [a, b, step] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 1)];
+  return b >= a && step > 0 ? Math.floor((b - a) / step) + 1 : null;
+}
+function parseSelect(select) {
+  return select.split("+").filter(Boolean).map((part) => {
+    const bits = part.split(":");
+    let count = 1;
+    if (/^\d+$/.test(bits[0])) count = Number(bits.shift());
+    const res = {};
+    for (const b of bits) {
+      const eq = b.indexOf("=");
+      if (eq > 0) res[b.slice(0, eq)] = b.slice(eq + 1);
+    }
+    return { count, res };
+  });
+}
+function resValue(res, v) {
+  if (res === "walltime") return parseWalltime(v);
+  if (res === "mem" || res === "vmem") return parseMemKb(v);
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function refusal(q, req) {
+  if (!q.enabled) return "disabled";
+  for (const [res, v] of Object.entries(req)) {
+    if (v === null) continue;
+    const lo = q.min[res] !== void 0 ? resValue(res, q.min[res]) : null;
+    const hi = q.max[res] !== void 0 ? resValue(res, q.max[res]) : null;
+    const show = (x) => res === "walltime" ? wall(x) : res === "mem" ? fmtKb(x) : String(x);
+    if (lo !== null && v < lo) return `${resName(res)} ${show(v)} is below its minimum ${q.min[res]}`;
+    if (hi !== null && v > hi) return `${resName(res)} ${show(v)} is above its maximum ${q.max[res]}`;
+  }
+  if (q.aclMe === false) return "restricted to a list of users you are not on";
+  return null;
+}
+var RUNNING2 = /* @__PURE__ */ new Set(["R", "B", "E"]);
+function advise(facts, snap, input, o = {}) {
+  const now = o.now ?? Date.now();
+  const warnings = [];
+  const notes = ["An estimate from the queue settings: site hooks can still change a request when it is submitted."];
+  const server = facts.servers.find((s) => s.name === o.defaultServer) ?? facts.servers[0];
+  const findQ = (name, srv) => facts.queues.find((q) => q.name === name && (!srv || q.server === srv));
+  let start;
+  if (input.queue) {
+    const [n, s] = input.queue.split("@");
+    start = findQ(n, s ?? server?.name) ?? findQ(n, void 0);
+  } else if (server?.defaultQueue) start = findQ(server.defaultQueue, server.name);
+  const srvRules = facts.servers.find((s) => s.name === (start?.server ?? server?.name)) ?? server;
+  const assumed = [];
+  const dflt = (res) => start?.defaults[res] ?? srvRules?.defaults[res];
+  const chunkDefault = (res) => start?.defaultChunk[res] ?? srvRules?.defaultChunk[res];
+  let ncpus = input.ncpus ?? null;
+  let ngpus = input.ngpus ?? null;
+  let memKb = input.mem ? parseMemKb(input.mem) : null;
+  let chunks = 1;
+  let perChunk = [];
+  if (input.select) {
+    const cs = parseSelect(input.select);
+    chunks = cs.reduce((n, c) => n + c.count, 0);
+    perChunk = cs.map((c) => ({
+      ncpus: Number(c.res.ncpus ?? chunkDefault("ncpus") ?? 1),
+      ngpus: Number(c.res.ngpus ?? chunkDefault("ngpus") ?? 0),
+      memKb: c.res.mem ? parseMemKb(c.res.mem) : null
+    }));
+    const sum = (f) => cs.reduce((n, c, i) => n + c.count * f(perChunk[i]), 0);
+    ncpus ??= sum((x) => x.ncpus);
+    ngpus ??= sum((x) => x.ngpus);
+    if (memKb === null && perChunk.every((x) => x.memKb !== null)) memKb = sum((x) => x.memKb ?? 0);
+  }
+  const fill = (res, cur) => {
+    if (cur !== null && Number.isFinite(cur)) return cur;
+    const d = dflt(res);
+    if (d === void 0) return null;
+    assumed.push(`${resName(res)} ${d} (default)`);
+    return resValue(res, d);
+  };
+  ncpus = fill("ncpus", ncpus);
+  ngpus = fill("ngpus", ngpus);
+  memKb = fill("mem", memKb);
+  const walltimeS = fill("walltime", input.walltime ? parseWalltime(input.walltime) : null);
+  const array = input.array ?? null;
+  const req = { walltime: walltimeS, ncpus, ngpus, mem: memKb };
+  const path = [];
+  const rejected = [];
+  const seen = /* @__PURE__ */ new Set();
+  const route = (q, label2, depth) => {
+    if (!q) {
+      rejected.push({ queue: label2, reason: "not known (on a server this profile does not poll?)" });
+      return null;
+    }
+    const id = `${q.name}@${q.server}`;
+    if (seen.has(id) || depth > 6) return null;
+    seen.add(id);
+    const why = refusal(q, req);
+    if (why) {
+      rejected.push({ queue: id, reason: why });
+      return null;
+    }
+    path.push(id);
+    if (q.type !== "route") return q;
+    for (const d of q.routeTo) {
+      const [n, s] = d.split("@");
+      const hit = route(findQ(n, s ?? q.server), s ? d : `${d}@${q.server}`, depth + 1);
+      if (hit) return hit;
+    }
+    path.pop();
+    return null;
+  };
+  const queue = start ? route(start, start ? `${start.name}@${start.server}` : "?", 0) : null;
+  if (!start) warnings.push(input.queue ? `queue ${input.queue} is not in the facts` : "no default queue known; pass --queue");
+  const runningPerUser = queue ? perUser(queue, "max_run") : null;
+  const queuedPerUser = queue ? perUser(queue, "max_queued") : null;
+  const other = queue ? queue.limits.filter((l) => !((l.attr === "max_run" || l.attr === "max_queued") && (l.scope === "user" || l.scope === "me"))).map((l) => `${limitLabel(l)}: ${l.value}`) : [];
+  for (const l of srvRules?.limits ?? []) other.push(`server ${srvRules.name}: ${limitLabel(l)}: ${l.value}`);
+  const sameQueue = (j) => !!queue && j.queue === queue.name && (facts.queues.filter((q) => q.name === queue.name).length === 1 || j.pbsServer === queue.server);
+  const active = (snap?.jobs ?? []).filter((j) => !isFinished(j.state) && sameQueue(j));
+  const mine = { running: active.filter((j) => RUNNING2.has(j.state)).length, queued: active.length - active.filter((j) => RUNNING2.has(j.state)).length };
+  const qLoad = queue ? snap?.info.queues.find((x) => x.name === queue.name && x.pbsServer === queue.server) : void 0;
+  const backlog = qLoad ? { queued: qLoad.counts.queued + qLoad.counts.held + qLoad.counts.waiting, running: qLoad.counts.running } : null;
+  const poolFact = queue?.nodePool ? facts.pools.find((p) => p.pool === queue.nodePool && p.server === queue.server) ?? null : null;
+  const poolLoad = queue?.nodePool ? snap?.info.pools.find((p) => p.pool === queue.nodePool && p.pbsServer === queue.server) : void 0;
+  const pool = queue?.nodePool ? { name: `${queue.nodePool}@${queue.server}`, nodes: poolLoad?.nodesTotal ?? poolFact?.nodes ?? 0, free: poolLoad?.nodesIdle ?? null, ngpusFree: poolLoad?.ngpusFree ?? null, ncpusFree: poolLoad?.ncpusFree ?? null, perNode: poolFact } : null;
+  if (queue) {
+    if (!queue.started) warnings.push(`${queue.name} is not started: jobs are accepted but do not run until it is`);
+    if (runningPerUser !== null && mine.running >= runningPerUser) warnings.push(`you already run ${mine.running} of the ${runningPerUser} jobs allowed per user in ${queue.name}: this one waits for one of them to finish`);
+    if (queuedPerUser !== null && mine.running + mine.queued >= queuedPerUser) warnings.push(`you have ${mine.running + mine.queued} jobs in ${queue.name}, the per-user queued limit is ${queuedPerUser}: qsub may refuse this one`);
+    if (array && runningPerUser !== null && array > runningPerUser) warnings.push(`an array of ${array} runs at most ${runningPerUser} subjobs at a time in ${queue.name} (per-user running limit)`);
+    if (poolFact) {
+      const tooBig = (what, need, have) => need !== null && have && need > have ? `${what}: ${need} asked, a ${queue.nodePool} node has ${have}` : null;
+      const checks = perChunk.length ? perChunk.flatMap((c) => [tooBig("CPUs in one chunk", c.ncpus, poolFact.ncpusPerNode), tooBig("GPUs in one chunk", c.ngpus, poolFact.ngpusPerNode), c.memKb !== null && poolFact.memPerNodeKb && c.memKb > poolFact.memPerNodeKb ? `memory in one chunk: ${fmtKb(c.memKb)} asked, a ${queue.nodePool} node has ${fmtKb(poolFact.memPerNodeKb)}` : null]) : [tooBig("CPUs", ncpus, poolFact.ncpusPerNode), tooBig("GPUs", ngpus, poolFact.ngpusPerNode)];
+      for (const c of checks) if (c) warnings.push(`${c}${perChunk.length ? ": no node can hold this chunk" : ": needs several nodes; ask with select=N:... chunks"}`);
+    }
+    if (walltimeS !== null) {
+      const end = now + walltimeS * 1e3;
+      for (const r of facts.reservations) {
+        if (r.mine || !queue.nodePool) continue;
+        const n = r.pools[`${queue.nodePool}@${queue.server}`];
+        if (!n || !r.start || r.start > end || r.end && r.end < now) continue;
+        warnings.push(`reservation ${r.name ?? r.id} holds ${n} ${queue.nodePool} node(s) ${fmtTime(r.start, o.zone)} \u2192 ${fmtTime(r.end, o.zone)}; a job started now would overlap it, so it may wait until after`);
+      }
+    }
+  }
+  if (array && srvRules?.maxArraySize && array > srvRules.maxArraySize) warnings.push(`arrays are limited to ${srvRules.maxArraySize} subjobs on ${srvRules.name}`);
+  if (walltimeS !== null && assumed.some((a) => a.startsWith("walltime")) && walltimeS <= 3600) warnings.push(`no walltime given: the default ${wall(walltimeS)} applies; set -l walltime=`);
+  if (!queue && start) warnings.push("no queue accepts this request as given; see the refusals");
+  return {
+    request: { ncpus, ngpus, memKb, walltimeS, chunks, array, assumed },
+    start: start ? `${start.name}@${start.server}` : null,
+    queue,
+    path,
+    rejected,
+    limits: { runningPerUser, queuedPerUser, other },
+    mine,
+    backlog,
+    pool,
+    warnings,
+    notes
+  };
+}
+function renderAdvice(a) {
+  const L = [];
+  const r = a.request;
+  const req = [
+    r.chunks > 1 ? `${r.chunks} chunks` : null,
+    `${r.ncpus ?? "?"} CPUs`,
+    `${r.ngpus ?? 0} GPUs`,
+    r.memKb !== null ? fmtKb(r.memKb) : null,
+    r.walltimeS !== null ? `walltime ${wall(r.walltimeS)}` : "no walltime",
+    r.array ? `array of ${r.array}` : null
+  ].filter(Boolean);
+  L.push(`Request: ${req.join(", ")}${r.assumed.length ? `  (assumed: ${r.assumed.join(", ")})` : ""}`);
+  if (a.queue) {
+    L.push(`Lands in: ${a.queue.name}@${a.queue.server}${a.path.length > 1 ? `  (via ${a.path.slice(0, -1).join(" \u2192 ")})` : ""}`);
+    L.push(`Per-user limits there: running ${a.limits.runningPerUser ?? "no limit"}, queued ${a.limits.queuedPerUser ?? "no limit"}; you have ${a.mine.running} running, ${a.mine.queued} waiting`);
+    if (a.limits.other.length) L.push(`Other limits: ${a.limits.other.join("; ")}`);
+    if (a.backlog) L.push(`Queue now: ${a.backlog.running} running, ${a.backlog.queued} waiting (all users)`);
+    if (a.pool) {
+      const shape = a.pool.perNode ? ` (per node: ${a.pool.perNode.ncpusPerNode ?? "?"} CPUs, ${a.pool.perNode.ngpusPerNode ?? 0} GPUs, ${fmtKb(a.pool.perNode.memPerNodeKb)})` : "";
+      L.push(a.pool.free === null ? `Node pool ${a.pool.name}: ${a.pool.nodes} nodes${shape}` : `Node pool ${a.pool.name}: ${a.pool.free} of ${a.pool.nodes} nodes idle, ${a.pool.ngpusFree} GPUs and ${a.pool.ncpusFree} CPUs free${shape}`);
+    }
+  } else L.push(`Lands in: nothing \u2014 no queue reachable from ${a.start ?? "the default queue"} accepts it`);
+  if (a.rejected.length) {
+    L.push("Passed over:");
+    for (const x of a.rejected) L.push(`  ${x.queue}: ${x.reason}`);
+  }
+  for (const w of a.warnings) L.push(`Warning: ${w}`);
+  for (const n of a.notes) L.push(`Note: ${n}`);
+  return L.join("\n");
+}
+
 // src/worker/service.ts
 function remoteQ(path) {
   return path.startsWith("$HOME/") || path === "$HOME" ? `"$HOME"${path.length > 5 ? shq(path.slice(5)) : ""}` : shq(path);
@@ -22582,11 +23261,16 @@ var DEFAULT_SETTINGS = {
   historyRetentionDays: 90,
   pushToAgents: true,
   notifyDesktop: "all",
-  walltimeWarnPercent: 90
+  walltimeWarnPercent: 90,
+  notifyFactChanges: true
 };
 function typedLine(text) {
   const body = text.replace(/^\[opbs\]\s*/, "").replace(/[^A-Za-z0-9 .,:_\-+\/\[\]%@=()]/g, " ").replace(/\s+/g, " ").trim();
   return `PBS job event: ${body}`.slice(0, 1500);
+}
+function factsView(profile, now = Date.now()) {
+  const files = factsFiles(profile);
+  return { facts: loadFacts(profile), unacked: unackedChanges(profile), recent: readChanges(profile, now - 7 * 864e5).reverse(), mdPath: files.md, notesPath: files.notes };
 }
 var Toolkit = class {
   pool;
@@ -22733,7 +23417,7 @@ var Toolkit = class {
     saveProfiles(f);
     if (secret) await this.host.deletePassword(from);
     try {
-      if (existsSync5(paths.monitorDir(from)) && !existsSync5(paths.monitorDir(to))) {
+      if (existsSync6(paths.monitorDir(from)) && !existsSync6(paths.monitorDir(to))) {
         ensureDir(dirname2(paths.monitorDir(to)));
         renameSync2(paths.monitorDir(from), paths.monitorDir(to));
         const latest = readLatest(to);
@@ -22910,11 +23594,52 @@ var Toolkit = class {
     } catch (err) {
       this.host.log(`history ${name}: ${err.message}`);
     }
+    if (plan.cluster) this.recordFacts(p, snap);
     if (snap.errors.length) this.host.log(`collect ${name}: ${snap.errors.join("; ")}`);
     await this.handleEvents(p, prev, snap);
     this.updateStatusBar();
     this.host.changed(name);
     return snap;
+  }
+  // ------------------------------------------------------------ facts
+  /** Turn a fresh cluster collection into facts; announce rule changes. Never fails a poll. */
+  recordFacts(p, snap) {
+    try {
+      const u = updateFacts(p, snap);
+      if (!u || u.baseline || !u.changes.length) return;
+      this.host.log(`facts ${p.name}: ${u.changes.map((c) => c.text).join("; ")}`);
+      const loud = u.changes.filter((c) => c.notify);
+      if (loud.length && this.settings.notifyFactChanges) {
+        const more = loud.length > 3 ? `
+\u2026 and ${loud.length - 3} more: opbs facts --changes` : "";
+        this.host.notify(`Cluster rules changed on ${p.name}`, loud.slice(0, 3).map((c) => c.text).join("\n") + more);
+      }
+    } catch (err) {
+      this.host.log(`facts ${p.name}: ${err.message}`);
+    }
+  }
+  /** Facts for a profile, collecting the cluster first when there are none yet (or on request). */
+  async factsFor(name, refresh = false) {
+    const p = this.profile(name);
+    let f = refresh ? null : loadFacts(p.name);
+    if (!f) {
+      await this.refresh(p.name, { cluster: true });
+      f = loadFacts(p.name);
+    }
+    if (!f) throw new RpcError("no_facts", `${p.name}: no cluster facts yet (a PBS server did not answer the last collection; see \`opbs doctor\`)`);
+    return f;
+  }
+  acknowledgeFacts(name) {
+    ackFacts(this.profile(name).name);
+    this.updateStatusBar();
+    this.host.changed(name);
+  }
+  async adviseFor(name, req, script, refresh = false) {
+    const p = this.profile(name);
+    const f = await this.factsFor(p.name, refresh);
+    const given = Object.fromEntries(Object.entries(req).filter(([, v]) => v !== void 0 && v !== null && v !== ""));
+    const a = advise(f, readLatest(p.name), { ...script ? requestFromScript(script) : {}, ...given }, { defaultServer: p.defaultPbsServer, zone: p.timezone });
+    return { ...a, text: renderAdvice(a), factsAt: f.at };
   }
   // ------------------------------------------------------------ logs & submit
   /** Last `lines` of a job's live log (or its PBS output once it ended), or bytes after `offset`. */
@@ -23160,6 +23885,12 @@ var Toolkit = class {
       }
     }
     if (tone === "neutral" && running) tone = "success";
+    for (const p of profiles) {
+      const unacked = unackedChanges(p.name);
+      if (!unacked.length) continue;
+      problems.push(`${p.name}: cluster rules changed (${unacked.length}); acknowledge in the OpenPBS panel or with opbs facts --ack`, ...unacked.slice(0, 3).map((c) => `  ${c.text}`));
+      if (tone !== "danger") tone = "warning";
+    }
     const text = `PBS ${running}\u25B6 ${queued}\u23F8`;
     this.host.statusBar(text, tone, problems.length ? problems.join("\n") : `${running} running, ${queued} queued across ${profiles.length} profile(s)`);
   }
@@ -23188,7 +23919,8 @@ var Toolkit = class {
         events: readEvents(Date.now() - 3 * 864e5).slice(-50).reverse(),
         pendingPushes: this.pending.length,
         settings: this.settings,
-        brokerPort: this.brokerPort
+        brokerPort: this.brokerPort,
+        facts: Object.fromEntries(f.profiles.map((p) => [p.name, factsView(p.name)]))
       })
     );
   }
@@ -23247,7 +23979,17 @@ var Toolkit = class {
       unwatch: async (b) => ({ removed: removeWatch(this.profile(b.profile).name, String(b.jobId)) }),
       watches: async () => loadWatches().watches,
       events: async (b) => readEvents(Number(b.since) || 0, b.profile),
-      history: async (b) => readSummary(this.profile(b.profile).name, Number(b.since) || Date.now() - 7 * 864e5)
+      history: async (b) => readSummary(this.profile(b.profile).name, Number(b.since) || Date.now() - 7 * 864e5),
+      "facts.get": async (b) => {
+        const name = this.profile(b.profile).name;
+        await this.factsFor(name, !!b.refresh);
+        return factsView(name);
+      },
+      "facts.ack": async (b) => {
+        this.acknowledgeFacts(this.profile(b.profile).name);
+        return { ok: true };
+      },
+      advise: async (b) => this.adviseFor(b.profile, b.request ?? {}, typeof b.script === "string" ? b.script : void 0, !!b.refresh)
     };
     return h;
   }
@@ -23288,8 +24030,8 @@ function notificationTitle(e) {
 
 // src/worker/dashboard.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync6, lstatSync, mkdirSync as mkdirSync2, readFileSync as readFileSync3, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname3, isAbsolute, join as join4 } from "node:path";
+import { existsSync as existsSync7, lstatSync, mkdirSync as mkdirSync2, readFileSync as readFileSync4, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname3, isAbsolute, join as join5 } from "node:path";
 
 // src/core/projectfile.ts
 var DASHBOARD_DIR = ".openpbs";
@@ -23337,22 +24079,22 @@ function gitPath(root, name) {
 }
 async function excludeFromGit(root) {
   try {
-    lstatSync(join4(root, ".git"));
+    lstatSync(join5(root, ".git"));
   } catch {
     return false;
   }
   const reported = await gitPath(root, "info/exclude");
   if (!reported) return false;
-  const file = isAbsolute(reported) ? reported : join4(root, reported);
+  const file = isAbsolute(reported) ? reported : join5(root, reported);
   let current = "";
   try {
-    current = readFileSync3(file, "utf8");
+    current = readFileSync4(file, "utf8");
   } catch {
   }
   const next = withExcludeLine(current);
   if (next === null) return true;
   mkdirSync2(dirname3(file), { recursive: true });
-  writeFileSync2(file, next);
+  writeFileSync3(file, next);
   return true;
 }
 async function openDashboard(host) {
@@ -23361,9 +24103,9 @@ async function openDashboard(host) {
   const w = focusedWorkspace(ctx, await host.listWorkspaces());
   if (!w) throw new Error(`could not tell which workspace is focused (${ctx.displayName ?? ctx.workspaceId}); click into the project and try again`);
   if (!isLocalWorkspace(w) || !isAbsolute(w.path)) throw new Error(`${w.name} is not a folder on this computer; the dashboard needs a local one`);
-  if (!existsSync6(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
-  const dir = join4(w.path, DASHBOARD_DIR);
-  const path = join4(w.path, DASHBOARD_FILE);
+  if (!existsSync7(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
+  const dir = join5(w.path, DASHBOARD_DIR);
+  const path = join5(w.path, DASHBOARD_FILE);
   let created = false;
   let madeDir = false;
   try {
@@ -23374,7 +24116,7 @@ async function openDashboard(host) {
     madeDir = true;
   }
   try {
-    writeFileSync2(path, "", { flag: "wx" });
+    writeFileSync3(path, "", { flag: "wx" });
     created = true;
   } catch (err) {
     if (err.code !== "EEXIST") throw err;
@@ -23387,8 +24129,8 @@ async function openDashboard(host) {
   try {
     await host.openEditor(w.id, DASHBOARD_FILE);
   } catch (err) {
-    if (created) rmSync3(path, { force: true });
-    if (madeDir) rmSync3(dir, { recursive: true, force: true });
+    if (created) rmSync4(path, { force: true });
+    if (madeDir) rmSync4(dir, { recursive: true, force: true });
     throw err;
   }
   return { path, created };
@@ -23402,9 +24144,9 @@ var toolkit = null;
 function installShims(log) {
   try {
     const here = dirname4(fileURLToPath(import.meta.url));
-    const cli = join5(here, "opbs.mjs");
-    if (!existsSync7(cli)) return null;
-    const bin2 = join5(toolkitHome(), "bin");
+    const cli = join6(here, "opbs.mjs");
+    if (!existsSync8(cli)) return null;
+    const bin2 = join6(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtime2 = process.execPath;
     const sh = `#!/bin/sh
@@ -23420,15 +24162,15 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text, mode2) => {
-      if (existsSync7(file) && readFileSync4(file, "utf8") === text) return;
-      writeFileSync3(file, text);
+      if (existsSync8(file) && readFileSync5(file, "utf8") === text) return;
+      writeFileSync4(file, text);
       try {
         chmodSync2(file, mode2);
       } catch {
       }
     };
-    write(join5(bin2, "opbs"), sh, 493);
-    write(join5(bin2, "opbs.cmd"), cmd, 420);
+    write(join6(bin2, "opbs"), sh, 493);
+    write(join6(bin2, "opbs.cmd"), cmd, 420);
     return bin2;
   } catch (err) {
     log(`could not install the opbs CLI shim: ${err.message}`);
@@ -23546,6 +24288,10 @@ async function activate(orca) {
   orca.panels.handle("dashboard.open", async () => openDashboard2());
   orca.panels.handle("watch.remove", async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch({ profile, jobId });
+    return tk.panelState();
+  });
+  orca.panels.handle("facts.ack", async ({ profile }) => {
+    tk.acknowledgeFacts(profile);
     return tk.panelState();
   });
 }

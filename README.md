@@ -31,6 +31,14 @@ Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents wor
   nothing and sets no defaults.
 - **Monitor** — background polling of your jobs (merged across PBS servers), queues, node
   pools and reservations. A sidebar panel and a status-bar item, plus optional history.
+- **Cluster facts** — the cluster's own rules, kept as a refreshable memory for agents:
+  how jobs are routed, walltime/CPU/GPU ranges and per-user running and queued limits per
+  queue, node shapes (CPUs and memory per GPU), the job-history window, array limits and
+  maintenance reservations. Taken from the regular queue/node collection (no extra SSH), written
+  to `~/.openpbs-toolkit/facts/<profile>/FACTS.md` with your own curated `notes.md` appended,
+  and compared on every collection: when a limit or route changes you get a notification and an
+  amber status bar until you acknowledge it. Limits that name other users are never stored.
+  `opbs advise` answers which queue a request lands in, with the limits and backlog there.
 - **Job events instead of polling** — `opbs submit`/`opbs watch` register the calling agent;
   when the job starts, nears its walltime or finishes, the plugin types a one-line event into
   that agent's Orca terminal (only while it is idle) and shows a desktop notification.
@@ -68,6 +76,9 @@ opbs doctor                                   # plugin, profiles, connections
 opbs profile add --name hpc --host login.hpc.example.org --user me --key
 opbs status                                   # my jobs, live + PBS history
 opbs queues --refresh                         # limits, per-user caps, backlog, free GPUs
+opbs facts                                    # routing, per-user limits, node shapes (FACTS.md)
+opbs advise --ngpus 1 --walltime 10:00:00     # which queue that lands in, limits, backlog
+opbs advise train.pbs                         # the same, from a job script's #PBS lines
 opbs folders --refresh                        # work folders, free space and quota
 opbs submit train.pbs --in scratch/run1       # upload, tee, qsub in that folder, watch
 opbs log 1234567.pbs1 -f                      # live output

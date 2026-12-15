@@ -1,6 +1,7 @@
 // One poll = one SSH round trip: a batched, read-only shell script whose sections are
 // delimited by markers, then parsed into a Snapshot.
-import type { Job, PbsNode, Profile, Snapshot } from './types.ts'
+import type { ClusterRules, Job, PbsNode, Profile, Snapshot } from './types.ts'
+import { parseQueueRules, parseServerRules, type Me } from './pbs/rules.ts'
 import {
   fillSubjobs,
   isFinished,
@@ -225,34 +226,58 @@ export async function collect(p: Profile, run: RemoteRunner, plan: CollectPlan, 
   if (plan.cluster) {
     const info = { servers: [] as Snapshot['info']['servers'], pools: [] as Snapshot['info']['pools'], queues: [] as Snapshot['info']['queues'], reservations: [] as Snapshot['info']['reservations'] }
     const nodes: PbsNode[] = []
+    const me: Me = { user: p.user, projects: p.projects.map((x) => x.code) }
+    const rules: ClusterRules = { servers: [], queues: [], serversOk: [], nodesOk: [], resvPools: {} }
     for (const s of p.pbsServers) {
-      const tryParse = (name: string, what: string, fn: (out: string) => void) => {
+      const tryParse = (name: string, what: string, fn: (out: string) => void): boolean => {
         const r = sec(name, what)
-        if (!r) return
-        if (r.rc !== 0) return void errors.push(`${what}: rc=${r.rc} ${r.stderr.trim().slice(0, 200)}`)
+        if (!r) return false
+        if (r.rc !== 0) {
+          errors.push(`${what}: rc=${r.rc} ${r.stderr.trim().slice(0, 200)}`)
+          return false
+        }
         try {
           fn(r.stdout)
+          return true
         } catch (err) {
           errors.push(`${what}: parse error: ${(err as Error).message}`)
+          return false
         }
       }
-      tryParse(`qstat_Q.${s}`, `qstat -Q @${s}`, (o) => info.queues.push(...parseQueues(o, s)))
-      tryParse(`qstat_B.${s}`, `qstat -B ${s}`, (o) => {
+      const qOk = tryParse(`qstat_Q.${s}`, `qstat -Q @${s}`, (o) => {
+        info.queues.push(...parseQueues(o, s))
+        rules.queues.push(...parseQueueRules(o, s, me))
+      })
+      const bOk = tryParse(`qstat_B.${s}`, `qstat -B ${s}`, (o) => {
         const srv = parseServer(o, s)
         if (srv) info.servers.push(srv)
+        const sr = parseServerRules(o, s, me)
+        if (sr) rules.servers.push(sr)
       })
-      tryParse(`pbsnodes.${s}`, `pbsnodes ${s}`, (o) => nodes.push(...parseNodes(o, s)))
+      if (qOk && bOk) rules.serversOk.push(s)
+      if (tryParse(`pbsnodes.${s}`, `pbsnodes ${s}`, (o) => nodes.push(...parseNodes(o, s)))) rules.nodesOk.push(s)
     }
     const r = sections.get('pbs_rstat')
     if (r && r.rc === 0) {
       try {
         info.reservations = parseReservations(r.stdout, zone)
+        rules.resvOk = true
       } catch (err) {
         errors.push(`pbs_rstat: parse error: ${(err as Error).message}`)
       }
     }
     info.pools = summarizePools(nodes)
-    snap.info = info
+    // Which pools each reservation holds, so facts can tell maintenance from a small booking.
+    const poolOf = new Map(nodes.map((n) => [n.name, `${n.pool ?? '(none)'}@${n.pbsServer}`]))
+    for (const rv of info.reservations) {
+      const per: Record<string, number> = {}
+      for (const n of rv.nodes) {
+        const key = poolOf.get(n)
+        if (key) per[key] = (per[key] ?? 0) + 1
+      }
+      rules.resvPools[rv.id] = per
+    }
+    snap.info = { ...info, rules }
   }
 
   if (plan.account) {

@@ -50,6 +50,7 @@
       { "key": "historyRetentionDays", "title": "Keep history for (days, 0 = forever)", "type": "integer", "default": 90, "minimum": 0, "maximum": 3650 },
       { "key": "pushToAgents", "title": "Type job events into the submitting agent's terminal", "description": "Only when the agent is idle; queued while it is working.", "type": "boolean", "default": true },
       { "key": "notifyDesktop", "title": "Desktop notifications", "type": "string", "default": "all", "enum": ["all", "watched", "off"], "enumLabels": ["Any of my jobs finishing", "Watched jobs only", "Off"] },
+      { "key": "notifyFactChanges", "title": "Notify when a cluster's rules change", "description": "Queue limits, routing, node pools, or maintenance-sized reservations.", "type": "boolean", "default": true },
       { "key": "walltimeWarnPercent", "title": "Warn watched jobs at this % of walltime", "type": "integer", "default": 90, "minimum": 50, "maximum": 99 }
     ]
   }

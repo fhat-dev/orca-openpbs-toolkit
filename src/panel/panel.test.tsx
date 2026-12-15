@@ -57,6 +57,7 @@ function sampleState(profiles = 1): PanelState {
     watches: [],
     events: [],
     pendingPushes: 0,
+    facts: {},
     settings: {} as PanelState['settings'],
     brokerPort: 1234
   }
@@ -254,5 +255,51 @@ test('the sidebar opens the full-page dashboard for this project', async () => {
   await view.press({ text: 'Full view' })
   assert.equal(asked.length, 2)
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('facts tab: limits and node shapes, rule changes with an Acknowledge button', async () => {
+  const change = { entity: 'queue gdev@pbs101', what: 'running jobs per user', before: '10', after: '5', text: 'queue gdev@pbs101: running jobs per user 10 → 5', kind: 'rule' as const, notify: true }
+  const withFacts = (acked: boolean): PanelState => {
+    const s = sampleState()
+    s.facts = {
+      hpc: {
+        facts: {
+          version: 1, profile: 'hpc', host: 'login.hpc.example.org', at: now,
+          servers: [{ name: 'pbs101', defaultQueue: 'normal', history: '12:00:00', maxArraySize: 1000, defaults: {}, defaultChunk: {}, limits: [] }],
+          queues: [
+            { name: 'normal', server: 'pbs101', type: 'route', enabled: true, started: true, fromRouteOnly: false, routeTo: ['gdev'], min: {}, max: {}, defaults: {}, defaultChunk: {}, limits: [] },
+            { name: 'gdev', server: 'pbs101', type: 'execution', enabled: true, started: true, fromRouteOnly: true, routeTo: [], nodePool: 'gpu', min: { ngpus: '1' }, max: { ngpus: '4', walltime: '02:00:00' }, defaults: {}, defaultChunk: { node_pool: 'gpu' }, limits: [{ attr: 'max_run', scope: 'user', value: 5 }] }
+          ],
+          pools: [{ server: 'pbs101', pool: 'gpu', nodes: 62, ncpusPerNode: 64, ngpusPerNode: 4, memPerNodeKb: 461373440 }],
+          reservations: []
+        },
+        unacked: acked ? [] : [change],
+        recent: [{ at: now, profile: 'hpc', changes: [change] }],
+        mdPath: '/home/alice/.openpbs-toolkit/facts/hpc/FACTS.md',
+        notesPath: '/home/alice/.openpbs-toolkit/facts/hpc/notes.md'
+      }
+    }
+    return s
+  }
+  const acks: unknown[] = []
+  const host = mockHost({
+    requests: {
+      'state.get': () => withFacts(false),
+      'facts.ack': (input) => (acks.push(input), withFacts(true))
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.select({ label: 'OpenPBS' }, 'facts')
+  const summary = view.summary().join('\n')
+  assert.match(summary, /Cluster rules changed \(1\)/, summary)
+  assert.ok(view.find({ text: /≤ 02:00:00/ }), 'walltime range of gdev')
+  assert.ok(view.find({ text: /16 CPUs, 110 GB/ }), 'per-GPU share of a gpu node')
+  assert.ok(view.find({ text: /default queue normal/ }))
+  await view.press({ text: 'Acknowledge' })
+  assert.deepEqual(acks, [{ profile: 'hpc' }])
+  assert.ok(!view.find({ text: /Cluster rules changed/ }), 'gone once acknowledged')
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
   await view.unmount()
 })

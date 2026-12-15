@@ -26,6 +26,8 @@ declare module 'orca' {
     /** Open (creating if missing) the focused workspace's .cluster.opbs in the dashboard. */
     'dashboard.open': { input: Record<string, never> | null; output: { path: string; created: boolean } }
     'watch.remove': { input: { profile: string; jobId: string }; output: PanelState }
+    /** Mark this profile's cluster-rule changes as seen (clears the amber status bar). */
+    'facts.ack': { input: { profile: string }; output: PanelState }
   }
   interface PluginPanelEvents {
     /** Something changed for this profile (null: profiles list); re-request state.get. */

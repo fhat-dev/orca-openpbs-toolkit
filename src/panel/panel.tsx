@@ -34,6 +34,7 @@ import {
 import type { PanelState } from './protocol.ts'
 import type { FolderUsage, Job, Profile, Snapshot, WorkFolder } from '../core/types.ts'
 import { describeExit, formatWalltime } from '../core/pbs/units.ts'
+import { fmtKb, fmtTime, limitLabel, perUser, range } from '../core/factlabels.ts'
 
 type LogView = { jobId: string; source: string; path: string | null; text: string; state: string | null }
 
@@ -290,6 +291,103 @@ function ClusterTab({ snap }: { snap: Snapshot | null }) {
         rows={queues}
         maxHeight="md"
       />
+    </Stack>
+  )
+}
+
+function FactsTab({ s, profile }: { s: PanelState; profile: Profile }) {
+  const v = s.facts?.[profile.name]
+  const f = v?.facts
+  if (!v || !f) return <EmptyState title="No cluster facts yet" description="Facts come from the cluster's own PBS settings, collected with queues and nodes (every 15 minutes, or press refresh)." icon="book" />
+  const zone = profile.timezone ?? profile.discovered?.timezone ?? 'UTC'
+  const exec = f.queues.filter((q) => q.type === 'execution')
+  const routes = f.queues.filter((q) => q.type === 'route')
+  const recent = v.recent.flatMap((c) => c.changes.filter((x) => x.kind === 'rule' || x.notify).map((x, i) => ({ key: `${c.at}-${i}`, cells: { at: { type: 'relative' as const, at: c.at, format: 'short' as const }, text: x.text } })))
+  return (
+    <Stack gap="md">
+      {v.unacked.length ? (
+        <Callout tone="warning" title={`Cluster rules changed (${v.unacked.length})`} icon="bell">
+          {v.unacked.slice(0, 6).map((c) => c.text).join('\n') + (v.unacked.length > 6 ? `\n… and ${v.unacked.length - 6} more` : '')}
+        </Callout>
+      ) : null}
+      {v.unacked.length ? (
+        <Row>
+          <Button size="sm" variant="outline" onPress={() => void act('Acknowledging…', () => plugin.request('facts.ack', { profile: profile.name }))}>
+            Acknowledge
+          </Button>
+        </Row>
+      ) : null}
+      <Text muted size="xs">{`Verified ${fmtTime(f.at, zone)} (${zone}). Agents read ${v.mdPath}; curated notes go in ${v.notesPath}.`}</Text>
+      <Heading level={3}>Routing</Heading>
+      <List label="Routing">
+        {[
+          ...f.servers.map((sv) => <ListItem key={`s-${sv.name}`} title={`${sv.name}: default queue ${sv.defaultQueue ?? '?'}`} description={[sv.history && sv.history !== 'off' ? `finished jobs visible ${sv.history}` : 'no job history', sv.maxArraySize ? `arrays ≤ ${sv.maxArraySize}` : null, sv.version ? `PBS ${sv.version}` : null].filter(Boolean).join(' · ')} />),
+          ...routes.map((q) => <ListItem key={`r-${q.name}@${q.server}`} title={`${q.name}@${q.server} →`} description={q.routeTo.join(', ') || '(no destinations)'} />)
+        ]}
+      </List>
+      <Table
+        label="Queue limits"
+        columns={[
+          { key: 'queue', label: 'Queue', width: 'sm' },
+          { key: 'wall', label: 'Walltime' },
+          { key: 'gpu', label: 'GPUs', width: 'xs' },
+          { key: 'cpu', label: 'CPUs', width: 'xs', hideBelow: 'md' },
+          { key: 'run', label: 'Run/user', width: 'xs' },
+          { key: 'queued', label: 'Queued/user', width: 'xs', hideBelow: 'sm' },
+          { key: 'notes', label: 'Notes', hideBelow: 'md' }
+        ]}
+        rows={exec.map((q) => ({
+          key: `${q.name}@${q.server}`,
+          cells: {
+            queue: f.servers.length > 1 ? `${q.name}@${q.server}` : q.name,
+            wall: range(q.min.walltime, q.max.walltime),
+            gpu: range(q.min.ngpus, q.max.ngpus),
+            cpu: range(q.min.ncpus, q.max.ncpus),
+            run: perUser(q, 'max_run') ?? '-',
+            queued: perUser(q, 'max_queued') ?? '-',
+            notes: [
+              !q.enabled && 'disabled',
+              q.enabled && !q.started && 'not started',
+              q.aclMe === false && 'not for you',
+              q.nodePool && `pool ${q.nodePool}`,
+              ...q.limits.filter((l) => !((l.attr === 'max_run' || l.attr === 'max_queued') && (l.scope === 'user' || l.scope === 'me'))).map((l) => `${limitLabel(l)} ${l.value}`)
+            ].filter(Boolean).join('; ')
+          }
+        }))}
+        maxHeight="lg"
+      />
+      <Table
+        label="Node shapes"
+        columns={[
+          { key: 'pool', label: 'Pool' },
+          { key: 'nodes', label: 'Nodes', width: 'xs' },
+          { key: 'shape', label: 'Per node' },
+          { key: 'gpu', label: 'Per GPU', hideBelow: 'sm' }
+        ]}
+        rows={f.pools.map((x) => ({
+          key: `${x.pool}@${x.server}`,
+          cells: {
+            pool: f.servers.length > 1 ? `${x.pool}@${x.server}` : x.pool,
+            nodes: x.nodes,
+            shape: `${x.ngpusPerNode ? `${x.ngpusPerNode} GPUs, ` : ''}${x.ncpusPerNode ?? '?'} CPUs, ${fmtKb(x.memPerNodeKb)}`,
+            gpu: x.ngpusPerNode ? `${x.ncpusPerNode ? Math.floor(x.ncpusPerNode / x.ngpusPerNode) : '?'} CPUs, ${fmtKb(x.memPerNodeKb ? x.memPerNodeKb / x.ngpusPerNode : null)}` : '-'
+          }
+        }))}
+        maxHeight="md"
+      />
+      {f.reservations.length ? (
+        <Table
+          label="Reservations"
+          columns={[
+            { key: 'name', label: 'Reservation' },
+            { key: 'when', label: 'When' },
+            { key: 'nodes', label: 'Nodes', width: 'xs' }
+          ]}
+          rows={f.reservations.map((r) => ({ key: r.id, cells: { name: `${r.name ?? r.id}${r.mine ? ' (yours)' : ''}`, when: `${fmtTime(r.start, zone)} → ${fmtTime(r.end, zone)}`, nodes: r.nodes } }))}
+          maxHeight="sm"
+        />
+      ) : null}
+      <Table label="Changes in the last 7 days" columns={[{ key: 'at', label: 'When', width: 'sm' }, { key: 'text', label: 'Change' }]} rows={recent} emptyText="No rule changes in the last 7 days" maxHeight="md" />
     </Stack>
   )
 }
@@ -815,6 +913,12 @@ export default function Panel() {
           <Stack gap="md">
             <Feedback p={p} />
             <ClusterTab snap={snap} />
+          </Stack>
+        </Tab>
+        <Tab value="facts" label="Facts" icon="book" disabled={!p}>
+          <Stack gap="md">
+            <Feedback p={p} />
+            {p ? <FactsTab s={s} profile={p} /> : null}
           </Stack>
         </Tab>
         <Tab value="events" label="Events" icon="bell" disabled={!p}>

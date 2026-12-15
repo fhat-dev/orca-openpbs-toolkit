@@ -14,6 +14,9 @@ import type { Job, JobEvent, Profile, Snapshot, Watch } from '../core/types.ts'
 import type { SubmitResult } from '../worker/service.ts'
 import { LOG_CHUNK, type LogRead } from '../core/livelog.ts'
 import { StringDecoder } from 'node:string_decoder'
+import { arraySize, factsFiles, loadFacts, readChanges, type AdviseRequest } from '../core/facts.ts'
+import { fmtTime } from '../core/factlabels.ts'
+import type { FactsView } from '../worker/service.ts'
 
 const VERSION = '0.1.0'
 
@@ -25,7 +28,7 @@ interface Args {
   rest: string[]
 }
 
-const BOOL_FLAGS = new Set(['stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict'])
+const BOOL_FLAGS = new Set(['ack', 'changes', 'path', 'stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict'])
 /** Flags whose value is optional: `--key` alone, or `--key ~/.ssh/id_hpc`. */
 const OPTIONAL_VALUE = new Set(['key'])
 
@@ -535,6 +538,72 @@ const size = (b: number | null | undefined) => {
   return `${v >= 10 || i === 0 ? Math.round(v) : Number(v.toFixed(1))}${u[i]}`
 }
 
+async function cmdFacts(a: Args): Promise<void> {
+  const p = resolveProfile(a)
+  const json = bool(a, 'json')
+  const files = factsFiles(p.name)
+  if (bool(a, 'path')) return print({ facts: files.md, notes: files.notes, dir: files.dir }, json, () => files.md)
+  if (bool(a, 'ack')) {
+    await call('facts.ack', { profile: p.name })
+    return print({ ok: true }, json, () => `${p.name}: rule changes acknowledged`)
+  }
+  let view: FactsView | null = null
+  if (bool(a, 'refresh') || !loadFacts(p.name)) view = await call<FactsView>('facts.get', { profile: p.name, refresh: bool(a, 'refresh') }, 240_000)
+  const zone = p.timezone ?? p.discovered?.timezone ?? 'UTC'
+  if (bool(a, 'changes')) {
+    const since = Date.now() - parseDuration(str(a, 'since'), 30 * 86_400_000)
+    const sets = readChanges(p.name, since)
+    return print(sets, json, () =>
+      sets.length
+        ? sets.flatMap((c) => c.changes.map((x) => `${fmtTime(c.at, zone)}  ${x.notify ? '!' : ' '} ${x.text}`)).join('\n')
+        : `${p.name}: no rule changes recorded since ${fmtTime(since, zone)}`
+    )
+  }
+  if (json) {
+    view ??= await call<FactsView>('facts.get', { profile: p.name })
+    return print(view, true, () => '')
+  }
+  try {
+    process.stdout.write(readFileSync(files.md, 'utf8'))
+  } catch {
+    die(`${p.name}: no FACTS.md yet; try \`opbs facts --refresh\``, 4)
+  }
+}
+
+async function cmdAdvise(a: Args): Promise<void> {
+  const p = resolveProfile(a)
+  const file = a._[1]
+  let script: string | undefined
+  if (file) {
+    try {
+      script = readFileSync(file, 'utf8')
+    } catch (err) {
+      throw new UsageError(`cannot read ${file}: ${(err as Error).message}`)
+    }
+  }
+  const num = (k: string) => {
+    const v = str(a, k)
+    if (v === undefined) return undefined
+    const n = Number(v)
+    if (!Number.isFinite(n) || n < 0) throw new UsageError(`--${k} needs a number`)
+    return n
+  }
+  const arr = str(a, 'array', 'J')
+  const request: AdviseRequest = {
+    select: str(a, 'select'),
+    ncpus: num('ncpus'),
+    ngpus: num('ngpus'),
+    mem: str(a, 'mem'),
+    walltime: str(a, 'walltime'),
+    queue: str(a, 'queue', 'q'),
+    array: arr === undefined ? undefined : /^\d+$/.test(arr) ? Number(arr) : (arraySize(arr) ?? undefined)
+  }
+  if (!script && Object.values(request).every((v) => v === undefined)) throw new UsageError('opbs advise [job.pbs] [--select 1:ncpus=16:ngpus=1] [--ncpus N] [--ngpus N] [--mem 64gb] [--walltime HH:MM:SS] [--queue Q] [--array N]')
+  const r = await call<{ text: string; queue: unknown; factsAt: number }>('advise', { profile: p.name, request: JSON.parse(JSON.stringify(request)), script, refresh: bool(a, 'refresh') }, 240_000)
+  print(r, bool(a, 'json'), () => `${r.text}\nFacts from ${fmtTime(r.factsAt, p.timezone ?? p.discovered?.timezone ?? 'UTC')} (\`opbs facts\` for all queues and limits).`)
+  if (!r.queue) process.exitCode = 1
+}
+
 async function cmdFolders(a: Args): Promise<void> {
   const p = resolveProfile(a)
   if (bool(a, 'refresh')) await call('refresh', { profile: p.name, account: true })
@@ -617,6 +686,10 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
   opbs status [--refresh] [--all]      my jobs (live + PBS history)
   opbs job <id>                        one job: state, resources, outcome, next step
   opbs queues [--refresh]              queue limits, per-user caps, backlog, free GPUs
+  opbs facts [--refresh] [--changes] [--ack] [--path]
+                                         the cluster's rules for agents (FACTS.md): routing, limits, node shapes
+  opbs advise [job.pbs] [--ngpus N] [--walltime T] [--select ...] [--queue Q] [--array N]
+                                         which queue a request lands in, its limits, and what will slow it down
   opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
@@ -641,6 +714,8 @@ async function main(): Promise<void> {
     jobs: cmdStatus,
     job: cmdJob,
     queues: cmdQueues,
+    facts: cmdFacts,
+    advise: cmdAdvise,
     submit: cmdSubmit,
     log: cmdLog,
     watch: cmdWatch,

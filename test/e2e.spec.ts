@@ -359,3 +359,41 @@ test('work folders: --in runs the job there, other directories are refused, spac
   assert.equal(free.ok, true, 'restriction off: anywhere goes')
   assert.equal(free.folder, null)
 })
+
+test('facts: FACTS.md and advise from the CLI; a rule change notifies until acknowledged', async () => {
+  await tk.refresh('fake', { cluster: true })
+  const md = await cli(['facts'])
+  assert.equal(md.code, 0, md.stderr)
+  assert.match(md.stdout, /# Cluster facts: fake \(127\.0\.0\.1\)/)
+  assert.match(md.stdout, /\| gdev@pbs101 \| ≤ 02:00:00 \|/)
+
+  const adv = await cli(['advise', '--ngpus', '1', '--walltime', '01:00:00'])
+  assert.equal(adv.code, 0, adv.stderr)
+  assert.match(adv.stdout, /Lands in: gdev@pbs101 {2}\(via normal@pbs101\)/)
+  const script = join(root, 'advise.pbs')
+  writeFileSync(script, '#!/bin/bash\n#PBS -l select=1:ncpus=16:ngpus=2\n#PBS -l walltime=10:00:00\n#PBS -J 1-8\npython train.py\n')
+  const fromScript = JSON.parse((await cli(['advise', script, '--json'])).stdout)
+  assert.equal(fromScript.queue.name, 'g2')
+  assert.ok(fromScript.warnings.some((w: string) => /array of 8 runs at most 1/.test(w)))
+  const none = await cli(['advise', '--queue', 'ai', '--ngpus', '0', '--walltime', '01:00:00'])
+  assert.equal(none.code, 1, 'nothing accepts it: exit 1')
+
+  // The site lowers gdev's per-user cap.
+  const changed = join(root, 'qstat_Q_changed.json')
+  writeFileSync(changed, readFileSync(new URL('./fixtures/qstat_Q_pbs101.json', import.meta.url), 'utf8').replace('"max_run": "[u:PBS_GENERIC=10]"', '"max_run": "[u:PBS_GENERIC=3]"'))
+  process.env.FAKE_QSTAT_Q = changed
+  try {
+    notifications.length = 0
+    await tk.refresh('fake', { cluster: true })
+  } finally {
+    delete process.env.FAKE_QSTAT_Q
+  }
+  assert.deepEqual(notifications, ['Cluster rules changed on fake'])
+  const view = JSON.parse((await cli(['facts', '--json'])).stdout)
+  assert.deepEqual(view.unacked.map((c: { text: string }) => c.text), ['queue gdev@pbs101: running jobs per user 10 → 3'])
+  const changes = await cli(['facts', '--changes'])
+  assert.match(changes.stdout, /! queue gdev@pbs101: running jobs per user 10 → 3/)
+  assert.equal((await cli(['facts', '--ack'])).code, 0)
+  assert.deepEqual(JSON.parse((await cli(['facts', '--json'])).stdout).unacked, [])
+  assert.match((await cli(['facts'])).stdout, /## Changed recently\n\n- .*running jobs per user 10 → 3/)
+})

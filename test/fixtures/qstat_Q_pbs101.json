@@ -7,7 +7,7 @@
             "queue_type": "Route",
             "total_jobs": 11,
             "state_count": "Transit:0 Queued:0 Held:1 Waiting:10 Running:0 Exiting:0 Begun:0 ",
-            "max_queued": "[u:user2=0]",
+            "max_queued": "[u:user43=0]",
             "resources_min": {
                 "ncpus": 1
             },
@@ -496,7 +496,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "user1,anon1faed7,anoncf0ab8",
+            "acl_users": "user44,user45,user12",
             "resources_default": {
                 "ngpus": 0
             },
@@ -528,7 +528,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "user1,anon3848e9,anonc5ff5b,anon141f56,anon5316b8",
+            "acl_users": "user44,user46,user47,user48,user49",
             "resources_default": {
                 "ngpus": 0
             },
@@ -540,7 +540,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "anonb40b90,anonfefbdb,anon4ecb69,anon564615,anon44d55d,anon1faed7,anonf280f8,anoncf0ab8,anon5851c2",
+            "acl_users": "user13,user50,user51,user52,user53,user45,user54,user12,user55",
             "resources_default": {
                 "ngpus": 0
             },
@@ -555,7 +555,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "anonb40b90,anonfefbdb,anon52934b,anon564615,anon44d55d,anon1faed7,anon5851c2",
+            "acl_users": "user13,user50,user56,user52,user53,user45,user55",
             "resources_max": {
                 "ngpus": 8,
                 "walltime": "02:00:00"
@@ -584,7 +584,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "anonb40b90,anonfefbdb,anon52934b,anon564615,anon44d55d,anon1faed7,anon5851c2",
+            "acl_users": "user13,user50,user56,user52,user53,user45,user55",
             "resources_max": {
                 "ncpus": 512,
                 "ngpus": 0,
@@ -612,7 +612,7 @@
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "max_queued": "[p:PBS_GENERIC=0]",
             "acl_user_enable": "True",
-            "acl_users": "+anon18bb29@*,+anon47b4b8@*,+anon6d0f6d@*,+anonf07ea8@*,+anon7173b4@*,+anon6bec2f@*,+anon4c9edf@*,+anon22f197@*,pbsadmin@host,+anon140481@*,+anon67f4f2@*,+anonafaaf8@*",
+            "acl_users": "+user9@*,+user4@*,+user10@*,+user3@*,+user6@*,+user11@*,+user43@*,+user7@*,pbsadmin@host,+user5@*,+user44@*,+user8@*",
             "resources_max": {
                 "jobprio": 1,
                 "mem": "1320gb",
@@ -648,7 +648,7 @@
             "total_jobs": 0,
             "state_count": "Transit:0 Queued:0 Held:0 Waiting:0 Running:0 Exiting:0 Begun:0 ",
             "acl_user_enable": "True",
-            "acl_users": "+anon477723@*,+anon1cb00e@*,+anon45faf3@*,+user1@*,+anonb40b90@*,+anonea6c40@*,+anon7537f9@*,+anonbd6a62@*,+anon4a943f@*,+anonbf1309@*,+anon8698c9@*,+anon18d6c9@*,+anon05a1d7@*,+anona09832@*,+anone77d1b@*,+anone901ce@*,+anonbe29ad@*,+anone4705e@*,+anon08677d@*,+anon22a4c3@*,+anon465065@*,+anon9058d4@*,+anond4224c@*,pbsadmin@host,+anon240464@*,+anonbb7a9d@*,+anon8d7b66@*,+anon9f74f2@*,+anoncf0ab8@*,+anon6ffc6a@*,+anon03ffd9@*,+anon0f6a90@*",
+            "acl_users": "+user22@*,+user16@*,+user32@*,+user44@*,+user13@*,+user34@*,+user42@*,+user25@*,+user38@*,+user35@*,+user17@*,+user40@*,+user23@*,+user24@*,+user28@*,+user41@*,+user21@*,+user26@*,+user33@*,+user18@*,+user39@*,+user31@*,+user15@*,pbsadmin@host,+user19@*,+user36@*,+user27@*,+user29@*,+user12@*,+user37@*,+user20@*,+user30@*",
             "resources_max": {
                 "jobprio": 1,
                 "mem": "1760gb",
