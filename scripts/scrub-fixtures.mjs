@@ -11,6 +11,19 @@ const files = process.argv.length > 3 ? process.argv.slice(3) : readdirSync('tes
 
 const users = new Map([[me, 'alice']])
 const codes = new Map()
+/**
+ * Free text written by the site's admins: node comments (staff names, initials, plans) and
+ * service-desk ticket numbers. PBS's own node comments are kept. Safe to run more than once.
+ */
+function scrubAdminText(t) {
+  const PBS_OWN = /^(--|admin note|node (down|offline)|offlined by|set py_resource|vnode|state changed)/i
+  t = t.replace(/("comment"\s*:\s*")([^"]*)(")/g, (m, a, c, b) => (/^Job |^Subjob |^Not Running/.test(c) || PBS_OWN.test(c) ? m : `${a}admin note${b}`))
+  let n = 0
+  const tickets = new Map()
+  t = t.replace(/\bRITM\d{5,}\b/g, (x) => (tickets.has(x) ? tickets.get(x) : (tickets.set(x, `RITM${String(++n).padStart(7, '0')}`), tickets.get(x))))
+  return t
+}
+
 const alias = (map, key, make) => (map.has(key) ? map.get(key) : (map.set(key, make(map.size)), map.get(key)))
 
 for (const file of files) {
@@ -25,6 +38,7 @@ for (const file of files) {
   // Internal addresses (server managers, hosts): documentation range instead.
   t = t.replace(/\b(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b/g, (ip) => (ip.split('.').length === 4 ? '192.0.2.10' : ip))
   t = t.replace(/^(Authorized_Users = )(.*)$/gm, (m, a, list) => a + scrubList(list))
+  t = scrubAdminText(t)
   // myprojects: names, member lists, titles, project codes
   t = t.replace(/^(P\.Inves\t?\s*:\s*).*$/gm, '$1Principal Investigator')
   t = t.replace(/^(Appl\.Id\t?\s*:\s*).*$/gm, '$1applicant')
