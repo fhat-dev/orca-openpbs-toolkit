@@ -388,7 +388,8 @@ test('facts: FACTS.md and advise from the CLI; a rule change notifies until ackn
   } finally {
     delete process.env.FAKE_QSTAT_Q
   }
-  assert.deepEqual(notifications, ['Cluster rules changed on fake'])
+  // A job from an earlier test may finish during this refresh; only the cluster notice matters here.
+  assert.deepEqual(notifications.filter((n) => !/PBS job/.test(n)), ['Cluster rules changed on fake'])
   const view = JSON.parse((await cli(['facts', '--json'])).stdout)
   assert.deepEqual(view.unacked.map((c: { text: string }) => c.text), ['queue gdev@pbs101: running jobs per user 10 → 3'])
   const changes = await cli(['facts', '--changes'])
