@@ -25,3 +25,6 @@ write(seq, { id, seq, name, project, state: 'Q', qtime: now, cwd: process.cwd(),
 const here = dirname(fileURLToPath(import.meta.url))
 spawn(process.execPath, [join(here, 'run.mjs'), String(seq)], { detached: true, stdio: 'ignore', env: process.env }).unref()
 console.log(id)
+// Tests: stay running after the job exists, as a slow qsub would.
+const linger = Number(process.env.FAKE_QSUB_LINGER_MS ?? 0)
+if (linger > 0) await new Promise((r) => setTimeout(r, linger))

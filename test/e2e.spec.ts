@@ -404,13 +404,21 @@ test('a rename during a submit moves its Orca project with it; a new profile tak
   originGate = new Promise((r) => (release = r))
   const { readdirSync } = await import('node:fs')
   const jobsBefore = readdirSync(join(root, 'pbs')).length
-  const pending = tk.submit({ profile: 'ren', script, watch: false, caller: { workspaceId: 'ws-2' } })
-  // Rename once qsub has made the job, while the submit still waits for Orca's answer.
-  for (let i = 0; i < 100 && readdirSync(join(root, 'pbs')).length === jobsBefore; i++) await new Promise((r) => setTimeout(r, 50))
-  assert.notEqual(readdirSync(join(root, 'pbs')).length, jobsBefore, 'qsub ran')
-  await tk.renameProfile('ren', 'ren2')
-  release()
-  const first = await pending
+  // qsub stays running after it has made the job, so the rename lands mid-qsub: the connection
+  // must not be closed under it.
+  process.env.FAKE_QSUB_LINGER_MS = '400'
+  let first
+  try {
+    const pending = tk.submit({ profile: 'ren', script, watch: false, caller: { workspaceId: 'ws-2' } })
+    // Rename once qsub has made the job, while qsub and the submit are still running.
+    for (let i = 0; i < 100 && readdirSync(join(root, 'pbs')).length === jobsBefore; i++) await new Promise((r) => setTimeout(r, 50))
+    assert.notEqual(readdirSync(join(root, 'pbs')).length, jobsBefore, 'qsub ran')
+    await tk.renameProfile('ren', 'ren2')
+    release()
+    first = await pending
+  } finally {
+    delete process.env.FAKE_QSUB_LINGER_MS
+  }
   assert.equal(first.ok, true, first.stderr)
   assert.equal(originsFor('ren2')[first.jobId!]?.project, 'analysis', 'recorded under the new name')
   assert.equal(originsFor('ren')[first.jobId!], undefined)

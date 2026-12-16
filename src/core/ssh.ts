@@ -201,6 +201,8 @@ export class Connection {
   private failures = 0
   /** Set when the pool replaces or drops this object: an in-flight login must not finish. */
   private disposed = false
+  /** Set by retire(): close once the commands already running have finished. */
+  private retired = false
   status: ConnStatus
   profile: Profile
   private readonly deps: ConnectionDeps
@@ -538,6 +540,7 @@ export class Connection {
   private release(): void {
     this.active--
     this.queue.shift()?.resolve()
+    if (this.retired && this.active === 0 && !this.queue.length) this.close()
   }
 
   /** Run `command` (optionally feeding `stdin`) and collect its output. Never prompts. */
@@ -597,6 +600,17 @@ export class Connection {
     if (!this.locked && this.status.state !== 'unconfigured') this.setState('idle')
   }
 
+  /**
+   * Renamed (same login, new name): take no new commands, but let the ones already running
+   * finish (a qsub cut off would leave a job on the cluster that its submit reports as failed),
+   * then close.
+   */
+  retire(): void {
+    this.disposed = true
+    this.retired = true
+    if (this.active === 0 && !this.queue.length) this.close()
+  }
+
   /** Replaced or deleted: end everything, and make an in-flight login give up. */
   dispose(): void {
     this.close()
@@ -637,6 +651,12 @@ export class SshPool {
 
   drop(name: string): void {
     this.conns.get(name)?.dispose()
+    this.conns.delete(name)
+  }
+
+  /** As drop, for a rename: commands already running on the connection finish first. */
+  retire(name: string): void {
+    this.conns.get(name)?.retire()
     this.conns.delete(name)
   }
 

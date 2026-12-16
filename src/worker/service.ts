@@ -438,7 +438,8 @@ export class Toolkit {
       clearTimeout(this.timers.get(from))
       this.timers.delete(from)
       await this.inflight.get(from)?.catch(() => {})
-      this.pool.drop(from)
+      // The login is unchanged: commands still running (a submit's qsub) finish before it closes.
+      this.pool.retire(from)
       // The secret is bound to the account (user@host:port), not the name: move it as it is.
       secret = await this.host.getPassword(from)
       if (secret) await this.host.setPassword(to, secret)
