@@ -31,9 +31,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../identify-projects/node_modules/asn1/lib/ber/errors.js
+// ../../../node_modules/asn1/lib/ber/errors.js
 var require_errors = __commonJS({
-  "../identify-projects/node_modules/asn1/lib/ber/errors.js"(exports, module) {
+  "../../../node_modules/asn1/lib/ber/errors.js"(exports, module) {
     module.exports = {
       newInvalidAsn1Error: function(msg) {
         var e = new Error();
@@ -45,9 +45,9 @@ var require_errors = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/asn1/lib/ber/types.js
+// ../../../node_modules/asn1/lib/ber/types.js
 var require_types = __commonJS({
-  "../identify-projects/node_modules/asn1/lib/ber/types.js"(exports, module) {
+  "../../../node_modules/asn1/lib/ber/types.js"(exports, module) {
     module.exports = {
       EOC: 0,
       Boolean: 1,
@@ -85,9 +85,9 @@ var require_types = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/safer-buffer/safer.js
+// ../../../node_modules/safer-buffer/safer.js
 var require_safer = __commonJS({
-  "../identify-projects/node_modules/safer-buffer/safer.js"(exports, module) {
+  "../../../node_modules/safer-buffer/safer.js"(exports, module) {
     "use strict";
     var buffer = __require("buffer");
     var Buffer2 = buffer.Buffer;
@@ -153,9 +153,9 @@ var require_safer = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/asn1/lib/ber/reader.js
+// ../../../node_modules/asn1/lib/ber/reader.js
 var require_reader = __commonJS({
-  "../identify-projects/node_modules/asn1/lib/ber/reader.js"(exports, module) {
+  "../../../node_modules/asn1/lib/ber/reader.js"(exports, module) {
     var assert = __require("assert");
     var Buffer2 = require_safer().Buffer;
     var ASN1 = require_types();
@@ -318,9 +318,9 @@ var require_reader = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/asn1/lib/ber/writer.js
+// ../../../node_modules/asn1/lib/ber/writer.js
 var require_writer = __commonJS({
-  "../identify-projects/node_modules/asn1/lib/ber/writer.js"(exports, module) {
+  "../../../node_modules/asn1/lib/ber/writer.js"(exports, module) {
     var assert = __require("assert");
     var Buffer2 = require_safer().Buffer;
     var ASN1 = require_types();
@@ -561,9 +561,9 @@ var require_writer = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/asn1/lib/ber/index.js
+// ../../../node_modules/asn1/lib/ber/index.js
 var require_ber = __commonJS({
-  "../identify-projects/node_modules/asn1/lib/ber/index.js"(exports, module) {
+  "../../../node_modules/asn1/lib/ber/index.js"(exports, module) {
     var errors = require_errors();
     var types = require_types();
     var Reader = require_reader();
@@ -585,9 +585,9 @@ var require_ber = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/asn1/lib/index.js
+// ../../../node_modules/asn1/lib/index.js
 var require_lib = __commonJS({
-  "../identify-projects/node_modules/asn1/lib/index.js"(exports, module) {
+  "../../../node_modules/asn1/lib/index.js"(exports, module) {
     var Ber = require_ber();
     module.exports = {
       Ber,
@@ -597,9 +597,9 @@ var require_lib = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/tweetnacl/nacl-fast.js
+// ../../../node_modules/tweetnacl/nacl-fast.js
 var require_nacl_fast = __commonJS({
-  "../identify-projects/node_modules/tweetnacl/nacl-fast.js"(exports, module) {
+  "../../../node_modules/tweetnacl/nacl-fast.js"(exports, module) {
     (function(nacl) {
       "use strict";
       var gf = function(init) {
@@ -2817,9 +2817,9 @@ var require_nacl_fast = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/bcrypt-pbkdf/index.js
+// ../../../node_modules/bcrypt-pbkdf/index.js
 var require_bcrypt_pbkdf = __commonJS({
-  "../identify-projects/node_modules/bcrypt-pbkdf/index.js"(exports, module) {
+  "../../../node_modules/bcrypt-pbkdf/index.js"(exports, module) {
     "use strict";
     var crypto_hash_sha512 = require_nacl_fast().lowlevel.crypto_hash;
     var BLF_J = 0;
@@ -4070,9 +4070,9 @@ var require_bcrypt_pbkdf = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/constants.js
+// ../../../node_modules/ssh2/lib/protocol/constants.js
 var require_constants = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/constants.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/constants.js"(exports, module) {
     "use strict";
     var crypto = __require("crypto");
     var cpuInfo;
@@ -4462,9 +4462,9 @@ var require_constants = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/utils.js
+// ../../../node_modules/ssh2/lib/protocol/utils.js
 var require_utils = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/utils.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/utils.js"(exports, module) {
     "use strict";
     var Ber = require_lib().Ber;
     var DISCONNECT_REASON;
@@ -4779,9 +4779,9 @@ var require_utils = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/crypto/poly1305.js
+// ../../../node_modules/ssh2/lib/protocol/crypto/poly1305.js
 var require_poly1305 = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/crypto/poly1305.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/crypto/poly1305.js"(exports, module) {
     var createPoly1305 = function() {
       var _scriptDir = typeof document !== "undefined" && document.currentScript ? document.currentScript.src : void 0;
       if (typeof __filename !== "undefined") _scriptDir = _scriptDir || __filename;
@@ -5207,9 +5207,9 @@ var require_poly1305 = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/crypto.js
+// ../../../node_modules/ssh2/lib/protocol/crypto.js
 var require_crypto = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/crypto.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/crypto.js"(exports, module) {
     "use strict";
     var {
       createCipheriv,
@@ -6531,9 +6531,9 @@ var require_crypto = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/keyParser.js
+// ../../../node_modules/ssh2/lib/protocol/keyParser.js
 var require_keyParser = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/keyParser.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/keyParser.js"(exports, module) {
     "use strict";
     var {
       createDecipheriv,
@@ -7772,15 +7772,15 @@ ${formatted}-----END ${type} KEY-----`;
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/agent.js
+// ../../../node_modules/ssh2/lib/agent.js
 var require_agent = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/agent.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/agent.js"(exports, module) {
     "use strict";
     var { Socket } = __require("net");
     var { Duplex } = __require("stream");
     var { resolve } = __require("path");
     var { readFile } = __require("fs");
-    var { execFile: execFile3, spawn } = __require("child_process");
+    var { execFile: execFile4, spawn } = __require("child_process");
     var { isParsedKey, parseKey } = require_keyParser();
     var {
       makeBufferParser,
@@ -8001,7 +8001,7 @@ var require_agent = __commonJS({
             if (err) {
               if (triedCygpath)
                 return cb(new Error("Invalid cygwin unix socket path"));
-              execFile3("cygpath", ["-w", socketPath], (err2, stdout, stderr) => {
+              execFile4("cygpath", ["-w", socketPath], (err2, stdout, stderr) => {
                 if (err2 || stdout.length === 0)
                   return cb(new Error("Invalid cygwin unix socket path"));
                 triedCygpath = true;
@@ -8600,9 +8600,9 @@ var require_agent = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/zlib.js
+// ../../../node_modules/ssh2/lib/protocol/zlib.js
 var require_zlib = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/zlib.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/zlib.js"(exports, module) {
     "use strict";
     var { kMaxLength } = __require("buffer");
     var {
@@ -8824,9 +8824,9 @@ var require_zlib = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/handlers.misc.js
+// ../../../node_modules/ssh2/lib/protocol/handlers.misc.js
 var require_handlers_misc = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/handlers.misc.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/handlers.misc.js"(exports, module) {
     "use strict";
     var {
       bufferSlice,
@@ -9731,9 +9731,9 @@ var require_handlers_misc = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/handlers.js
+// ../../../node_modules/ssh2/lib/protocol/handlers.js
 var require_handlers = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/handlers.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/handlers.js"(exports, module) {
     "use strict";
     var MESSAGE_HANDLERS = new Array(256);
     [
@@ -9750,9 +9750,9 @@ var require_handlers = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/kex.js
+// ../../../node_modules/ssh2/lib/protocol/kex.js
 var require_kex = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/kex.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/kex.js"(exports, module) {
     "use strict";
     var {
       createDiffieHellman,
@@ -11337,9 +11337,9 @@ var require_kex = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/package.json
+// ../../../node_modules/ssh2/package.json
 var require_package = __commonJS({
-  "../identify-projects/node_modules/ssh2/package.json"(exports, module) {
+  "../../../node_modules/ssh2/package.json"(exports, module) {
     module.exports = {
       name: "ssh2",
       version: "1.17.0",
@@ -11392,9 +11392,9 @@ var require_package = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/Protocol.js
+// ../../../node_modules/ssh2/lib/protocol/Protocol.js
 var require_Protocol = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/Protocol.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/Protocol.js"(exports, module) {
     "use strict";
     var { inspect } = __require("util");
     var { bindingAvailable, NullCipher, NullDecipher } = require_crypto();
@@ -12957,9 +12957,9 @@ var require_Protocol = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/node-fs-compat.js
+// ../../../node_modules/ssh2/lib/protocol/node-fs-compat.js
 var require_node_fs_compat = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/node-fs-compat.js"(exports) {
+  "../../../node_modules/ssh2/lib/protocol/node-fs-compat.js"(exports) {
     "use strict";
     var assert = __require("assert");
     var { inspect } = __require("util");
@@ -13054,13 +13054,13 @@ ${suffix}`;
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/protocol/SFTP.js
+// ../../../node_modules/ssh2/lib/protocol/SFTP.js
 var require_SFTP = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/protocol/SFTP.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/protocol/SFTP.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
     var fs = __require("fs");
-    var { constants } = fs;
+    var { constants: constants2 } = fs;
     var {
       Readable: ReadableStream,
       Writable: WritableStream
@@ -14915,25 +14915,25 @@ var require_SFTP = __commonJS({
         this.extended = initial && initial.extended;
       }
       isDirectory() {
-        return (this.mode & constants.S_IFMT) === constants.S_IFDIR;
+        return (this.mode & constants2.S_IFMT) === constants2.S_IFDIR;
       }
       isFile() {
-        return (this.mode & constants.S_IFMT) === constants.S_IFREG;
+        return (this.mode & constants2.S_IFMT) === constants2.S_IFREG;
       }
       isBlockDevice() {
-        return (this.mode & constants.S_IFMT) === constants.S_IFBLK;
+        return (this.mode & constants2.S_IFMT) === constants2.S_IFBLK;
       }
       isCharacterDevice() {
-        return (this.mode & constants.S_IFMT) === constants.S_IFCHR;
+        return (this.mode & constants2.S_IFMT) === constants2.S_IFCHR;
       }
       isSymbolicLink() {
-        return (this.mode & constants.S_IFMT) === constants.S_IFLNK;
+        return (this.mode & constants2.S_IFMT) === constants2.S_IFLNK;
       }
       isFIFO() {
-        return (this.mode & constants.S_IFMT) === constants.S_IFIFO;
+        return (this.mode & constants2.S_IFMT) === constants2.S_IFIFO;
       }
       isSocket() {
-        return (this.mode & constants.S_IFMT) === constants.S_IFSOCK;
+        return (this.mode & constants2.S_IFMT) === constants2.S_IFSOCK;
       }
     };
     function attrsToBytes(attrs) {
@@ -16108,9 +16108,9 @@ var require_SFTP = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/Channel.js
+// ../../../node_modules/ssh2/lib/Channel.js
 var require_Channel = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/Channel.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/Channel.js"(exports, module) {
     "use strict";
     var {
       Duplex: DuplexStream,
@@ -16344,9 +16344,9 @@ var require_Channel = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/utils.js
+// ../../../node_modules/ssh2/lib/utils.js
 var require_utils2 = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/utils.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/utils.js"(exports, module) {
     "use strict";
     var { SFTP } = require_SFTP();
     var MAX_CHANNEL = 2 ** 32 - 1;
@@ -16624,9 +16624,9 @@ var require_utils2 = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/client.js
+// ../../../node_modules/ssh2/lib/client.js
 var require_client = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/client.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/client.js"(exports, module) {
     "use strict";
     var {
       createHash: createHash3,
@@ -18433,9 +18433,9 @@ var require_client = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/http-agents.js
+// ../../../node_modules/ssh2/lib/http-agents.js
 var require_http_agents = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/http-agents.js"(exports) {
+  "../../../node_modules/ssh2/lib/http-agents.js"(exports) {
     "use strict";
     var { Agent: HttpAgent } = __require("http");
     var { Agent: HttpsAgent } = __require("https");
@@ -18505,9 +18505,9 @@ var require_http_agents = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/server.js
+// ../../../node_modules/ssh2/lib/server.js
 var require_server = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/server.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/server.js"(exports, module) {
     "use strict";
     var { Server: netServer } = __require("net");
     var EventEmitter = __require("events");
@@ -19681,9 +19681,9 @@ var require_server = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/keygen.js
+// ../../../node_modules/ssh2/lib/keygen.js
 var require_keygen = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/keygen.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/keygen.js"(exports, module) {
     "use strict";
     var {
       createCipheriv,
@@ -20103,9 +20103,9 @@ var require_keygen = __commonJS({
   }
 });
 
-// ../identify-projects/node_modules/ssh2/lib/index.js
+// ../../../node_modules/ssh2/lib/index.js
 var require_lib2 = __commonJS({
-  "../identify-projects/node_modules/ssh2/lib/index.js"(exports, module) {
+  "../../../node_modules/ssh2/lib/index.js"(exports, module) {
     "use strict";
     var {
       AgentProtocol,
@@ -20152,8 +20152,8 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync10, readFileSync as readFileSync6, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname5, join as join7 } from "node:path";
+import { chmodSync as chmodSync2, existsSync as existsSync11, readFileSync as readFileSync7, writeFileSync as writeFileSync5 } from "node:fs";
+import { dirname as dirname5, join as join8 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/core/ssh.ts
@@ -22295,49 +22295,90 @@ function parseLogRead(stdout, offsetMode = false) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 
 // src/worker/passwords.ts
-import { existsSync as existsSync4 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync3, statSync } from "node:fs";
 function passwordFileWarning(file = paths.passwords()) {
   return `Orca has no usable key store on this machine, so this password is kept unencrypted in ${file}, readable only by your account. Anyone with root (administrator) access to this machine can read it.`;
 }
+var PasswordFileUnreadable = class extends Error {
+};
+var cached = null;
 function load() {
-  const f = readJson(paths.passwords(), null);
-  return f && f.passwords && typeof f.passwords === "object" ? f : { version: 1, passwords: {} };
+  const file = paths.passwords();
+  let st;
+  try {
+    st = statSync(file);
+  } catch {
+    return { version: 1, passwords: /* @__PURE__ */ Object.create(null) };
+  }
+  const key = `${st.mtimeMs}:${st.size}`;
+  if (cached?.key === key) return { version: 1, passwords: Object.assign(/* @__PURE__ */ Object.create(null), cached.file.passwords) };
+  let f;
+  try {
+    f = JSON.parse(readFileSync3(file, "utf8"));
+  } catch (err) {
+    throw new PasswordFileUnreadable(`${file} cannot be read (${err.message}); fix or remove it. It is not overwritten, so no stored password is lost`);
+  }
+  const pw = f?.passwords;
+  if (!pw || typeof pw !== "object" || Array.isArray(pw) || Object.values(pw).some((v) => typeof v !== "string")) {
+    throw new PasswordFileUnreadable(`${file} is not a password file this toolkit wrote; fix or remove it. It is not overwritten, so no stored password is lost`);
+  }
+  const passwords = Object.assign(/* @__PURE__ */ Object.create(null), pw);
+  cached = { key, file: { version: 1, passwords } };
+  return { version: 1, passwords: Object.assign(/* @__PURE__ */ Object.create(null), passwords) };
 }
 function save(f) {
   ensurePrivateDir(paths.home());
-  writeJsonAtomic(paths.passwords(), f, 384);
+  writeJsonAtomic(paths.passwords(), { version: 1, passwords: { ...f.passwords } }, 384);
+  cached = null;
 }
 var filePasswords = {
+  /** Null when absent, or when the file cannot be read (the caller logs that once, on write). */
   get(profile) {
-    return load().passwords[profile] ?? null;
+    try {
+      const pw = load().passwords;
+      return Object.hasOwn(pw, profile) ? pw[profile] : null;
+    } catch {
+      return null;
+    }
   },
   has(profile) {
-    return profile in load().passwords;
+    try {
+      return Object.hasOwn(load().passwords, profile);
+    } catch {
+      return false;
+    }
   },
+  /** Throws PasswordFileUnreadable rather than replace an unreadable file. */
   set(profile, value) {
     const f = load();
     f.passwords[profile] = value;
     save(f);
   },
+  /** Throws PasswordFileUnreadable rather than replace an unreadable file. */
   delete(profile) {
     if (!existsSync4(paths.passwords())) return;
     const f = load();
-    if (!(profile in f.passwords)) return;
+    if (!Object.hasOwn(f.passwords, profile)) return;
     delete f.passwords[profile];
     save(f);
   }
 };
 var secretKey = (profile) => `password:${profile}`;
+var KEYRING_TTL_MS = 2e3;
 function passwordStore(secrets, log = () => {
 }) {
-  const keyring = () => secrets.keyring().catch(() => false);
+  let known = null;
+  const keyring = () => {
+    if (known && Date.now() - known.at < KEYRING_TTL_MS) return known.answer;
+    known = { at: Date.now(), answer: secrets.keyring().catch(() => false) };
+    return known.answer;
+  };
   return {
     async get(profile) {
-      if (await keyring()) {
-        const v = await secrets.get(secretKey(profile)).catch(() => null);
-        if (v) return v;
-      }
-      return filePasswords.get(profile);
+      const inFile = filePasswords.get(profile);
+      if (inFile) return inFile;
+      if (await keyring()) return secrets.get(secretKey(profile)).catch(() => null);
+      return null;
     },
     async set(profile, value) {
       if (await keyring()) {
@@ -22346,16 +22387,27 @@ function passwordStore(secrets, log = () => {
           filePasswords.delete(profile);
           return "keyring";
         } catch (err) {
+          if (err instanceof PasswordFileUnreadable) throw err;
           log(`password for ${profile}: Orca could not store it in the key store (${err.message}); keeping it in ${paths.passwords()}`);
         }
       }
       filePasswords.set(profile, value);
-      return "file";
-    },
-    async delete(profile) {
       await secrets.delete(secretKey(profile)).catch(() => {
       });
+      return "file";
+    },
+    /** Removes both copies. A key-store failure is passed on (not hidden) while a key store is in use. */
+    async delete(profile) {
       filePasswords.delete(profile);
+      if (await keyring()) {
+        try {
+          await secrets.delete(secretKey(profile));
+        } catch (err) {
+          log(`password for ${profile}: could not remove it from the key store (${err.message})`);
+          throw err;
+        }
+      } else await secrets.delete(secretKey(profile)).catch(() => {
+      });
     },
     /** Whether a password saved now goes to Orca's key store (else to the file). */
     keyring,
@@ -22414,10 +22466,14 @@ function findJob(jobs, id) {
     subjobs: []
   };
 }
+var OWNER_FIELDS = ["route", "terminalId", "sessionId"];
 function addWatch(w) {
   const f = loadWatches();
   const existing = f.watches.find((x) => x.profile === w.profile && sameJob(x.jobId, w.jobId) && !x.done);
-  const watch = { ...existing, ...w, jobId: normalizeJobId(w.jobId), createdAt: existing?.createdAt ?? w.createdAt ?? Date.now(), done: false };
+  const kept = { ...existing };
+  for (const k of [...OWNER_FIELDS, "paneKey", "agentSessionId", "jobCreated"]) delete kept[k];
+  const jobId = existing && existing.jobId.length > normalizeJobId(w.jobId).length ? existing.jobId : normalizeJobId(w.jobId);
+  const watch = { ...kept, ...w, jobId, createdAt: existing?.createdAt ?? w.createdAt ?? Date.now(), done: false };
   f.watches = f.watches.filter((x) => x !== existing);
   f.watches.push(watch);
   saveWatches(f);
@@ -22460,6 +22516,65 @@ function eventText(kind, j, profile, jobId) {
       return `${head}: no longer in PBS history, final state unknown. ${next}`;
   }
 }
+function token(s) {
+  const t = String(s ?? "").trim();
+  return /^[A-Za-z0-9._@\[\]-]{1,128}$/.test(t) ? t : "?";
+}
+function agentEventText(e) {
+  const id = token(e.jobId);
+  const profile = token(e.profile);
+  const j = e.job;
+  const head = `[opbs] ${id} on ${profile}`;
+  const next = `Details: opbs job ${id} --profile ${profile}; output: opbs log ${id} --profile ${profile}`;
+  const queue = j?.queue ? ` in ${token(j.queue)}` : "";
+  const subjobs = agentSubjobs;
+  switch (e.kind) {
+    case "started":
+      return `${head} started${queue}${j ? `, walltime ${formatWalltime(j.requested.walltimeS)}` : ""}.`;
+    case "finished": {
+      const arr = j?.isArray && j.subjobs.length ? ` Subjobs: ${subjobs(j)}.` : "";
+      return `${head} finished: ${describeExit(e.exitStatus)}${j ? ` after ${runtime(j)}` : ""}${queue}.${arr}${lateNote(j?.obittime)} ${next}`;
+    }
+    case "held":
+      return `${head} is held (the reason is in opbs job). ${next}`;
+    case "walltime-warning":
+      return j ? `${head} has used ${formatWalltime(j.used.walltimeS)} of ${formatWalltime(j.requested.walltimeS)} walltime; it will be killed (exit 143) at the limit.` : `${head} is near its walltime limit.`;
+    case "array-progress":
+      return j ? `${head}: ${subjobs(j)}.` : `${head}: array progress. ${next}`;
+    case "vanished":
+      return `${head}: no longer in PBS history, final state unknown. ${next}`;
+  }
+}
+var PBS_STATES = /* @__PURE__ */ new Set(["B", "E", "F", "H", "M", "Q", "R", "S", "T", "U", "W", "X"]);
+function agentSubjobs(j) {
+  const by = /* @__PURE__ */ new Map();
+  let failed = 0;
+  for (const s of j.subjobs) {
+    const st = PBS_STATES.has(s.state) ? s.state : "?";
+    by.set(st, (by.get(st) ?? 0) + 1);
+    if (isFinished(s.state) && typeof s.exitStatus === "number" && s.exitStatus !== 0) failed++;
+  }
+  const parts = [...by.entries()].map(([k, v]) => `${v} ${k}`);
+  return `${j.subjobs.length} total (${parts.join(", ")})${failed ? `, ${failed} failed` : ""}`;
+}
+var LATE_RECOVERY = "(noticed late: this computer was asleep, offline or Orca was closed for longer than PBS keeps history)";
+function recoveredText(jobId, profile, r, forAgent) {
+  const id = forAgent ? token(jobId) : jobId;
+  const prof = forAgent ? token(profile) : profile;
+  const next = `Output: opbs log ${id} --profile ${prof}`;
+  switch (r.kind) {
+    case "array": {
+      const list = r.failures.slice(0, 20).map((f) => `${f.index}:${f.exit}`).join(" ");
+      return `[opbs] array ${id} on ${prof} ended, read from its subjobs' live logs because PBS no longer has the record: ${r.ok} ok, ${r.failed} failed${list ? ` (index:exit ${list})` : ""}${r.unknown ? `, ${r.unknown} without an exit line` : ""} ${LATE_RECOVERY}. ${next}`;
+    }
+    case "finished": {
+      const at2 = forAgent && !/^[0-9TZ:.+\- ]{1,40}$/.test(r.at) ? "an unknown time" : r.at;
+      return `[opbs] ${id} on ${prof} finished at ${at2} (cluster time): ${describeExit(r.exitStatus)}, read from its live log because PBS no longer has the record ${LATE_RECOVERY}. ${next}`;
+    }
+    case "no-exit-line":
+      return `[opbs] ${id} on ${prof}: no longer in PBS history and its log has no exit line for its last run (killed hard, or the script replaced the toolkit's EXIT trap). ${next}`;
+  }
+}
 function lateNote(at2, now = Date.now()) {
   if (!at2 || now - at2 < 15 * 6e4) return "";
   const m = Math.round((now - at2) / 6e4);
@@ -22497,6 +22612,13 @@ function detectEvents(file, profile, jobs, now = Date.now(), opts = {}) {
   for (const w of file.watches) {
     if (w.profile !== profile || w.done) continue;
     const j = findJob(jobs, w.jobId);
+    if (j && j.id !== w.jobId) {
+      const bare = `${profile}/${w.jobId}`;
+      const full = `${profile}/${j.id}`;
+      if (marks[bare]) marks[full] = { ...marks[bare], ...marks[full] };
+      delete marks[bare];
+      w.jobId = j.id;
+    }
     const key = `${profile}/${w.jobId}`;
     const mark = marks[key] ??= {};
     const emit = (kind) => {
@@ -22512,6 +22634,7 @@ function detectEvents(file, profile, jobs, now = Date.now(), opts = {}) {
         exitStatus: j?.exitStatus,
         comment: j?.comment,
         text: eventText(kind, j, profile, j?.id ?? w.jobId),
+        watchCreatedAt: w.createdAt,
         job: j
       });
     };
@@ -22521,15 +22644,16 @@ function detectEvents(file, profile, jobs, now = Date.now(), opts = {}) {
       if (mark.missing >= 3 && now - w.createdAt > 10 * 6e4) {
         emit("vanished");
         w.done = true;
+        w.doneAt = now;
       }
       continue;
     }
     mark.missing = 0;
-    if (j.id !== w.jobId) w.jobId = j.id;
     const prev = w.lastState;
     if (isFinished(j.state)) {
       emit("finished");
       w.done = true;
+      w.doneAt = now;
     } else if (RUNNING.has(j.state) && (prev === void 0 ? (j.stime ?? 0) >= w.createdAt - 6e4 : !RUNNING.has(prev))) {
       emit("started");
     } else if (j.state === "H" && prev !== "H") {
@@ -22550,7 +22674,9 @@ function detectEvents(file, profile, jobs, now = Date.now(), opts = {}) {
     w.lastState = j.state;
   }
   const keep = now - 24 * 36e5;
-  file.watches = file.watches.filter((w) => !w.done || w.createdAt > keep);
+  file.watches = file.watches.filter((w) => !w.done || (w.doneAt ?? w.createdAt) > keep);
+  const live = new Set(file.watches.map((w) => `${w.profile}/${w.jobId}`));
+  for (const k of Object.keys(marks)) if (k.startsWith(`${profile}/`) && !live.has(k)) delete marks[k];
   return out;
 }
 function detectUnwatchedFinishes(profile, prevJobs, jobs, watched, now = Date.now()) {
@@ -22714,8 +22840,8 @@ function readBody(req, limit = 8 * 1024 * 1024) {
 }
 async function startBroker(handlers, log = () => {
 }) {
-  const token = randomBytes(32).toString("hex");
-  const tokenBuf = Buffer.from(`Bearer ${token}`);
+  const token2 = randomBytes(32).toString("hex");
+  const tokenBuf = Buffer.from(`Bearer ${token2}`);
   let port = 0;
   const server = createServer(async (req, res) => {
     const send = (status, value) => {
@@ -22747,7 +22873,7 @@ async function startBroker(handlers, log = () => {
     server.listen(0, "127.0.0.1", () => resolve());
   });
   port = server.address().port;
-  const info = { version: BROKER_VERSION, port, token, pid: process.pid, startedAt: Date.now() };
+  const info = { version: BROKER_VERSION, port, token: token2, pid: process.pid, startedAt: Date.now() };
   try {
     ensurePrivateDir(paths.home());
   } catch (err) {
@@ -22758,13 +22884,13 @@ async function startBroker(handlers, log = () => {
   const stop = () => {
     server.close();
     const cur = readJson(paths.broker(), null);
-    if (cur?.token === token) rmSync2(paths.broker(), { force: true });
+    if (cur?.token === token2) rmSync2(paths.broker(), { force: true });
   };
   return { server, info, stop };
 }
 
 // src/core/facts.ts
-import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync3, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync4, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join4 } from "node:path";
 
 // src/core/factlabels.ts
@@ -22960,7 +23086,7 @@ function unackedChanges(profile) {
 }
 function readNotes(profile) {
   try {
-    return readFileSync3(factsFiles(profile).notes, "utf8");
+    return readFileSync4(factsFiles(profile).notes, "utf8");
   } catch {
     return "";
   }
@@ -23329,7 +23455,7 @@ function renderAdvice(a) {
 
 // src/core/skill.ts
 import { createHash as createHash2 } from "node:crypto";
-import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync4, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { basename, dirname as dirname2, join as join5, relative, sep } from "node:path";
 var SKILL_NAME = "openpbs";
@@ -23356,11 +23482,11 @@ function files(dir) {
   walk(dir);
   return out.sort();
 }
-var sha = (file) => createHash2("sha256").update(readFileSync4(file)).digest("hex");
+var sha = (file) => createHash2("sha256").update(readFileSync5(file)).digest("hex");
 var hashes = (dir) => Object.fromEntries(files(dir).map((f) => [f, sha(join5(dir, f))]));
 function skillVersion(dir) {
   try {
-    return /^version:\s*(\S+)/m.exec(readFileSync4(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
+    return /^version:\s*(\S+)/m.exec(readFileSync5(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
   } catch {
     return null;
   }
@@ -23370,7 +23496,7 @@ function skillStatus(bundled, t) {
   if (!existsSync7(t.dir)) return { ...base, state: "not-installed", installed: null };
   let m = null;
   try {
-    m = JSON.parse(readFileSync4(join5(t.dir, MANIFEST), "utf8"));
+    m = JSON.parse(readFileSync5(join5(t.dir, MANIFEST), "utf8"));
   } catch {
     return { ...base, state: "foreign", installed: skillVersion(t.dir) };
   }
@@ -23449,6 +23575,29 @@ var DEFAULT_SETTINGS = {
   walltimeWarnPercent: 90,
   notifyFactChanges: true
 };
+var PENDING_TTL_MS = 24 * 36e5;
+var MAX_ATTEMPTS = 5;
+var RETRY_MS = 6e4;
+var MAX_SHOWS = 3;
+var REGISTER_LOOKUP_MS = 15e3;
+function validPending(x) {
+  if (!x || typeof x !== "object") return null;
+  const i = x;
+  if (typeof i.text !== "string" || !i.text || typeof i.queuedAt !== "number" || !Number.isFinite(i.queuedAt)) return null;
+  if (!(i.route === "chat" || i.route === "unresolved") || typeof i.sessionId !== "string" || !i.sessionId) return null;
+  if (!(i.attempts === void 0 || typeof i.attempts === "number") || !(i.nextAt === void 0 || typeof i.nextAt === "number")) return null;
+  return { route: i.route, sessionId: i.sessionId, text: i.text, queuedAt: i.queuedAt, ...i.forced === true ? { forced: true } : {}, ...typeof i.attempts === "number" ? { attempts: i.attempts } : {}, ...typeof i.nextAt === "number" ? { nextAt: i.nextAt } : {} };
+}
+var BATCH_CHARS = 1400;
+function packEvents(items) {
+  if (!items.length) return { items: [], text: "" };
+  const strip = (t) => t.replace(/^\[opbs\]\s*/, "");
+  let n = 1;
+  let len = strip(items[0].text).length;
+  while (n < items.length && len + 3 + strip(items[n].text).length <= BATCH_CHARS) len += 3 + strip(items[n++].text).length;
+  const batch = items.slice(0, n);
+  return { items: batch, text: n === 1 ? batch[0].text : `${n} events: ${batch.map((i) => strip(i.text)).join(" | ")}` };
+}
 function typedLine(text) {
   const body = text.replace(/^\[opbs\]\s*/, "").replace(/[^A-Za-z0-9 .,:_\-+\/\[\]%@=()]/g, " ").replace(/\s+/g, " ").trim();
   return `PBS job event: ${body}`.slice(0, 1500);
@@ -23465,9 +23614,15 @@ var Toolkit = class {
   lastCluster = /* @__PURE__ */ new Map();
   lastAccount = /* @__PURE__ */ new Map();
   pending = [];
-  sessionTerminals = /* @__PURE__ */ new Map();
-  /** When we last typed into a terminal, and whether Orca has since reported a turn end. */
-  lastSent = /* @__PURE__ */ new Map();
+  /** Per Orca session: when Orca may be asked again what it is, after an answer that settled nothing. */
+  lookAfter = /* @__PURE__ */ new Map();
+  showsRunning = 0;
+  /** Waiting `orca agent show` calls, oldest first; registrations (an agent waits on them) go before background lookups. */
+  fgWaiters = [];
+  /** How long a registration waits for Orca's answer (REGISTER_LOOKUP_MS; tests shorten it). */
+  registerLookupMs = REGISTER_LOOKUP_MS;
+  bgWaiters = [];
+  retryTimer = null;
   settingsCache = DEFAULT_SETTINGS;
   /** The plugin's skills/openpbs folder, set by the Orca entry point. */
   skillBundle = null;
@@ -23493,7 +23648,13 @@ var Toolkit = class {
     const b = await startBroker(this.brokerHandlers(), (m) => this.host.log(m));
     this.brokerStop = b.stop;
     this.brokerPort = b.info.port;
-    this.pending = readJson(paths.pending(), []).filter((i) => Date.now() - i.queuedAt < 24 * 36e5);
+    const saved = readJson(paths.pending(), []);
+    const valid = (Array.isArray(saved) ? saved : []).map(validPending).filter((i) => !!i);
+    if (Array.isArray(saved) && valid.length !== saved.length) this.host.log(`push: dropped ${saved.length - valid.length} queued event(s) that were for terminals or unreadable`);
+    this.pending = valid.filter((i) => Date.now() - i.queuedAt < PENDING_TTL_MS);
+    for (const id of new Set(this.pending.map((i) => i.sessionId))) {
+      if (new Set(this.pending.filter((i) => i.sessionId === id).map((i) => i.route)).size > 1) this.setSessionRoute(id, "unresolved");
+    }
     for (const p of loadProfiles().profiles) this.schedule(p.name, 2e3);
     this.updateStatusBar();
     this.lastBeat = Date.now();
@@ -23503,6 +23664,9 @@ var Toolkit = class {
       this.lastBeat = now;
       if (gap > 75e3) this.onWake(gap);
     }, 15e3);
+    this.retryTimer = setInterval(() => {
+      if (this.pending.length) void this.flushPushes();
+    }, RETRY_MS);
     if (this.pending.length) void this.flushPushes();
   }
   /**
@@ -23517,6 +23681,7 @@ var Toolkit = class {
   stop() {
     this.stopped = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
+    if (this.retryTimer) clearInterval(this.retryTimer);
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
     this.pool.closeAll();
@@ -23524,6 +23689,7 @@ var Toolkit = class {
   }
   async reloadSettings() {
     this.settingsCache = { ...DEFAULT_SETTINGS, ...await this.host.settings() };
+    this.prune();
     return this.settingsCache;
   }
   get settings() {
@@ -23561,9 +23727,9 @@ var Toolkit = class {
       return null;
     }
   }
-  /** `{ passwordWarning }` when this profile's password sits in the plain file, else nothing. */
-  passwordWarning(name) {
-    return this.host.passwordInFile?.(name) ? { passwordWarning: passwordFileWarning() } : {};
+  /** `{ passwordWarning }` when this password profile's password sits in the plain file, else nothing. */
+  passwordWarning(p) {
+    return p.auth !== "key" && this.host.passwordInFile?.(p.name) ? { passwordWarning: passwordFileWarning() } : {};
   }
   async storePassword(p, password) {
     await this.host.setPassword(p.name, JSON.stringify({ v: 1, identity: loginIdentity(p), password }));
@@ -23577,7 +23743,7 @@ var Toolkit = class {
     if (password) {
       await this.storePassword(p, password);
       await this.setLocked(p, false);
-    } else if (identityChanged) {
+    } else if (identityChanged || existing && existing.auth !== "key" && p.auth === "key") {
       await this.host.deletePassword(p.name);
     }
     upsertProfile(p);
@@ -23620,6 +23786,12 @@ var Toolkit = class {
     const w = loadWatches();
     let moved = 0;
     for (const x of w.watches) if (x.profile === from) x.profile = to, moved++;
+    for (const k of Object.keys(w.marks ?? {})) {
+      if (!k.startsWith(`${from}/`)) continue;
+      w.marks[`${to}/${k.slice(from.length + 1)}`] = w.marks[k];
+      delete w.marks[k];
+      moved++;
+    }
     if (moved) saveWatches(w);
     for (const m of [this.lastCluster, this.lastAccount]) {
       const v = m.get(from);
@@ -23633,6 +23805,12 @@ var Toolkit = class {
   }
   async deleteProfile(name) {
     removeProfile(name);
+    const w = loadWatches();
+    const before = w.watches.length;
+    w.watches = w.watches.filter((x) => x.profile !== name);
+    const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`));
+    for (const k of marks) delete w.marks[k];
+    if (w.watches.length !== before || marks.length) saveWatches(w);
     this.pool.drop(name);
     clearTimeout(this.timers.get(name));
     this.timers.delete(name);
@@ -23904,6 +24082,7 @@ var Toolkit = class {
   }
   async submit(b) {
     const p = this.profile(b.profile);
+    const who = b.watch === false ? null : await this.resolveCaller(b.watch);
     const conn = this.pool.get(p);
     const scratch = scratchFor(p);
     let script = b.script;
@@ -23957,7 +24136,8 @@ var Toolkit = class {
     if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
       return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: null, watch: null };
     }
-    const watch = b.watch === false ? null : addWatch({ jobId, profile: p.name, ...b.watch ?? {} });
+    const added = who && b.watch !== false ? addWatch({ jobId, profile: p.name, ...who, cwd: b.watch?.cwd, note: b.watch?.note, push: typeof b.watch?.push === "boolean" ? b.watch.push : void 0 }) : null;
+    const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null;
     this.schedule(p.name, 1e4);
     return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch };
   }
@@ -23968,8 +24148,10 @@ var Toolkit = class {
    * tee preamble wrote to its live log.
    */
   async recoverVanished(p, e) {
-    const late = "(noticed late: this computer was asleep, offline or Orca was closed for longer than PBS keeps history)";
-    const next = `Output: opbs log ${e.jobId} --profile ${p.name}`;
+    const set = (r) => {
+      e.text = recoveredText(e.jobId, p.name, r, false);
+      e.agentText = recoveredText(e.jobId, p.name, r, true);
+    };
     try {
       const arr = /^(\d+)\[\]\.(.+)$/.exec(e.jobId);
       if (arr) {
@@ -23978,7 +24160,8 @@ var Toolkit = class {
         const parts = r2.stdout.split(/^@@SUB /m).slice(1);
         if (!parts.length) return;
         let ok = 0;
-        const failed = [];
+        let failed = 0;
+        const failures = [];
         let unknown = 0;
         for (const part of parts) {
           const nl = part.indexOf("\n");
@@ -23986,12 +24169,16 @@ var Toolkit = class {
           const fin2 = exitFromLiveLog(part.slice(nl + 1), id);
           if (!fin2) unknown++;
           else if (fin2.status === 0) ok++;
-          else failed.push(`${/\[(\d+)\]/.exec(id)?.[1] ?? id}:${fin2.status}`);
+          else {
+            failed++;
+            const index = /\[(\d+)\]/.exec(id)?.[1];
+            if (index) failures.push({ index: Number(index), exit: fin2.status });
+          }
         }
         e.kind = "finished";
         e.state = "F";
-        e.exitStatus = failed.length ? 1 : unknown ? null : 0;
-        e.text = `[opbs] array ${e.jobId} on ${p.name} ended, read from its subjobs' live logs because PBS no longer has the record: ${ok} ok, ${failed.length} failed${failed.length ? ` (index:exit ${failed.slice(0, 20).join(" ")})` : ""}${unknown ? `, ${unknown} without an exit line` : ""} ${late}. ${next}`;
+        e.exitStatus = failed ? 1 : unknown ? null : 0;
+        set({ kind: "array", ok, failed, failures, unknown });
         return;
       }
       const r = await this.tailLog(p.name, e.jobId, 400);
@@ -24000,9 +24187,9 @@ var Toolkit = class {
         e.kind = "finished";
         e.state = "F";
         e.exitStatus = fin.status;
-        e.text = `[opbs] ${e.jobId} on ${p.name} finished at ${fin.at} (cluster time): ${describeExit(fin.status)}, read from its live log because PBS no longer has the record ${late}. ${next}`;
+        set({ kind: "finished", exitStatus: fin.status, at: fin.at });
       } else if (r.source !== "none") {
-        e.text = `[opbs] ${e.jobId} on ${p.name}: no longer in PBS history and its log has no exit line for its last run (killed hard, or the script replaced the toolkit's EXIT trap). ${next}`;
+        set({ kind: "no-exit-line" });
       }
     } catch (err) {
       this.host.log(`recover ${e.jobId}: ${err.message}`);
@@ -24015,10 +24202,17 @@ var Toolkit = class {
       this.host.log(`pending pushes: ${err.message}`);
     }
   }
+  /** Take delivered or abandoned items off the queue and write it at once. */
+  settle(items) {
+    const gone = new Set(items);
+    if (!gone.size) return;
+    this.pending = this.pending.filter((i) => !gone.has(i));
+    this.savePending();
+  }
   async handleEvents(p, prev, snap) {
     const file = loadWatches();
     const events = detectEvents(file, p.name, snap.jobs, Date.now(), { walltimeWarnFraction: this.settings.walltimeWarnPercent / 100, complete: snap.jobsComplete !== false });
-    const watchedByEvent = new Map(events.map((e) => [e.id, file.watches.find((w) => w.profile === p.name && w.jobId === e.jobId)]));
+    const watchedByEvent = new Map(events.map((e) => [e.id, file.watches.find((w) => w.profile === p.name && w.createdAt === e.watchCreatedAt && sameJob(w.jobId, e.jobId))]));
     saveWatches(file);
     const unwatched = this.settings.notifyDesktop === "all" ? detectUnwatchedFinishes(p.name, prev?.jobs, snap.jobs, file) : [];
     const all = [...events, ...unwatched];
@@ -24033,84 +24227,279 @@ var Toolkit = class {
     for (const e of wanted) {
       if (this.settings.notifyDesktop !== "off") this.host.notify(notificationTitle(e), e.text.replace(/^\[opbs\] /, ""));
       const w = watchedByEvent.get(e.id);
-      if (!w) continue;
-      const push = w.push ?? this.settings.pushToAgents;
-      const terminalId = w.terminalId ?? (w.sessionId ? this.sessionTerminals.get(w.sessionId) : void 0);
-      if (push && terminalId) this.pending.push({ terminalId, sessionId: w.sessionId, text: e.text, queuedAt: Date.now() });
+      if (!w || !(w.push ?? this.settings.pushToAgents)) continue;
+      const route = this.routeOf(w);
+      if (!route) {
+        continue;
+      }
+      const queued = this.pending.find((i) => i.sessionId === route.sessionId);
+      this.pending.push({ route: queued?.route ?? route.route, sessionId: route.sessionId, ...w.push === true ? { forced: true } : {}, text: e.agentText ?? agentEventText(e), queuedAt: Date.now() });
     }
     this.savePending();
     void this.flushPushes();
   }
-  /** Orca told us an agent's state changed: remember it and deliver anything queued. */
-  onAgentStatus(e) {
-    if (e.terminalId && e.sessionId) this.sessionTerminals.set(e.sessionId, e.terminalId);
-    const sent = e.terminalId ? this.lastSent.get(e.terminalId) : void 0;
-    if (sent && e.state === "done") sent.turnEnded = true;
-    if (e.state === "done") void this.flushPushes();
-  }
-  flushing = false;
-  flushAgain = false;
   /**
-   * Type queued events into agents' terminals. Only when Orca, asked now, says the agent's turn
-   * is over (`done`): never while it works, and never while it waits for a person (`blocked`,
-   * `waiting`), where a typed Enter could answer a permission prompt. If the watch recorded
-   * the agent's session, the terminal must still run that session. Undelivered events stay on
-   * disk until delivered or expired.
+   * Who is asking, recorded with a watch. An agent in Orca's chat view gets events as chat
+   * messages; an agent in a terminal (or one Orca cannot place) is told to run `opbs wait`.
+   * Orca is asked with a time limit and ahead of background lookups: the agent is waiting.
+   */
+  async resolveCaller(c) {
+    const terminalId = typeof c?.terminalId === "string" && c.terminalId ? c.terminalId : void 0;
+    const sessionId = typeof c?.sessionId === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(c.sessionId) ? c.sessionId : void 0;
+    if (!sessionId) return terminalId ? { route: "terminal", terminalId } : {};
+    const d = await this.describe(sessionId, { foreground: true });
+    if (d?.kind === "chat") return { route: "chat", sessionId };
+    if (d?.kind === "terminal") return { route: "terminal", sessionId, ...terminalId ? { terminalId } : {} };
+    if (c?.chat === true) return { route: "chat", sessionId };
+    if (terminalId) return { route: "terminal", sessionId, terminalId };
+    return { sessionId };
+  }
+  /**
+   * `orca agent show`, at most MAX_SHOWS at once. `foreground` (an agent waiting on a watch or
+   * submit) is served before queued background lookups, oldest first, and gives up after
+   * registerLookupMs; one that gives up while still queued leaves the queue without running.
+   */
+  async describe(sessionId, opts = {}) {
+    if (!this.host.describeSession) return null;
+    const queue = opts.foreground ? this.fgWaiters : this.bgWaiters;
+    let leave;
+    const slot = () => {
+      if (this.showsRunning < MAX_SHOWS) {
+        this.showsRunning++;
+        return Promise.resolve(true);
+      }
+      return new Promise((resolve) => {
+        const go = () => resolve(true);
+        queue.push(go);
+        leave = () => {
+          const i = queue.indexOf(go);
+          if (i >= 0) queue.splice(i, 1);
+          resolve(false);
+        };
+      });
+    };
+    const run = async () => {
+      if (!await slot()) return null;
+      try {
+        return await this.host.describeSession(sessionId).catch(() => null);
+      } finally {
+        const next = this.fgWaiters.shift() ?? this.bgWaiters.shift();
+        if (next) next();
+        else this.showsRunning--;
+      }
+    };
+    if (!opts.foreground) return run();
+    let timer;
+    const late = new Promise((r) => {
+      timer = setTimeout(() => {
+        leave?.();
+        r(null);
+      }, this.registerLookupMs);
+    });
+    try {
+      return await Promise.race([run(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /**
+   * The route for a watch's events: `chat`, or `unresolved` for a watch known only by its Orca
+   * session (looked up at delivery). Null for a terminal agent or no agent: no event is sent.
+   */
+  routeOf(w) {
+    if (!w.sessionId || w.route === "terminal") return null;
+    if (!w.route && w.terminalId) return null;
+    return { route: w.route === "chat" ? "chat" : "unresolved", sessionId: w.sessionId };
+  }
+  /** Every queued event of a session shares one route: a change moves them all. */
+  setSessionRoute(sessionId, route) {
+    let changed = false;
+    for (const i of this.pending) {
+      if (i.sessionId !== sessionId || i.route === route) continue;
+      i.route = route;
+      changed = true;
+    }
+    if (changed) this.savePending();
+  }
+  mayLook(sessionId) {
+    return (this.lookAfter.get(sessionId)?.at ?? 0) <= Date.now();
+  }
+  /** Orca's answer settled nothing: ask again after a growing wait. */
+  lookLater(sessionId) {
+    const wait = Math.min((this.lookAfter.get(sessionId)?.wait ?? 15e3) * 2, 10 * 6e4);
+    this.lookAfter.set(sessionId, { at: Date.now() + wait, wait });
+  }
+  /** How a watch's events will reach the agent, in words for the CLI. */
+  deliveryNote(w) {
+    const wait = `run \`opbs wait ${w.jobId}\` in the background to be told when it ends`;
+    if (w.push === false) return `desktop notification only; ${wait}`;
+    if (w.route === "terminal" || !w.route && w.terminalId) return `desktop notification; nothing is typed into terminals, so ${wait}`;
+    if (!w.sessionId) return `desktop notification (no Orca agent detected); ${wait}`;
+    if (!(w.push ?? this.settings.pushToAgents)) return `desktop notification only: sending job events to agents is off in the plugin settings (\`opbs watch --push\` overrides it); ${wait}`;
+    if (w.route === "chat") {
+      const c = this.host.chatStatus?.() ?? { ok: false, message: "this plugin host cannot post to chats" };
+      return c.ok ? "events are posted to this chat as a message after your turn" : `desktop notification only: ${c.message}; ${wait}`;
+    }
+    return `events are posted to this agent if Orca confirms it runs in the chat view; otherwise ${wait}`;
+  }
+  /** Drop what has expired, failed too often, or may no longer be sent (setting turned off). */
+  prune() {
+    const drop = [];
+    for (const item of this.pending) {
+      if (Date.now() - item.queuedAt > PENDING_TTL_MS || (item.attempts ?? 0) >= MAX_ATTEMPTS) {
+        this.host.log(`push: gave up on an event for session ${item.sessionId} after ${item.attempts ?? 0} attempt(s)${item.noted ? " (Orca could not say where it runs)" : ""}`);
+        drop.push(item);
+      } else if (!this.settings.pushToAgents && !item.forced) {
+        this.host.log(`push: sending job events to agents is off; not delivering an event for session ${item.sessionId}`);
+        drop.push(item);
+      }
+    }
+    this.settle(drop);
+  }
+  /**
+   * May this item be sent right now? Checked again immediately before every send: still
+   * queued, still a chat event, not expired, not out of attempts, and agent delivery still on
+   * (or asked for explicitly).
+   */
+  sendable(item) {
+    return this.pending.includes(item) && item.route === "chat" && Date.now() - item.queuedAt <= PENDING_TTL_MS && (item.attempts ?? 0) < MAX_ATTEMPTS && (!!item.forced || this.settings.pushToAgents);
+  }
+  /** Not in a backoff after a failed attempt. */
+  due(item) {
+    return !item.nextAt || item.nextAt <= Date.now();
+  }
+  /** The items of one attempt failed: count it, and wait before the next try. */
+  failed(items) {
+    for (const i of items) {
+      i.attempts = (i.attempts ?? 0) + 1;
+      i.nextAt = Date.now() + Math.min(3e4 * 2 ** (i.attempts - 1), 30 * 6e4);
+    }
+    this.savePending();
+  }
+  noteOnce(item, why) {
+    if (item.noted) return;
+    item.noted = true;
+    this.host.log(`push: holding an event for session ${item.sessionId}: ${why}`);
+    this.savePending();
+  }
+  /**
+   * Deliver queued events: route lookups and chat posting, each in its own lane, so a slow
+   * lookup never holds up a send. Undelivered events stay on disk until delivered or expired.
+   * Never rejects.
    */
   async flushPushes() {
-    if (this.flushing) {
-      this.flushAgain = true;
-      return;
+    await Promise.all([this.resolvePending(), this.flushChats()]);
+  }
+  resolveFlush = { current: null, again: false };
+  chatFlush = { current: null, again: false };
+  /**
+   * One pass of a lane at a time. A request during a pass makes it run once more, and the
+   * caller gets that same promise, so awaiting it means "delivered what could be". A pass that
+   * throws is logged; the promise never rejects (most callers do not wait for it).
+   */
+  exclusive(lock, run) {
+    if (lock.current) {
+      lock.again = true;
+      return lock.current;
     }
-    if (!this.pending.length) return;
-    this.flushing = true;
-    const settled = /* @__PURE__ */ new Set();
-    try {
-      const byTerminal = /* @__PURE__ */ new Map();
-      for (const item of this.pending) {
-        if (Date.now() - item.queuedAt > 24 * 36e5 || (item.attempts ?? 0) >= 5) {
-          settled.add(item);
-          continue;
-        }
-        byTerminal.set(item.terminalId, [...byTerminal.get(item.terminalId) ?? [], item]);
+    lock.current = (async () => {
+      try {
+        do {
+          lock.again = false;
+          try {
+            await run();
+          } catch (err) {
+            this.host.log(`push: delivery pass failed: ${err.message}`);
+          }
+        } while (lock.again);
+      } finally {
+        lock.current = null;
       }
-      for (const [terminalId, items] of byTerminal) {
-        const recent = this.lastSent.get(terminalId);
-        if (recent && !recent.turnEnded && Date.now() - recent.at < 15e3) continue;
-        let agent;
-        try {
-          agent = await this.host.agentInfo(terminalId);
-        } catch (err) {
-          this.host.log(`push: could not ask Orca about terminal ${terminalId}: ${err.message}`);
-          continue;
+    })();
+    return lock.current;
+  }
+  /** Run `one` over `items`, a few at a time; each call's error is its own (logged). */
+  async fewAtATime(items, one, what) {
+    const queue = [...items];
+    await Promise.all(
+      Array.from({ length: Math.min(3, queue.length) }, async () => {
+        for (let next = queue.shift(); next !== void 0; next = queue.shift()) {
+          const x = next;
+          await one(x).catch((err) => this.host.log(`push: ${what(x)}: ${err.message}`));
         }
-        if (!agent) {
-          this.host.log(`push: terminal ${terminalId} has no agent now; not typing ${items.length} event(s)`);
-          items.forEach((i) => settled.add(i));
-          continue;
-        }
-        const deliverable = items.filter((i) => !i.sessionId || !agent.sessionId || i.sessionId === agent.sessionId);
-        items.filter((i) => !deliverable.includes(i)).forEach((i) => settled.add(i));
-        if (!deliverable.length || agent.state !== "done") continue;
-        const text = typedLine(deliverable.length === 1 ? deliverable[0].text : `${deliverable.length} events: ${deliverable.map((i) => i.text.replace(/^\[opbs\] /, "")).join(" | ")}`);
-        const ok = await this.host.sendToTerminal(terminalId, text).catch(() => false);
-        if (ok) {
-          deliverable.forEach((i) => settled.add(i));
-          this.lastSent.set(terminalId, { at: Date.now(), turnEnded: false });
+      })
+    );
+  }
+  /**
+   * Ask Orca what each `unresolved` session is: a chat (its events are posted), a terminal agent
+   * or gone (its events are dropped: nothing is typed into terminals), or no answer (asked again
+   * after a growing wait).
+   */
+  resolvePending() {
+    return this.exclusive(this.resolveFlush, async () => {
+      const waiting = [...new Set(this.pending.filter((i) => i.route === "unresolved").map((i) => i.sessionId))];
+      for (const id of this.lookAfter.keys()) if (!this.pending.some((i) => i.sessionId === id)) this.lookAfter.delete(id);
+      await this.fewAtATime(waiting.filter((id) => this.mayLook(id)), async (sessionId) => {
+        const d = await this.describe(sessionId);
+        const items = this.pending.filter((i) => i.sessionId === sessionId);
+        if (!items.length || items.some((i) => i.route !== "unresolved")) return;
+        if (d?.kind === "chat") {
+          this.lookAfter.delete(sessionId);
+          this.setSessionRoute(sessionId, "chat");
+          void this.flushChats();
+        } else if (d?.kind === "terminal" || d?.kind === "gone") {
+          this.host.log(`push: session ${sessionId} ${d.kind === "gone" ? "is gone" : "is a terminal agent (nothing is typed into terminals; it uses opbs wait)"}; dropping ${items.length} event(s)`);
+          this.settle(items);
         } else {
-          deliverable.forEach((i) => i.attempts = (i.attempts ?? 0) + 1);
-          this.host.log(`push: terminal ${terminalId} did not accept the event`);
+          this.lookLater(sessionId);
+          for (const i of items) this.noteOnce(i, "Orca could not say whether it runs in the chat view; asking again later");
         }
+      }, (id) => `looking up session ${id}`);
+    });
+  }
+  /**
+   * Post queued events to chat-view agents with `orca agent send`. Orca queues each message
+   * behind the agent's turn, so there is no state check. Sessions go a few at a time; within a
+   * session, messages go in order. A send whose outcome is unknown is never repeated.
+   */
+  flushChats() {
+    return this.exclusive(this.chatFlush, async () => {
+      this.prune();
+      const bySession = /* @__PURE__ */ new Map();
+      for (const item of this.pending) if (item.route === "chat") bySession.set(item.sessionId, [...bySession.get(item.sessionId) ?? [], item]);
+      for (const [id, items] of bySession) if (items.some((i) => !this.due(i))) bySession.delete(id);
+      if (!bySession.size) return;
+      const send = this.host.sendToChat?.bind(this.host);
+      if (!send) {
+        this.host.log(`push: this plugin host cannot post to chats; ${[...bySession.values()].flat().length} event(s) left to the desktop notification`);
+        this.settle([...bySession.values()].flat());
+        return;
       }
-    } finally {
-      this.pending = this.pending.filter((i) => !settled.has(i));
-      this.savePending();
-      this.flushing = false;
-    }
-    if (this.flushAgain) {
-      this.flushAgain = false;
-      await this.flushPushes();
-    }
+      await this.fewAtATime([...bySession], async ([sessionId, items]) => {
+        let rest = items;
+        for (; ; ) {
+          rest = rest.filter((i) => this.sendable(i));
+          if (!rest.length) return;
+          const batch = packEvents(rest);
+          const r = await send(sessionId, typedLine(batch.text)).catch((err) => ({ status: "uncertain", message: err.message }));
+          if (r.status === "sent" || r.status === "uncertain") {
+            if (r.status === "uncertain") this.host.log(`push: chat ${sessionId}: ${r.message}; the message may have arrived, so it is not sent again (${batch.items.length} event(s))`);
+            this.settle(batch.items);
+            rest = rest.filter((i) => !batch.items.includes(i));
+            continue;
+          }
+          if (r.status === "gone" || r.status === "not-chat") {
+            const all = this.pending.filter((i) => i.sessionId === sessionId);
+            this.host.log(`push: chat ${sessionId}: ${r.status === "gone" ? r.message : "it is a terminal agent (nothing is typed into terminals; it uses opbs wait)"}; dropping ${all.length} event(s)`);
+            this.settle(all);
+          } else {
+            this.failed(batch.items);
+            this.host.log(`push: chat ${sessionId} did not take the event: ${r.message}`);
+          }
+          return;
+        }
+      }, ([id]) => `chat ${id}`);
+    });
   }
   // ------------------------------------------------------------ status bar
   updateStatusBar() {
@@ -24153,7 +24542,7 @@ var Toolkit = class {
         ...p,
         status: this.pool.peek(p.name)?.status ?? { profile: p.name, state: p.auth !== "key" && this.isLocked(p) ? "locked" : "idle", since: Date.now() },
         hasPassword: !!await this.passwordFor(p),
-        ...this.passwordWarning(p.name)
+        ...this.passwordWarning(p)
       }))
     );
     const snapshots = {};
@@ -24180,13 +24569,13 @@ var Toolkit = class {
   }
   brokerHandlers() {
     const h = {
-      health: async () => ({ ok: true, pid: process.pid, profiles: loadProfiles().profiles.length }),
+      health: async () => ({ ok: true, pid: process.pid, profiles: loadProfiles().profiles.length, pushToAgents: this.settings.pushToAgents, chat: this.host.chatStatus?.() ?? null }),
       profiles: async () => {
         const f = loadProfiles();
         return {
           defaultProfile: f.defaultProfile,
           profiles: await Promise.all(
-            f.profiles.map(async (p) => ({ ...p, status: this.pool.peek(p.name)?.status ?? null, hasPassword: !!await this.passwordFor(p), locked: p.auth !== "key" && this.isLocked(p), ...this.passwordWarning(p.name) }))
+            f.profiles.map(async (p) => ({ ...p, status: this.pool.peek(p.name)?.status ?? null, hasPassword: !!await this.passwordFor(p), locked: p.auth !== "key" && this.isLocked(p), ...this.passwordWarning(p) }))
           )
         };
       },
@@ -24196,7 +24585,7 @@ var Toolkit = class {
       "profile.default": async (b) => this.setDefaultProfile(String(b.name)),
       "profile.password": async (b) => {
         await this.setPassword(String(b.name), String(b.password ?? ""));
-        return { ok: true, ...this.passwordWarning(String(b.name)) };
+        return { ok: true, ...this.passwordWarning(this.profile(String(b.name))) };
       },
       "profile.forgetHostKey": async (b) => {
         const p = this.stored(b.name);
@@ -24228,9 +24617,23 @@ var Toolkit = class {
       snapshot: async (b) => readLatest(this.profile(b.profile).name),
       watch: async (b) => {
         const p = this.profile(b.profile);
-        const w = addWatch({ jobId: String(b.jobId), profile: p.name, terminalId: b.terminalId || void 0, sessionId: b.sessionId || void 0, cwd: b.cwd, note: b.note, push: b.push, on: b.on });
+        const who = await this.resolveCaller(b);
+        const w = addWatch({ jobId: String(b.jobId), profile: p.name, ...who, cwd: b.cwd, note: b.note, push: typeof b.push === "boolean" ? b.push : void 0, on: b.on });
         this.schedule(p.name, 5e3);
-        return w;
+        return { ...w, delivery: this.deliveryNote(w) };
+      },
+      // For `opbs wait`: make sure the job has a watch, keeping an active one exactly as it is
+      // (its agent, route and settings). Check and create happen in this one handler, so a
+      // concurrent `opbs watch` is never overwritten. A separate method, so a CLI newer than the
+      // worker gets "unknown method" instead of an ordinary watch that would take over.
+      "watch.ensure": async (b) => {
+        const p = this.profile(b.profile);
+        const jobId = String(b.jobId);
+        const active = loadWatches().watches.find((x) => x.profile === p.name && sameJob(x.jobId, jobId) && !x.done);
+        if (active) return { ...active, created: false };
+        const w = addWatch({ jobId, profile: p.name, push: false, note: typeof b.note === "string" ? b.note : "opbs wait" });
+        this.schedule(p.name, 5e3);
+        return { ...w, created: true };
       },
       submit: async (b) => this.submit(b),
       cancel: async (b) => this.cancel(b.profile, String(b.jobId ?? "")),
@@ -24289,7 +24692,7 @@ function notificationTitle(e) {
 
 // src/worker/dashboard.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync9, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync5, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync9, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync6, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname4, isAbsolute, join as join6 } from "node:path";
 
 // src/core/projectfile.ts
@@ -24347,7 +24750,7 @@ async function excludeFromGit(root) {
   const file = isAbsolute(reported) ? reported : join6(root, reported);
   let current = "";
   try {
-    current = readFileSync5(file, "utf8");
+    current = readFileSync6(file, "utf8");
   } catch {
   }
   const next = withExcludeLine(current);
@@ -24395,6 +24798,111 @@ async function openDashboard(host) {
   return { path, created };
 }
 
+// src/worker/chat.ts
+import { execFile as execFile3 } from "node:child_process";
+import { accessSync, constants, existsSync as existsSync10 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { join as join7 } from "node:path";
+function findOrcaCli(env = process.env, platform = process.platform, exists = existsSync10, home = homedir4()) {
+  const names = platform === "win32" ? ["orca.exe", "orca.cmd"] : ["orca"];
+  const dirs = [];
+  if (env.ORCA_CLI_BIN_DIR) dirs.push(env.ORCA_CLI_BIN_DIR);
+  if (platform === "darwin") dirs.push("/Applications/Orca.app/Contents/Resources/bin", join7(home, "Applications/Orca.app/Contents/Resources/bin"));
+  else if (platform === "win32") {
+    if (env.LOCALAPPDATA) dirs.push(join7(env.LOCALAPPDATA, "Programs", "Orca", "resources", "bin"));
+    if (env.ProgramFiles) dirs.push(join7(env.ProgramFiles, "Orca", "resources", "bin"));
+  } else dirs.push("/opt/Orca/resources/bin", "/usr/lib/orca/resources/bin", join7(home, ".local/share/orca/bin"));
+  for (const d of dirs) for (const n of names) if (exists(join7(d, n))) return join7(d, n);
+  return null;
+}
+function validSessionId(id) {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id);
+}
+function chatSendArgs(sessionId, text) {
+  return ["agent", "send", "--environment", "local", "--id", `orca_session_id:${sessionId}`, "--text", text, "--json"];
+}
+function sessionShowArgs(sessionId) {
+  return ["agent", "show", "--environment", "local", "--id", `orca_session_id:${sessionId}`, "--json"];
+}
+function parse(stdout) {
+  try {
+    const r = JSON.parse(stdout);
+    return r && typeof r === "object" ? r : null;
+  } catch {
+    return null;
+  }
+}
+var errCode = (r) => r && typeof r.error === "object" ? r.error?.code : void 0;
+var errMessage = (r, fallback) => String((typeof r?.error === "string" ? r.error : r?.error?.message) ?? r?.message ?? fallback).slice(0, 300);
+var MAYBE_ADMITTED = /* @__PURE__ */ new Set(["runtime_timeout", "runtime_unavailable", "operation_unknown"]);
+function parseChatSend(stdout, stderr = "", ran = true) {
+  const r = parse(stdout);
+  if (r?.ok && r.result?.status === "accepted") return { status: "sent" };
+  if (r && r.ok === false) {
+    const code = errCode(r);
+    const message = errMessage(r, "refused");
+    if (code && MAYBE_ADMITTED.has(code)) return { status: "uncertain", message: `${code}: ${message}` };
+    if (code === "agent_unknown") return { status: "gone", message };
+    if (code === "agent_terminal_unsupported" || /terminal agents? (are|is) refused|not a chat/i.test(message)) return { status: "not-chat", message };
+    if (code) return { status: "failed", message };
+  }
+  const why = r ? `unexpected answer: ${stdout.trim()}` : stderr.trim() || stdout.trim() || (ran ? "no output" : "did not finish");
+  return { status: "uncertain", message: why.slice(0, 300) };
+}
+function parseSessionShow(stdout) {
+  const r = parse(stdout);
+  if (!r) return null;
+  if (r.ok === false) return errCode(r) === "agent_unknown" ? { kind: "gone" } : null;
+  const kind = r.result?.kind;
+  if (kind !== "chat" && kind !== "terminal") return null;
+  const keys = [...new Set((r.result?.places ?? []).filter((p) => !p.kind || p.kind === kind).map((p) => p.paneKey).filter((k) => typeof k === "string" && !!k))];
+  return { kind, ...keys.length ? { paneKey: keys[0], paneKeys: keys } : {} };
+}
+var CMD_UNSAFE = /[%!"^\r\n]/;
+function localEnv() {
+  const env = { ...process.env };
+  delete env.ORCA_ENVIRONMENT;
+  delete env.ORCA_PAIRING_CODE;
+  return env;
+}
+function runOrca(cli, args, timeoutMs) {
+  const viaCmd = /\.cmd$/i.test(cli);
+  if (viaCmd && [cli, ...args].some((a) => CMD_UNSAFE.test(a))) {
+    return Promise.resolve({ stdout: "", stderr: "", ran: false, exitOk: false, launchFailed: true, error: `refusing to run ${cli} through cmd.exe with characters it would expand` });
+  }
+  const q = (a) => `"${a}"`;
+  return new Promise((resolve) => {
+    execFile3(viaCmd ? q(cli) : cli, viaCmd ? args.map(q) : args, { timeout: timeoutMs, windowsHide: true, shell: viaCmd, maxBuffer: 1 << 20, env: localEnv() }, (err, stdout, stderr) => {
+      const e = err;
+      const launchFailed = !!e && (e.code === "ENOENT" || e.code === "EACCES" || e.code === "EPERM");
+      const ran = !e || typeof e.code === "number" && !e.killed && !e.signal;
+      resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), ran: ran && !launchFailed, exitOk: !e, launchFailed, error: e?.message });
+    });
+  });
+}
+var SEND_TIMEOUT_MS = 9e4;
+async function sendToChat(cli, sessionId, text, timeoutMs = SEND_TIMEOUT_MS) {
+  if (!validSessionId(sessionId)) return { status: "gone", message: `not a session id: ${sessionId.slice(0, 40)}` };
+  const r = await runOrca(cli, chatSendArgs(sessionId, text), timeoutMs);
+  if (r.launchFailed) return { status: "failed", message: r.error ?? "could not start the Orca CLI", launchFailed: true };
+  return parseChatSend(r.stdout, r.stderr || r.error || "", r.ran);
+}
+async function describeSession(cli, sessionId, timeoutMs = 2e4) {
+  if (!validSessionId(sessionId)) return { kind: "gone" };
+  const r = await runOrca(cli, sessionShowArgs(sessionId), timeoutMs);
+  return r.launchFailed ? null : parseSessionShow(r.stdout);
+}
+async function checkChatCli(cli) {
+  if (!cli) return { ok: false, message: "Orca's CLI was not found (set ORCA_CLI_BIN_DIR)" };
+  try {
+    accessSync(cli, process.platform === "win32" ? constants.F_OK : constants.X_OK);
+  } catch {
+    return { ok: false, message: `${cli} is missing or not executable` };
+  }
+  const r = await runOrca(cli, ["agent", "send", "--help"], 15e3);
+  return r.exitOk ? { ok: true, message: cli } : { ok: false, message: `${cli} does not support \`agent send\` (${(r.error ?? r.stderr).trim().slice(0, 120)})` };
+}
+
 // src/worker/main.ts
 var LOCKS_KEY = "lockedProfiles";
 var FRAME_BYTES = 512 * 1024;
@@ -24402,9 +24910,9 @@ var toolkit = null;
 function installShims(log) {
   try {
     const here = dirname5(fileURLToPath(import.meta.url));
-    const cli = join7(here, "opbs.mjs");
-    if (!existsSync10(cli)) return null;
-    const bin2 = join7(toolkitHome(), "bin");
+    const cli = join8(here, "opbs.mjs");
+    if (!existsSync11(cli)) return null;
+    const bin2 = join8(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtime2 = process.execPath;
     const sh = `#!/bin/sh
@@ -24420,15 +24928,15 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text, mode2) => {
-      if (existsSync10(file) && readFileSync6(file, "utf8") === text) return;
+      if (existsSync11(file) && readFileSync7(file, "utf8") === text) return;
       writeFileSync5(file, text);
       try {
         chmodSync2(file, mode2);
       } catch {
       }
     };
-    write(join7(bin2, "opbs"), sh, 493);
-    write(join7(bin2, "opbs.cmd"), cmd, 420);
+    write(join8(bin2, "opbs"), sh, 493);
+    write(join8(bin2, "opbs.cmd"), cmd, 420);
     return bin2;
   } catch (err) {
     log(`could not install the opbs CLI shim: ${err.message}`);
@@ -24447,18 +24955,30 @@ async function activate(orca) {
     (m) => orca.log(m)
   );
   const binDir = installShims((m) => orca.log(m));
-  async function agentInfo(terminalId) {
-    const { workspaces } = await host.call("workspace.list", {});
-    for (const w of workspaces) {
-      try {
-        const { agents } = await host.call("agents.list", { workspaceId: w.id });
-        const a = agents.find((x) => x.terminalId === terminalId);
-        if (a) return { state: a.state, sessionId: a.sessionId ?? null };
-      } catch {
-      }
+  let orcaCli = findOrcaCli();
+  let chatCheck = { ok: false, message: "not checked yet" };
+  let checkedCli;
+  let verifiedCli = null;
+  let probing = null;
+  const recheckCli = () => probing ??= (async () => {
+    try {
+      const cli = findOrcaCli();
+      orcaCli = cli;
+      checkedCli = cli;
+      if (verifiedCli !== cli) verifiedCli = null;
+      const r = await checkChatCli(cli);
+      if (cli !== checkedCli) return;
+      chatCheck = verifiedCli === cli && cli ? { ok: true, message: cli } : r;
+      if (!chatCheck.ok) orca.log(`chat delivery unavailable: ${chatCheck.message}`);
+    } finally {
+      probing = null;
     }
-    return null;
-  }
+  })();
+  const chatCli = () => {
+    orcaCli ??= findOrcaCli();
+    if (orcaCli !== checkedCli) void recheckCli();
+    return orcaCli;
+  };
   const adapter = {
     getPassword: (p) => passwords.get(p),
     setPassword: async (p, pw) => {
@@ -24478,11 +24998,28 @@ async function activate(orca) {
     statusBar: (text, tone, tooltip) => void host.call("statusBar.update", { id: "pbs", text, tone, tooltip: tooltip.slice(0, 500) }).catch(() => {
     }),
     changed: (profile) => orca.panels.post("state.changed", { profile }),
-    sendToTerminal: async (terminalId, text) => {
-      const r = await host.call("terminal.sendText", { terminalId, text: text.replace(/[\r\n]+/g, " "), enter: true });
-      return r.accepted;
+    sendToChat: async (sessionId, text) => {
+      const cli = chatCli();
+      if (!cli) return { status: "failed", message: "Orca's CLI was not found (set ORCA_CLI_BIN_DIR)" };
+      const { launchFailed, ...r } = await sendToChat(cli, sessionId, text);
+      if (cli !== orcaCli) return r;
+      if (launchFailed) {
+        if (verifiedCli === cli) verifiedCli = null;
+        void recheckCli();
+      } else if (r.status === "sent") {
+        verifiedCli = cli;
+        if (cli === checkedCli) chatCheck = { ok: true, message: cli };
+      }
+      return r;
     },
-    agentInfo,
+    describeSession: async (sessionId) => {
+      const cli = chatCli();
+      return cli ? describeSession(cli, sessionId) : null;
+    },
+    chatStatus: () => {
+      chatCli();
+      return { ...chatCheck, verified: !!verifiedCli && verifiedCli === checkedCli, ...probing ? { checking: true } : {} };
+    },
     log: (m) => orca.log(m)
   };
   toolkit = new Toolkit(adapter);
@@ -24496,12 +25033,10 @@ async function activate(orca) {
       orca.log(`agent skill update: ${err.message}`);
     }
   }
+  await recheckCli();
   await tk.start();
-  orca.log(`openpbs toolkit: broker on 127.0.0.1:${tk.brokerPort}; CLI shim in ${binDir ?? "(not installed)"}`);
+  orca.log(`openpbs toolkit: broker on 127.0.0.1:${tk.brokerPort}; CLI shim in ${binDir ?? "(not installed)"}; chat delivery ${chatCheck.ok ? `via ${chatCheck.message}` : `unavailable (${chatCheck.message})`}`);
   orca.settings.onDidChange(() => void tk.reloadSettings());
-  orca.events.on("agent.status.changed", (e) => {
-    tk.onAgentStatus({ terminalId: e.terminalId, sessionId: e.sessionId, state: e.state });
-  });
   orca.hooks.on("agent.launch.before", async (event, next) => {
     if (!event.workspaceId) return next(event);
     try {

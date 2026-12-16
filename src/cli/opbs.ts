@@ -289,8 +289,8 @@ async function cmdProfile(a: Args): Promise<void> {
   const name = a._[2] ?? str(a, 'name', 'profile')
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`)
   if (sub === 'set-password') {
-    const stored = await call<{ passwordWarning?: string }>('profile.password', { name, password: await readPassword(a) })
-    if (stored.passwordWarning) process.stderr.write(`warning: ${stored.passwordWarning}\n`)
+    const stored = await call<{ passwordWarning?: string } | null>('profile.password', { name, password: await readPassword(a) })
+    if (stored?.passwordWarning) process.stderr.write(`warning: ${stored.passwordWarning}\n`)
     const t = await call<{ ok: boolean; message: string }>('profile.test', { name })
     process.stdout.write(t.ok ? `password stored; ${t.message}\n` : `password stored, but: ${t.message}\n`)
   } else if (sub === 'test') {

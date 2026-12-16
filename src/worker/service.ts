@@ -365,9 +365,9 @@ export class Toolkit {
     }
   }
 
-  /** `{ passwordWarning }` when this profile's password sits in the plain file, else nothing. */
-  passwordWarning(name: string): { passwordWarning?: string } {
-    return this.host.passwordInFile?.(name) ? { passwordWarning: passwordFileWarning() } : {}
+  /** `{ passwordWarning }` when this password profile's password sits in the plain file, else nothing. */
+  passwordWarning(p: Pick<Profile, 'name' | 'auth'>): { passwordWarning?: string } {
+    return p.auth !== 'key' && this.host.passwordInFile?.(p.name) ? { passwordWarning: passwordFileWarning() } : {}
   }
 
   private async storePassword(p: Profile, password: string): Promise<void> {
@@ -384,8 +384,9 @@ export class Toolkit {
     if (password) {
       await this.storePassword(p, password) // bound to the new account, before it is visible
       await this.setLocked(p, false)
-    } else if (identityChanged) {
-      await this.host.deletePassword(p.name) // would not match anyway; do not keep it around
+    } else if (identityChanged || (existing && existing.auth !== 'key' && p.auth === 'key')) {
+      // A new account would not match it anyway, and a key login never uses it: do not keep it.
+      await this.host.deletePassword(p.name)
     }
     upsertProfile(p)
     this.schedule(p.name, 500)
@@ -1268,7 +1269,7 @@ export class Toolkit {
         ...p,
         status: this.pool.peek(p.name)?.status ?? { profile: p.name, state: p.auth !== 'key' && this.isLocked(p) ? ('locked' as const) : ('idle' as const), since: Date.now() },
         hasPassword: !!(await this.passwordFor(p)),
-        ...this.passwordWarning(p.name)
+        ...this.passwordWarning(p)
       }))
     )
     const snapshots: Record<string, Snapshot | null> = {}
@@ -1304,7 +1305,7 @@ export class Toolkit {
         return {
           defaultProfile: f.defaultProfile,
           profiles: await Promise.all(
-            f.profiles.map(async (p) => ({ ...p, status: this.pool.peek(p.name)?.status ?? null, hasPassword: !!(await this.passwordFor(p)), locked: p.auth !== 'key' && this.isLocked(p), ...this.passwordWarning(p.name) }))
+            f.profiles.map(async (p) => ({ ...p, status: this.pool.peek(p.name)?.status ?? null, hasPassword: !!(await this.passwordFor(p)), locked: p.auth !== 'key' && this.isLocked(p), ...this.passwordWarning(p) }))
           )
         }
       },
@@ -1314,7 +1315,7 @@ export class Toolkit {
       'profile.default': async (b) => this.setDefaultProfile(String(b.name)),
       'profile.password': async (b) => {
         await this.setPassword(String(b.name), String(b.password ?? ''))
-        return { ok: true, ...this.passwordWarning(String(b.name)) }
+        return { ok: true, ...this.passwordWarning(this.profile(String(b.name))) }
       },
       'profile.forgetHostKey': async (b) => {
         const p = this.stored(b.name)
