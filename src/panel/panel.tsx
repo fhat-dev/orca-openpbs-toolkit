@@ -15,8 +15,6 @@ import {
   IconButton,
   Input,
   KeyValue,
-  List,
-  ListItem,
   plugin,
   RadioGroup,
   read,
@@ -599,12 +597,15 @@ function ProfileCard({ p, s }: { p: PanelState['profiles'][number]; s: PanelStat
   return (
     <Card>
       <Stack gap="sm">
-        <Row justify="between" align="center" gap="xs">
-          <Row gap="xs" align="center">
+        {/* The name keeps its width; the badges wrap under it rather than squeeze it. */}
+        <Row justify="between" align="center" gap="xs" wrap>
+          <Box shrink={false}>
             <Text weight="semibold">{p.name}</Text>
+          </Box>
+          <Row gap="xs" align="center">
             {isDefault ? <Badge tone="accent">default</Badge> : null}
+            {connBadge(p)}
           </Row>
-          {connBadge(p)}
         </Row>
         <Text muted size="sm">{`${p.user}@${p.host}${p.port && p.port !== 22 ? `:${p.port}` : ''}${p.jumps?.length ? ` via ${jumpText(p.jumps)}` : ''}`}</Text>
         {message ? <Text size="sm" tone={p.status.state === 'locked' ? 'danger' : 'warning'}>{message}</Text> : null}
@@ -618,36 +619,29 @@ function ProfileCard({ p, s }: { p: PanelState['profiles'][number]; s: PanelStat
           ]}
         />
         {p.folders?.length ? (
-          <List label={`${p.name} work folders`}>
+          <Stack gap="xs">
             {p.folders.map((f) => {
               const fig = shortUsage(usage.find((x) => x.alias === f.alias))
-              return (
-                <ListItem
-                  icon={f.alias === def ? 'star' : 'folder'}
-                  title={`${f.alias}${f.alias === def ? ' (default)' : ''}`}
-                  description={`${jobFiles(f.path, p.user, d?.home).base}${fig ? ` · ${fig}` : ''}`}
-                />
-              )
+              // Paths wrap: a cut-off path hides the part that tells folders apart.
+              return <Line key={f.alias} title={`${f.alias}${f.alias === def ? ' (default)' : ''}${fig ? ` · ${fig}` : ''}`} detail={jobFiles(f.path, p.user, d?.home).base} />
             })}
-          </List>
+          </Stack>
         ) : (
           <Text muted size="sm">{`Job files in ${jobFiles(p.scratch ?? '', p.user, d?.home).base}/.opbs`}</Text>
         )}
         {d?.notes?.length ? <Text size="sm" tone="warning">{d.notes.join('; ')}</Text> : null}
-        <Row justify="between" align="center">
-          <Row gap="xs">
-            <Button size="sm" variant="outline" onPress={() => openForm(p)}>
-              Edit
+        <Row gap="xs" align="center" wrap>
+          <Button size="sm" variant="outline" onPress={() => openForm(p)}>
+            Edit
+          </Button>
+          <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
+            Test
+          </Button>
+          {!isDefault ? (
+            <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name }))}>
+              Make default
             </Button>
-            <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
-              Test
-            </Button>
-            {!isDefault ? (
-              <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name }))}>
-                Make default
-              </Button>
-            ) : null}
-          </Row>
+          ) : null}
           <IconButton icon="delete" label={`Remove ${p.name}`} tone="danger" variant="ghost" size="sm" onPress={() => void act('Removing…', () => plugin.request('profile.remove', { name: p.name }))} />
         </Row>
       </Stack>
@@ -804,7 +798,7 @@ function ProfileForm({ s }: { s: PanelState }) {
             <Stack gap="xs">
               {folders.length ? (
                 folders.map((f) => (
-                  <Row justify="between" align="center" gap="xs">
+                  <Row justify="between" align="center" gap="xs" wrap>
                     <Stack gap="none">
                       <Text weight="semibold" size="sm">{`${f.alias}${f.alias === def?.alias ? ' (default)' : ''}`}</Text>
                       <Text muted size="xs">{jobFiles(f.path, read(fUser), home).base}</Text>
@@ -832,7 +826,7 @@ function ProfileForm({ s }: { s: PanelState }) {
                   ))}
                 </Row>
               ) : null}
-              <Row gap="xs" align="end">
+              <Row gap="xs" align="end" wrap>
                 <Input label="New folder alias" placeholder="proj-md" value={read(fNewAlias)} onChange={(v) => set(fNewAlias, v)} />
                 <Input label="New folder path" placeholder="/scratch/{user}/md" value={read(fNewPath)} onChange={(v) => set(fNewPath, v)} />
               </Row>

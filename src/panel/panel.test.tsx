@@ -199,9 +199,8 @@ test('work folders: listed with space on the card, added, made default, removed,
   })
   const view = await mount(panel, { host })
   await view.press({ text: 'Profiles' })
-  const tree = JSON.stringify(view.tree())
-  assert.ok(tree.includes('"icon":"star","title":"scratch (default)","description":"/scratch/alice · 2T/10T"'), tree.slice(0, 3000))
-  assert.ok(tree.includes('"icon":"folder","title":"home","description":"/home/alice"'), 'home resolved through discovery; no figures yet')
+  assert.ok(view.find({ text: 'scratch (default) · 2T/10T' }) && view.find({ text: '/scratch/alice' }), view.summary().join('\n'))
+  assert.ok(view.find({ text: 'home' }) && view.find({ text: '/home/alice' }), 'home resolved through discovery; no figures yet')
   assert.ok(view.find({ label: 'Remove hpc' }), 'remove is an icon button')
 
   await view.press({ text: 'Edit' })
