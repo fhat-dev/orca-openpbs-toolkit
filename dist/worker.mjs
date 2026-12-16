@@ -24606,6 +24606,12 @@ async function openDashboard(host) {
   }
   return { path, created };
 }
+function dashboardProject(ctx, rows) {
+  const w = focusedWorkspace(ctx, rows);
+  if (!w || !isLocalWorkspace(w)) return null;
+  const o = originOf(w);
+  return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace };
+}
 
 // src/worker/launch.ts
 function launchEnv(event, rows, o) {
@@ -24796,12 +24802,7 @@ async function activate(orca) {
   });
   orca.panels.handle("snapshot.get", async ({ profile, orcaProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024));
   orca.panels.handle("dashboard.open", async () => openDashboard2());
-  orca.panels.handle("orca.current", async () => {
-    const w = focusedWorkspace(await host.call("workspace.readContext", {}), (await host.call("workspace.list", {})).workspaces);
-    if (!w) return null;
-    const o = originOf(w);
-    return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace };
-  });
+  orca.panels.handle("orca.current", async () => dashboardProject(await host.call("workspace.readContext", {}), (await host.call("workspace.list", {})).workspaces));
   orca.panels.handle("watch.remove", async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch({ profile, jobId });
     return tk.panelState();

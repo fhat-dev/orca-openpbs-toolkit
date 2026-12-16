@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { Toolkit, type HostAdapter, type ToolkitSettings } from './service.ts'
 import { ensureDir, toolkitHome } from '../core/paths.ts'
 import { readLatest } from '../core/store.ts'
-import { focusedWorkspace, isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
+import { dashboardProject, isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
 import { projectSnapshot } from '../core/store.ts'
 import type { ProfileInput } from '../core/profiles.ts'
 import '../panel/protocol.ts'
 import { bundledSkillDir, findPluginRoot, updateInstalledSkills } from '../core/skill.ts'
 import { checkChatCli, describeSession, findOrcaCli, sendToChat } from './chat.ts'
 import { passwordFileWarning, passwordStore } from './passwords.ts'
-import { originOf, resolveOrigin } from '../core/origins.ts'
+import { resolveOrigin } from '../core/origins.ts'
 import { launchEnv } from './launch.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
@@ -250,12 +250,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('snapshot.get', async ({ profile, orcaProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024))
   orca.panels.handle('dashboard.open', async () => openDashboard())
   // The Orca project of the focused workspace: the dashboard's tab lives there, so it filters to it by default.
-  orca.panels.handle('orca.current', async () => {
-    const w = focusedWorkspace(await host.call('workspace.readContext', {}), (await host.call('workspace.list', {})).workspaces)
-    if (!w) return null
-    const o = originOf(w)
-    return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace }
-  })
+  orca.panels.handle('orca.current', async () => dashboardProject(await host.call('workspace.readContext', {}), (await host.call('workspace.list', {})).workspaces))
   orca.panels.handle('watch.remove', async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch!({ profile, jobId })
     return tk.panelState()
