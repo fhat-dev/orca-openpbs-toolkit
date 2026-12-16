@@ -222,7 +222,8 @@ The README's pictures use made-up data: `node scripts/screenshots.mjs chat` buil
 `images/chat-demo.gif` from `scripts/chat-demo.html` (headless Chrome and ffmpeg), and
 `node scripts/screenshots.mjs dashboard` the dashboard from `src/panel/demo.ts`.
 `node scripts/screenshots.mjs panel` (with Orca's window minimized) shoots the sidebar into
-`images/screenshots/`.
+`images/screenshots/`, and `node scripts/screenshots.mjs store` makes the plugin directory's cover
+and screenshots in `images/store/` (named in `orca-plugin.json`).
 
 Layout: `src/core/` (pure logic: SSH, route, discovery, PBS parsers, collector, events, store,
 broker), `src/worker/` (Orca worker), `src/panel/` (sidebar panel, no build step),

@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -33,4 +33,14 @@ test('bundle: dist/opbs.mjs loads and prints its help', () => {
   const r = node([join(dist, 'opbs.mjs'), '--help'])
   assert.equal(r.status, 0, r.all)
   assert.match(r.stdout, /^opbs \d+\.\d+\.\d+/)
+})
+
+test('bundle: dist/ is plain text, with no raw control bytes', () => {
+  // Orca's plugin directory refuses binary files, and one raw control byte (esbuild writes
+  // '\u0003' in the source as the byte itself) is enough to make a file look binary.
+  for (const f of ['worker.mjs', 'opbs.mjs', 'dashboard.js']) {
+    const bytes = readFileSync(join(dist, f))
+    const at = bytes.findIndex((b) => b < 9 || (b > 13 && b < 32) || b === 127)
+    assert.equal(at, -1, `${f} has control byte 0x${bytes[at]?.toString(16)} at ${at}`)
+  }
 })

@@ -527,12 +527,13 @@ async function readPassword(a) {
           process.stderr.write("\n");
           return resolve(pw);
         }
-        if (c === "") {
+        const code = c.charCodeAt(0);
+        if (code === 3) {
           stdin.setRawMode(false);
           process.stderr.write("\n");
           return reject(new UsageError("cancelled"));
         }
-        if (c === "\x7F" || c === "\b") pw = pw.slice(0, -1);
+        if (code === 127 || code === 8) pw = pw.slice(0, -1);
         else pw += c;
       }
     };

@@ -21,7 +21,7 @@ export function demoState(now = Date.now()): PanelState {
       pbsServer: 'pbs1',
       project: '10004217',
       requested: { ngpus: gpus ?? 0, ncpus: cpus ?? 16, memKb: (memGb ?? 64) * GB, walltimeS: (wallH ?? 24) * 3600 },
-      used: { walltimeS: (usedMin ?? 0) * 60, memKb: usedMin ? Math.round((memGb ?? 64) * 0.6) * GB : null },
+      used: { walltimeS: (usedMin ?? 0) * 60, cputS: usedMin ? Math.round(usedMin * 60 * (cpus ?? 16) * 0.85) : null, memKb: usedMin ? Math.round((memGb ?? 64) * 0.6) * GB : null },
       nodes: state === 'R' ? ['gpu-n014'] : [],
       isArray: false,
       subjobs: [],

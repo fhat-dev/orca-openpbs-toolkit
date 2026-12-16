@@ -9,18 +9,18 @@
 <head>
 <meta charset="utf-8">
 <style>
-  /* Solarized light (Ethan Schoonover's palette). */
+  /* Solarized dark (Ethan Schoonover's palette). */
   :root {
-    --base03: #002b36; --base02: #073642; --base01: #586e75; --base00: #657b83; --base0: #839496; --base1: #93a1a1; --base2: #eee8d5; --base3: #fdf6e3;
+    --base03: #002b36; --base02: #073642; --base01: #586e75; --base00: #657b83; --base0: #839496; --base1: #93a1a1; --base2: #eee8d5;
     --yellow: #b58900; --orange: #cb4b16; --red: #dc322f; --blue: #268bd2; --cyan: #2aa198; --green: #859900;
-    --bg: var(--base3); --panel: var(--base2); --line: #e2dbc4; --fg: var(--base02); --text: var(--base01); --muted: var(--base00); --faint: var(--base1);
+    --bg: var(--base03); --panel: #00323e; --line: #0e4a57; --fg: var(--base2); --text: var(--base1); --muted: var(--base0); --faint: var(--base01);
     font-family: -apple-system, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: transparent; }
   body { width: 900px; height: 560px; padding: 0; }
   .win { position: relative; width: 900px; height: 560px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; color: var(--text); }
-  .bar { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--muted); }
+  .bar { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--base02); font-size: 13px; color: var(--muted); }
   .dots { display: flex; gap: 6px; margin-right: 8px; }
   .dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
   .dots i:nth-child(1) { background: var(--red); } .dots i:nth-child(2) { background: var(--yellow); } .dots i:nth-child(3) { background: var(--green); }
@@ -28,30 +28,29 @@
   .bar .status { margin-left: auto; display: flex; align-items: center; gap: 6px; }
   .pill { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--yellow); color: var(--yellow); }
   .pill.run { color: var(--blue); border-color: var(--blue); }
-  .pill.done { color: var(--base3); background: var(--green); border-color: var(--green); font-weight: 600; }
+  .pill.done { color: var(--base03); background: var(--green); border-color: var(--green); font-weight: 600; }
   .feed { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; padding: 18px 22px 14px; }
   .feed > * { flex: none; }
   .msg { font-size: 14px; line-height: 1.5; max-width: 760px; }
   .msg b { color: var(--fg); }
-  .msg { color: var(--fg); }
-  .user { align-self: flex-end; background: var(--panel); color: var(--fg); border: 1px solid var(--line); padding: 9px 13px; border-radius: 12px 12px 4px 12px; max-width: 600px; }
+  .user { align-self: flex-end; background: var(--base02); color: var(--fg); border: 1px solid var(--line); padding: 9px 13px; border-radius: 12px 12px 4px 12px; max-width: 600px; }
   .agent { align-self: flex-start; }
-  .agent code, .user code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12.5px; background: var(--panel); color: #1f8178; padding: 1px 5px; border-radius: 4px; }
-  .tool { align-self: stretch; background: #f6f0dc; border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; line-height: 1.55; overflow: hidden; }
+  .agent code, .user code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12.5px; background: var(--base02); color: var(--cyan); padding: 1px 5px; border-radius: 4px; }
+  .tool { align-self: stretch; background: #00222b; border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; line-height: 1.55; overflow: hidden; }
   .tool .cmd { padding: 7px 11px; color: var(--fg); display: flex; gap: 8px; align-items: center; }
   .tool .cmd .k { color: var(--green); }
-  .tool .out { padding: 0 11px 8px 27px; color: var(--text); white-space: pre; }
+  .tool .out { padding: 0 11px 8px 27px; color: var(--muted); white-space: pre; }
   .tool .spin { margin-left: auto; color: var(--yellow); font-size: 11px; }
   .sep { align-self: center; font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 10px; width: 100%; }
   .sep::before, .sep::after { content: ''; flex: 1; border-top: 1px dashed var(--line); }
-  .event { align-self: stretch; border: 1px solid rgba(38, 139, 210, .5); background: rgba(38, 139, 210, .09); border-radius: 8px; padding: 9px 12px; font-size: 13px; line-height: 1.5; }
+  .event { align-self: stretch; border: 1px solid rgba(38, 139, 210, .55); background: rgba(38, 139, 210, .12); border-radius: 8px; padding: 9px 12px; font-size: 13px; line-height: 1.5; }
   .event .who { font-size: 11.5px; color: var(--blue); font-weight: 600; margin-bottom: 3px; display: flex; align-items: center; gap: 6px; }
-  .event .t { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; color: var(--fg); }
-  .input { flex: none; margin: 0 22px 16px; border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; font-size: 14px; color: var(--faint); background: #fffbef; min-height: 44px; }
+  .event .t { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; color: var(--base1); }
+  .input { flex: none; margin: 0 22px 16px; border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; font-size: 14px; color: var(--faint); background: var(--base02); min-height: 44px; }
   .input.typing { color: var(--fg); }
   .caret { display: inline-block; width: 1px; height: 16px; background: var(--cyan); vertical-align: -3px; margin-left: 1px; }
   .thinking { color: var(--faint); font-size: 13px; font-style: italic; }
-  .toast { position: absolute; right: 16px; top: 52px; width: 330px; background: #fffbef; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; box-shadow: 0 10px 28px rgba(88, 110, 117, .25); font-size: 12.5px; line-height: 1.45; color: var(--fg); }
+  .toast { position: absolute; right: 16px; top: 52px; width: 330px; background: var(--base02); border: 1px solid var(--base01); border-radius: 10px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); font-size: 12.5px; line-height: 1.45; color: var(--fg); }
   .toast .h { font-weight: 600; display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
   .toast .s { color: var(--muted); }
   .ok { color: var(--green); }
