@@ -201,23 +201,34 @@ async function readPassword(a: Args): Promise<string> {
   })
 }
 
+/** The plain-file password warning, once, for the profiles it applies to (stderr: it is advice, not output). */
+function warnPasswordFile(profiles: { name: string; passwordWarning?: string }[]): void {
+  const hit = profiles.filter((p) => p.passwordWarning)
+  if (hit.length) process.stderr.write(`warning (${hit.map((p) => p.name).join(', ')}): ${hit[0]!.passwordWarning}\n`)
+}
+
+async function warnPasswordFileFor(name: string): Promise<void> {
+  const r = await call<{ profiles: { name: string; passwordWarning?: string }[] }>('profiles').catch(() => null)
+  warnPasswordFile((r?.profiles ?? []).filter((p) => p.name === name))
+}
+
 async function cmdProfile(a: Args): Promise<void> {
   const sub = a._[1] ?? 'list'
   const json = bool(a, 'json')
   if (sub === 'list') {
-    const r = await call<{ defaultProfile?: string; profiles: (Profile & { status: { state: string; message?: string } | null; hasPassword: boolean; locked: boolean })[] }>('profiles').catch((err) => {
+    const r = await call<{ defaultProfile?: string; profiles: (Profile & { status: { state: string; message?: string } | null; hasPassword: boolean; locked: boolean; passwordWarning?: string })[] }>('profiles').catch((err) => {
       if (!(err instanceof BrokerUnavailable)) throw err
       const f = loadProfiles()
-      return { offline: true, defaultProfile: f.defaultProfile, profiles: f.profiles.map((p) => ({ ...p, status: null, hasPassword: false, locked: false })) }
+      return { offline: true, defaultProfile: f.defaultProfile, profiles: f.profiles.map((p) => ({ ...p, status: null, hasPassword: false, locked: false, passwordWarning: undefined as string | undefined })) }
     })
-    return print(r, json, () =>
+    print(r, json, () =>
       r.profiles.length
         ? table([
             ['', 'NAME', 'AUTH', 'USER@HOST', 'PROJECTS', 'CONNECTION'],
             ...r.profiles.map((p) => [
               p.name === r.defaultProfile ? '*' : '',
               p.name,
-              p.auth ?? 'password',
+              p.passwordWarning ? 'password (file)' : (p.auth ?? 'password'),
               `${p.user}@${p.host}${p.jumps?.length ? ` via ${formatJumps(p.jumps)}` : ''}`,
               p.projects.map((x) => (x.code === p.defaultProject ? `${x.code}*` : x.code)).join(',') || '-',
               'offline' in r ? '(Orca not running)' : p.locked ? 'LOCKED (password rejected)' : p.auth !== 'key' && !p.hasPassword ? 'no password' : p.status ? `${p.status.state}${p.status.message ? `: ${p.status.message}` : ''}` : 'not connected yet'
@@ -225,6 +236,8 @@ async function cmdProfile(a: Args): Promise<void> {
           ])
         : 'No profiles. Add one: opbs profile add --name hpc --host <login-host> --user <user> [--key [PATH] | --password]'
     )
+    if (!json && !('offline' in r)) warnPasswordFile(r.profiles)
+    return
   }
   if (sub === 'add' || sub === 'update') {
     const name = str(a, 'name') ?? a._[2]
@@ -268,6 +281,7 @@ async function cmdProfile(a: Args): Promise<void> {
     const password = needPassword ? await readPassword(a) : undefined
     const saved = await call<Profile>('profile.save', { profile, password })
     process.stdout.write(`saved profile ${saved.name} (${saved.user}@${saved.host})\n`)
+    if (password) await warnPasswordFileFor(saved.name)
     const t = await call<{ ok: boolean; message: string }>('profile.test', { name: saved.name })
     process.stdout.write(t.ok ? `connection ok: ${t.message}\n` : `connection failed: ${t.message}\n`)
     return
@@ -275,7 +289,8 @@ async function cmdProfile(a: Args): Promise<void> {
   const name = a._[2] ?? str(a, 'name', 'profile')
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`)
   if (sub === 'set-password') {
-    await call('profile.password', { name, password: await readPassword(a) })
+    const stored = await call<{ passwordWarning?: string }>('profile.password', { name, password: await readPassword(a) })
+    if (stored.passwordWarning) process.stderr.write(`warning: ${stored.passwordWarning}\n`)
     const t = await call<{ ok: boolean; message: string }>('profile.test', { name })
     process.stdout.write(t.ok ? `password stored; ${t.message}\n` : `password stored, but: ${t.message}\n`)
   } else if (sub === 'test') {
@@ -788,9 +803,10 @@ async function cmdDoctor(): Promise<void> {
     process.stdout.write(out.join('\n') + '\n')
     return void (process.exitCode = 5)
   }
-  const r = await call<{ defaultProfile?: string; profiles: (Profile & { hasPassword: boolean; locked: boolean })[] }>('profiles')
+  const r = await call<{ defaultProfile?: string; profiles: (Profile & { hasPassword: boolean; locked: boolean; passwordWarning?: string })[] }>('profiles')
   if (!r.profiles.length) out.push('✗ no profiles: add one in the OpenPBS panel or with `opbs profile add`')
   for (const p of r.profiles) {
+    if (p.passwordWarning) out.push(`! ${p.name}: ${p.passwordWarning}`)
     if (p.locked) {
       out.push(`✗ ${p.name}: password was rejected; set it again (opbs profile set-password ${p.name}) — nothing retries until then`)
       continue

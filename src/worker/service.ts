@@ -8,6 +8,7 @@ import { describeDiscovered, discover } from '../core/discover.ts'
 import { injectTee, liveLogDir, liveLogPath, logReadScript, parseLogRead, type LogRead } from '../core/livelog.ts'
 import { shq } from '../core/collect.ts'
 import { randomBytes } from 'node:crypto'
+import { passwordFileWarning } from './passwords.ts'
 
 /** Quote a remote path; a leading `$HOME` stays expandable, the rest is literal. */
 function remoteQ(path: string): string {
@@ -91,6 +92,10 @@ export interface HostAdapter {
   getPassword(profile: string): Promise<string | null>
   setPassword(profile: string, password: string): Promise<void>
   deletePassword(profile: string): Promise<void>
+  /** Whether this profile's password is in the plain file (no usable key store); omitted: never. */
+  passwordInFile?(profile: string): boolean
+  /** Whether a password saved now goes to an OS key store; omitted: yes. */
+  passwordKeyring?(): Promise<boolean>
   /** Locked accounts (`user@host:port`), persisted. */
   getLocks(): Promise<string[]>
   setLocks(identities: string[]): Promise<void>
@@ -190,7 +195,8 @@ export function typedLine(text: string): string {
 }
 
 export interface PanelState {
-  profiles: (Profile & { status: ConnStatus; hasPassword: boolean })[]
+  /** `passwordWarning`: set when the password is kept in a plain file (no usable key store here). */
+  profiles: (Profile & { status: ConnStatus; hasPassword: boolean; passwordWarning?: string })[]
   defaultProfile: string | null
   snapshots: Record<string, Snapshot | null>
   watches: Watch[]
@@ -202,6 +208,8 @@ export interface PanelState {
   facts: Record<string, FactsView>
   /** The agent skill in each agent's folder (empty when the plugin's copy is not found). */
   skill: SkillStatus[]
+  /** Set when this machine has no key store Orca can use: a password saved now goes to a plain file. */
+  passwordFileWarning?: string
 }
 
 export interface FactsView {
@@ -355,6 +363,11 @@ export class Toolkit {
     } catch {
       return null // an unbound secret from an older build: ask again rather than guess
     }
+  }
+
+  /** `{ passwordWarning }` when this profile's password sits in the plain file, else nothing. */
+  passwordWarning(name: string): { passwordWarning?: string } {
+    return this.host.passwordInFile?.(name) ? { passwordWarning: passwordFileWarning() } : {}
   }
 
   private async storePassword(p: Profile, password: string): Promise<void> {
@@ -1254,7 +1267,8 @@ export class Toolkit {
       f.profiles.map(async (p) => ({
         ...p,
         status: this.pool.peek(p.name)?.status ?? { profile: p.name, state: p.auth !== 'key' && this.isLocked(p) ? ('locked' as const) : ('idle' as const), since: Date.now() },
-        hasPassword: !!(await this.passwordFor(p))
+        hasPassword: !!(await this.passwordFor(p)),
+        ...this.passwordWarning(p.name)
       }))
     )
     const snapshots: Record<string, Snapshot | null> = {}
@@ -1276,7 +1290,8 @@ export class Toolkit {
       settings: this.settings,
       brokerPort: this.brokerPort,
       facts: Object.fromEntries(f.profiles.map((p) => [p.name, factsView(p.name)])),
-      skill: this.skillStatuses()
+      skill: this.skillStatuses(),
+      ...((await this.host.passwordKeyring?.()) === false ? { passwordFileWarning: passwordFileWarning() } : {})
       })
     ) as PanelState
   }
@@ -1289,7 +1304,7 @@ export class Toolkit {
         return {
           defaultProfile: f.defaultProfile,
           profiles: await Promise.all(
-            f.profiles.map(async (p) => ({ ...p, status: this.pool.peek(p.name)?.status ?? null, hasPassword: !!(await this.passwordFor(p)), locked: p.auth !== 'key' && this.isLocked(p) }))
+            f.profiles.map(async (p) => ({ ...p, status: this.pool.peek(p.name)?.status ?? null, hasPassword: !!(await this.passwordFor(p)), locked: p.auth !== 'key' && this.isLocked(p), ...this.passwordWarning(p.name) }))
           )
         }
       },
@@ -1297,7 +1312,10 @@ export class Toolkit {
       'profile.remove': async (b) => this.deleteProfile(String(b.name)),
       'profile.rename': async (b) => this.renameProfile(String(b.from), String(b.to)),
       'profile.default': async (b) => this.setDefaultProfile(String(b.name)),
-      'profile.password': async (b) => this.setPassword(String(b.name), String(b.password ?? '')),
+      'profile.password': async (b) => {
+        await this.setPassword(String(b.name), String(b.password ?? ''))
+        return { ok: true, ...this.passwordWarning(String(b.name)) }
+      },
       'profile.forgetHostKey': async (b) => {
         const p = this.stored(b.name)
         forgetHostKey(p.host, p.port ?? 22)

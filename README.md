@@ -11,6 +11,10 @@ Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents wor
   - **Password**: entered once and kept in Orca's encrypted secrets (OS keychain). Each
     connect tries it once; if the cluster rejects it, the profile stops until you enter it
     again, so a wrong password cannot lock your account.
+    Where Orca has no usable key store (typically a Linux server reached over SSH, whose login
+    keyring stays locked), the password is kept unencrypted in `~/.openpbs-toolkit/passwords.json`
+    (mode 0600, readable only by your account; anyone with root on that machine can read it).
+    The panel, `opbs profile` and `opbs doctor` warn wherever this applies.
   - Jump hosts (ProxyJump chains) and `~/.ssh/config` aliases work as they do for `ssh`.
 - **Nothing cluster-specific to configure** — on first connect the plugin asks the cluster
   where `qstat` lives (login `PATH` or `/etc/pbs.conf`), which PBS server it talks to and which
