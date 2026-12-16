@@ -7,10 +7,14 @@
 import { render } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Job, Snapshot } from '../core/types.ts'
+import { summarizeProjects, type ProjectSummary } from '../core/orcakeys.ts'
+
+/** A snapshot as the worker sends it: one Orca project's jobs, with counts for every project. */
+type ProjectSnapshot = Snapshot & { orcaSummary?: ProjectSummary }
 import type { PanelState } from '../worker/service.ts'
 import { describeExit } from '../core/pbs/units.ts'
 import { CSS } from './styles.ts'
-import { ago, bytes, chunkDecoder, duration, isDone, jobTime, jobTone, kb, matches, poolUse, queueLimits, sortBy, STATE_LABEL, wallFraction, type SortDir } from './util.ts'
+import { ago, ALL_PROJECTS, bytes, chunkDecoder, duration, filterStorageKey, initialProjectFilter, inOrcaProject, isDone, jobTime, jobTone, kb, matches, NO_PROJECT, poolUse, projectKey, queueLimits, sortBy, STATE_LABEL, wallFraction, type SortDir } from './util.ts'
 
 type ProfileRow = PanelState['profiles'][number]
 
@@ -44,21 +48,85 @@ function useChosenProfile(): [string | null, (name: string) => void] {
   return [chosen, choose]
 }
 
+interface ProjectFilter {
+  /** Null until the remembered choice is read. */
+  value: string | null
+  set: (v: string) => void
+  /** The Orca project the dashboard is opened in, when Orca names one. */
+  current: { key: string; name: string } | null
+}
+
+/**
+ * The Orca-project filter. The first time the dashboard opens in a project it shows that
+ * project's jobs; after that, whatever was last picked there (remembered per project, so the
+ * dashboards of two projects keep their own choice).
+ *
+ * "The project it opens in" is the project of the workspace focused when the tab starts: Orca
+ * gives a custom editor neither its file's path nor its workspace, so a tab that starts while
+ * another workspace is focused (restored in the background, or focus moved within that moment)
+ * takes that workspace's project, and remembers choices under it. The dropdown names it.
+ */
+function useProjectFilter(): ProjectFilter {
+  const [current, setCurrent] = useState<ProjectFilter['current']>(null)
+  const [value, setValue] = useState<string | null>(null)
+  const storeKey = useRef(filterStorageKey(null))
+  const ready = useRef(false)
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      let cur: ProjectFilter['current'] = null
+      try {
+        const c = await orca.plugin.request('orca.current', null)
+        if (c) cur = { key: projectKey(c), name: c.project }
+      } catch {
+        /* an older worker, or no focused workspace: no default project */
+      }
+      const k = filterStorageKey(cur?.key ?? null)
+      let remembered: unknown
+      try {
+        remembered = await orca.storage.get(k)
+      } catch {
+        /* nothing remembered */
+      }
+      if (!live) return
+      storeKey.current = k
+      ready.current = true
+      setCurrent(cur)
+      setValue(initialProjectFilter(remembered, cur?.key ?? null))
+    })()
+    return () => void (live = false)
+  }, [])
+  // Before the remembered choice is read the dropdown is disabled; a choice is stored only once
+  // the key is known, and only when the person picks one (never automatically).
+  const set = (v: string) => {
+    if (!ready.current) return
+    setValue(v)
+    void orca.storage.set(storeKey.current, v).catch(() => {})
+  }
+  return { value, set, current }
+}
+
 // ---------------------------------------------------------------- data
 
 /**
- * Panel state and the chosen profile's full snapshot. Replies are tagged with the request that
- * asked, so switching profiles never shows (or keeps) another profile's data.
+ * Panel state and the chosen profile's snapshot, holding the jobs of the chosen Orca project
+ * (filtered in the worker, so a large snapshot is cut to fit after filtering, not before).
+ * Replies are tagged with the request that asked, so switching profiles never shows (or keeps)
+ * another profile's data. Nothing loads until the project filter is known.
  */
-function useWorker(chosen: string | null) {
+function useWorker(chosen: string | null, orcaProject: string | null) {
   const [state, setState] = useState<PanelState | null>(null)
-  const [snap, setSnap] = useState<{ profile: string; data: Snapshot | null } | null>(null)
+  const [snap, setSnap] = useState<{ profile: string; project: string | null; data: ProjectSnapshot | null } | null>(null)
+  // The selection as it is now: a load started by an older render (a Refresh, an event) still
+  // asks for what is on screen, and the reply is tagged with what it was asked for.
+  const want = useRef({ chosen, orcaProject })
+  want.current = { chosen, orcaProject }
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const gen = useRef(0)
-  const resolveName = (st: PanelState | null) => {
+  const resolveName = (st: PanelState | null, c = chosen) => {
     if (!st) return undefined
-    if (chosen && st.profiles.some((p) => p.name === chosen)) return chosen
+    if (c && st.profiles.some((p) => p.name === c)) return c
     return st.defaultProfile ?? st.profiles[0]?.name
   }
   const name = resolveName(state)
@@ -69,18 +137,21 @@ function useWorker(chosen: string | null) {
       const st = (await orca.plugin.request('state.get')) as PanelState
       if (mine !== gen.current) return
       setState(st)
-      const n = resolveName(st)
-      const data = n ? ((await orca.plugin.request('snapshot.get', { profile: n })) as Snapshot | null) : null
+      const { chosen: c, orcaProject: project } = want.current
+      const n = resolveName(st, c)
+      const data = n ? await orca.plugin.request('snapshot.get', { profile: n, orcaProject: project ?? undefined }) : null
       if (mine !== gen.current) return
-      setSnap(n ? { profile: n, data } : null)
+      setSnap(n ? { profile: n, project, data } : null)
       setError(null)
     } catch (err) {
       if (mine === gen.current) setError((err as Error).message)
     }
   }
   useEffect(() => {
-    if (chosen === null) return
-    setSnap(null)
+    if (chosen !== null) setSnap(null)
+  }, [chosen])
+  useEffect(() => {
+    if (chosen === null || orcaProject === null) return
     void load()
     let timer: ReturnType<typeof setTimeout> | undefined
     const sub = orca.plugin.on('state.changed', () => {
@@ -88,7 +159,7 @@ function useWorker(chosen: string | null) {
       timer = setTimeout(() => void load(), 300)
     })
     return () => (clearTimeout(timer), sub.dispose(), gen.current++)
-  }, [chosen])
+  }, [chosen, orcaProject])
   const refresh = async () => {
     if (!name || missing) return
     setBusy(true)
@@ -101,8 +172,9 @@ function useWorker(chosen: string | null) {
       setBusy(false)
     }
   }
-  // Only ever hand out the snapshot of the profile on screen.
-  return { state, snap: snap && snap.profile === name ? snap.data : null, loading: !snap || snap.profile !== name, error, busy, refresh, name, missing }
+  // Only ever hand out the snapshot of the profile on screen; `snapProject` says which project's jobs it holds.
+  const mine = snap && snap.profile === name ? snap : null
+  return { state, snap: mine?.data ?? null, snapProject: mine ? mine.project : null, loading: !mine, error, busy, refresh, name, missing }
 }
 
 // ---------------------------------------------------------------- small parts
@@ -174,7 +246,8 @@ const JOB_COLS: Col<Job>[] = [
   { key: 'name', label: 'Name', sort: (j) => j.name, cell: (j) => <span class="ellipsis" style={{ display: 'inline-block' }} title={j.name}>{j.name}</span> },
   { key: 'state', label: 'State', sort: (j) => j.state, cell: (j) => <Badge tone={jobTone(j)}>{isDone(j) ? `exit ${j.exitStatus ?? '?'}` : (STATE_LABEL[j.state] ?? j.state)}</Badge> },
   { key: 'queue', label: 'Queue', sort: (j) => j.queue, cell: (j) => j.queue },
-  { key: 'project', label: 'Project', sort: (j) => j.project ?? '', cell: (j) => (j.project && !j.project.startsWith('_pbs') ? j.project : <span class="muted">-</span>) },
+  { key: 'orca', label: 'Orca project', sort: (j) => j.orca?.project ?? '', cell: (j) => (j.orca ? <span class="ellipsis" style={{ display: 'inline-block' }} title={`Submitted from workspace ${j.orca.workspace}${j.orca.branch ? ` (${j.orca.branch})` : ''}`}>{j.orca.project}</span> : <span class="muted">-</span>) },
+  { key: 'project', label: 'Charge code', sort: (j) => j.project ?? '', cell: (j) => (j.project && !j.project.startsWith('_pbs') ? j.project : <span class="muted">-</span>) },
   { key: 'res', label: 'GPU · CPU · Mem', cell: (j) => `${j.requested.ngpus ?? 0} · ${j.requested.ncpus ?? '?'} · ${kb(j.requested.memKb)}` },
   { key: 'wall', label: 'Walltime', sort: (j) => wallFraction(j), cell: (j) => (
     <span title={`${duration(j.used.walltimeS)} of ${duration(j.requested.walltimeS)}`}>
@@ -338,20 +411,33 @@ function JobDetail({ profile, job }: { profile: string; job: Job }) {
   )
 }
 
-function JobsView({ profile, snap }: { profile: string; snap: Snapshot | null }) {
+function JobsView({ profile, snap, snapProject, projectFilter }: { profile: string; snap: ProjectSnapshot | null; snapProject: string | null; projectFilter: ProjectFilter }) {
   const [filter, setFilter] = useState<'active' | 'finished' | 'all'>('active')
   const [q, setQ] = useState('')
+  const orcaProject = projectFilter.value ?? ALL_PROJECTS
+  const cur = projectFilter.current
   const [sel, setSel] = useState<string | null>(null)
   const picked = useRef(false)
-  const jobs = snap?.jobs ?? []
+  // The jobs on hand are another project's until the reply for this one arrives: show none.
+  const switching = !!snap && snapProject !== projectFilter.value
+  const all = switching ? [] : (snap?.jobs ?? [])
+  // Counts and the project list cover the whole snapshot; `all` may hold one project's jobs only.
+  const summary = snap?.orcaSummary ?? summarizeProjects(all)
+  const projects = [...summary.projects]
+  // The project the dashboard is opened in is always offered, even before it has jobs.
+  if (cur && !projects.some((p) => p.key === cur.key)) projects.push({ key: cur.key, name: cur.name, count: 0 })
+  // A project whose jobs all left the snapshot stays chosen (and listed) until the person changes it.
+  const projectGone = orcaProject !== ALL_PROJECTS && orcaProject !== NO_PROJECT && !projects.some((p) => p.key === orcaProject)
+  const jobs = all.filter((j) => inOrcaProject(j, orcaProject))
   const active = jobs.filter((j) => !isDone(j))
   const done = jobs.filter(isDone)
   // Only the first data decides the starting filter; after that it is the person's choice.
+  // Decided on this project's jobs, so it waits for the project filter too.
   useEffect(() => {
-    if (!snap || picked.current) return
+    if (!snap || switching || projectFilter.value === null || picked.current) return
     picked.current = true
     if (!active.length && done.length) setFilter('all')
-  }, [snap])
+  }, [snap, switching, projectFilter.value])
   const choose = (f: typeof filter) => ((picked.current = true), setFilter(f))
   const rows = (filter === 'active' ? active : filter === 'finished' ? done : jobs).filter((j) => matches(j, q))
   const job = sel ? jobs.find((j) => j.id === sel) : undefined
@@ -361,12 +447,20 @@ function JobsView({ profile, snap }: { profile: string; snap: Snapshot | null })
         <button class={`btn ${filter === 'active' ? 'on' : ''}`} onClick={() => choose('active')}>Active {active.length}</button>
         <button class={`btn ${filter === 'finished' ? 'on' : ''}`} onClick={() => choose('finished')}>Finished {done.length}</button>
         <button class={`btn ${filter === 'all' ? 'on' : ''}`} onClick={() => choose('all')}>All</button>
+        <select class="field" value={orcaProject} disabled={projectFilter.value === null} aria-label="Orca project" title="The Orca project each job was submitted from with opbs submit" onChange={(e) => projectFilter.set((e.target as HTMLSelectElement).value)}>
+          <option value={ALL_PROJECTS}>{`All Orca projects (${summary.all})`}</option>
+          {projects.map((p) => (
+            <option value={p.key}>{`${p.name}${p.key === cur?.key ? ' — focused when opened' : ''} (${p.count})`}</option>
+          ))}
+          {projectGone ? <option value={orcaProject}>(no jobs left in this project)</option> : null}
+          <option value={NO_PROJECT}>{`Not from an Orca project (${summary.none})`}</option>
+        </select>
         <input class="field" placeholder="Filter by name, id, queue, node…" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} style={{ flex: '1', maxWidth: '320px' }} />
         <span class="spacer" />
         {snap ? <span class="small muted">{`${snap.durationMs} ms poll · ${ago(snap.collectedAt)}`}</span> : null}
       </div>
-      {snap && !snap.ok ? <div class="error small">{snap.errors.slice(0, 3).join(' · ')}</div> : null}
-      <DataTable rows={rows} cols={JOB_COLS} rowKey={(j) => j.id} selected={sel} onSelect={(j) => setSel(j.id === sel ? null : j.id)} empty={snap ? 'No jobs here.' : 'No data yet: the first poll runs shortly after the profile connects.'} />
+      {snap?.errors.length ? <div class={`${snap.ok ? 'muted' : 'error'} small`}>{snap.errors.slice(0, 3).join(' · ')}</div> : null}
+      <DataTable rows={rows} cols={JOB_COLS} rowKey={(j) => j.id} selected={sel} onSelect={(j) => setSel(j.id === sel ? null : j.id)} empty={switching ? 'Loading…' : snap ? 'No jobs here.' : 'No data yet: the first poll runs shortly after the profile connects.'} />
     </div>
   )
   if (!job) return <div class="body">{table}</div>
@@ -468,7 +562,8 @@ function App() {
   useDocumentHandshake()
   const [chosen, choose] = useChosenProfile()
   const [tab, setTab] = useState<'jobs' | 'cluster'>('jobs')
-  const { state, snap, loading, error, busy, refresh, name, missing } = useWorker(chosen)
+  const projectFilter = useProjectFilter()
+  const { state, snap, snapProject, loading, error, busy, refresh, name, missing } = useWorker(chosen, projectFilter.value)
   const profile = useMemo(() => state?.profiles.find((p) => p.name === name), [state, name])
   if (!state) return <div class="app"><div class="note muted">{error ? <span class="error">{error}</span> : 'Loading…'}</div></div>
   const [tone, label] = profile ? connTone(profile) : ['neutral', 'no profile']
@@ -498,7 +593,7 @@ function App() {
             <button class={`tab ${tab === 'cluster' ? 'on' : ''}`} onClick={() => setTab('cluster')}>Cluster</button>
           </div>
           {loading ? <div class="pane"><div class="empty">Loading {name}…</div></div> : null}
-          {!loading && tab === 'jobs' && name ? <JobsView profile={name} snap={snap} key={name} /> : null}
+          {!loading && tab === 'jobs' && name ? <JobsView profile={name} snap={snap} snapProject={snapProject} projectFilter={projectFilter} key={name} /> : null}
           {!loading && tab === 'cluster' ? <div class="body"><ClusterView snap={snap} /></div> : null}
         </>
       )}

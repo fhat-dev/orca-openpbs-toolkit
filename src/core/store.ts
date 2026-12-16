@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Job, Snapshot } from './types.ts'
 import { appendJsonl, ensureDir, paths, readJson, readJsonl, writeJsonAtomic } from './paths.ts'
 import { isFinished } from './pbs/parse.ts'
+import { ALL_PROJECTS, inOrcaProject, summarizeProjects, type ProjectSummary } from './orcakeys.ts'
 
 export type HistoryMode = 'off' | 'jobs' | 'summary'
 
@@ -60,6 +61,7 @@ export function jobRecord(j: Job) {
     name: j.name,
     queue: j.queue,
     project: j.project,
+    orcaProject: j.orca?.project ?? null,
     exitStatus: j.exitStatus,
     ngpus: j.requested.ngpus,
     ncpus: j.requested.ncpus,
@@ -152,5 +154,43 @@ export function fitSnapshot(s: Snapshot | null, limitBytes: number): Snapshot | 
     out = { ...out, jobs: [...active, ...done], errors: [...s.errors, `showing the ${keep} most recent finished jobs: the full snapshot is too large to send at once`] }
     if (size(out) <= limitBytes) return out
   }
-  return { ...out, jobs: out.jobs.map((j) => (j.subjobs.length > 50 ? { ...j, subjobs: j.subjobs.slice(0, 50) } : j)) }
+  out = { ...out, jobs: out.jobs.map((j) => (j.subjobs.length > 50 ? { ...j, subjobs: j.subjobs.slice(0, 50) } : j)) }
+  if (size(out) <= limitBytes) return out
+  // Still too large (thousands of live jobs): as many as fit, in the snapshot's order.
+  const all = out.jobs
+  let n = all.length
+  while (n > 0) {
+    n = Math.floor(n / 2)
+    const cut = { ...out, jobs: all.slice(0, n), errors: [...s.errors, `showing ${n} of ${s.jobs.length} jobs: the snapshot is too large to send at once`] }
+    if (size(cut) <= limitBytes) return cut
+  }
+  // Even without jobs the cluster part is too large: drop the rule attributes (only facts use
+  // them), then keep halving the longest lists, so the reply always fits.
+  out = { ...out, jobs: [], info: { ...out.info, rules: undefined }, errors: [...s.errors, 'no jobs shown: the snapshot is too large to send at once'] }
+  for (let i = 0; i < 64 && size(out) > limitBytes; i++) {
+    const info = out.info
+    const lists = (['reservations', 'queues', 'pools', 'servers'] as const).filter((k) => info[k].length)
+    if (!lists.length) break
+    const k = lists.reduce((a, b) => (Buffer.byteLength(JSON.stringify(info[a])) >= Buffer.byteLength(JSON.stringify(info[b])) ? a : b))
+    out = { ...out, info: { ...info, [k]: info[k].slice(0, Math.floor(info[k].length / 2)) }, errors: [...s.errors, 'no jobs and only part of the cluster shown: the snapshot is too large to send at once'] }
+  }
+  return size(out) <= limitBytes ? out : { ...out, info: { servers: [], pools: [], queues: [], reservations: [] }, errors: ['the snapshot is too large to send at once'] }
 }
+
+/**
+ * One Orca project's jobs from a snapshot (every job for ALL_PROJECTS), sized for the bridge
+ * after filtering, so other projects' jobs never crowd it out; `orcaSummary` counts the whole one.
+ */
+export function projectSnapshot(s: Snapshot | null, orcaProject: string | undefined, limitBytes: number): (Snapshot & { orcaSummary: ProjectSummary }) | null {
+  if (!s) return null
+  const key = orcaProject ?? ALL_PROJECTS
+  const full = summarizeProjects(s.jobs)
+  // The whole reply must fit: the summary's share first (the most-used projects when there are
+  // very many), then the jobs in what is left.
+  const orcaSummary = { ...full, projects: [...full.projects].sort((a, b) => b.count - a.count).slice(0, MAX_SUMMARY_PROJECTS).sort((a, b) => a.name.localeCompare(b.name)) }
+  const room = limitBytes - Buffer.byteLength(JSON.stringify({ orcaSummary })) - 64
+  return { ...fitSnapshot({ ...s, jobs: s.jobs.filter((j) => inOrcaProject(j, key)) }, room)!, orcaSummary }
+}
+
+/** Projects listed in the dashboard's dropdown at most (each a few dozen bytes). */
+const MAX_SUMMARY_PROJECTS = 500

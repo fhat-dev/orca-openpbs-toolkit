@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { DASHBOARD_DIR, DASHBOARD_FILE } from '../core/projectfile.ts'
+import { workspaceById } from '../core/origins.ts'
 
 export type FocusContext = { workspaceId?: string; displayName?: string; branch?: string } | null
 export type WorkspaceRow = { id: string; name: string; path: string; hostId: string | null; branch?: string | null }
@@ -24,11 +25,6 @@ export function isLocalWorkspace(w: { hostId: string | null; path: string }): bo
 
 const EXCLUDE_LINE = `/${DASHBOARD_DIR}/`
 
-const samePath = (a: string, b: string) => {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  return norm(a) === norm(b)
-}
-
 /**
  * The `workspace.list` row of the focused workspace. Orca names a workspace in more than one way:
  * `readContext` may give `<repo-id>::<path>` where the list has another id, so match the exact
@@ -36,16 +32,8 @@ const samePath = (a: string, b: string) => {
  */
 export function focusedWorkspace<W extends WorkspaceRow>(ctx: FocusContext, rows: readonly W[]): W | undefined {
   if (!ctx) return undefined
-  const id = ctx.workspaceId
-  if (id) {
-    const exact = rows.find((r) => r.id === id)
-    if (exact) return exact
-    const cut = id.indexOf('::')
-    if (cut >= 0) {
-      const byPath = rows.filter((r) => samePath(r.path, id.slice(cut + 2)))
-      if (byPath.length === 1) return byPath[0]
-    }
-  }
+  const byId = workspaceById(ctx.workspaceId, rows, isLocalWorkspace)
+  if (byId) return byId
   if (!ctx.displayName) return undefined
   const byName = rows.filter((r) => r.name === ctx.displayName && (r.branch ?? '') === (ctx.branch ?? ''))
   return byName.length === 1 ? byName[0] : undefined

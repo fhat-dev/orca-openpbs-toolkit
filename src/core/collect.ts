@@ -145,6 +145,9 @@ export async function collect(p: Profile, run: RemoteRunner, plan: CollectPlan, 
   if (!sections.size) {
     snap.ok = false
     errors.push(`collection produced no output (exit ${res.code}): ${res.stderr.trim().split('\n').pop() ?? ''}`.trim())
+    // Every job is a copy of the last poll's.
+    snap.jobsComplete = false
+    snap.staleServers = [...new Set(snap.jobs.map((j) => j.pbsServer))]
     snap.durationMs = Date.now() - t0
     return snap
   }
@@ -187,6 +190,7 @@ export async function collect(p: Profile, run: RemoteRunner, plan: CollectPlan, 
       for (const j of prev.jobs) if (failed.has(j.pbsServer) && !have.has(j.id)) jobs.push(j)
     }
     snap.jobsComplete = failed.size === 0
+    if (failed.size) snap.staleServers = [...failed]
     const prevById = new Map((prev?.jobs ?? []).map((j) => [j.id, j]))
     // Live arrays first: their subjobs change; finished ones only fill in history.
     const arrays = jobs.filter((j) => j.isArray).sort((a, b) => Number(isFinished(a.state)) - Number(isFinished(b.state)))

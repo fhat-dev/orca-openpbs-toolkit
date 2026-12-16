@@ -7,13 +7,15 @@ import { fileURLToPath } from 'node:url'
 import { Toolkit, type HostAdapter, type ToolkitSettings } from './service.ts'
 import { ensureDir, toolkitHome } from '../core/paths.ts'
 import { readLatest } from '../core/store.ts'
-import { isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
-import { fitSnapshot } from '../core/store.ts'
+import { focusedWorkspace, isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
+import { projectSnapshot } from '../core/store.ts'
 import type { ProfileInput } from '../core/profiles.ts'
 import '../panel/protocol.ts'
 import { bundledSkillDir, findPluginRoot, updateInstalledSkills } from '../core/skill.ts'
 import { checkChatCli, describeSession, findOrcaCli, sendToChat } from './chat.ts'
 import { passwordFileWarning, passwordStore } from './passwords.ts'
+import { originOf, resolveOrigin } from '../core/origins.ts'
+import { launchEnv } from './launch.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
 /** Orca refuses a frame request's reply above 1 MiB; base64 adds a third, so 512 KiB of log is safe. */
@@ -140,6 +142,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       chatCli() // re-checks in the background if the launcher changed
       return { ...chatCheck, verified: !!verifiedCli && verifiedCli === checkedCli, ...(probing ? { checking: true } : {}) }
     },
+    // Which Orca workspace a submit came from: the launch hook's workspace, else the local
+    // workspace containing its folder. (Not the agent that owns its terminal: that needs
+    // agents.list, under the agent:read access this plugin no longer asks for.)
+    orcaOrigin: (caller, signal) =>
+      resolveOrigin(
+        caller,
+        {
+          workspaces: async (s) => (await host.call('workspace.list', {}, { signal: s })).workspaces,
+          isLocal: isLocalWorkspace
+        },
+        Date.now(),
+        signal
+      ),
     log: (m) => orca.log(m)
   }
 
@@ -165,17 +180,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   // so a watch they register can wake them. SSH/WSL launches are left alone (Orca's guidance).
   orca.hooks.on('agent.launch.before', async (event, next) => {
     if (!event.workspaceId) return next(event)
+    let add: Record<string, string> | null
     try {
-      const { workspaces } = await host.call('workspace.list', {})
-      const w = workspaces.find((x) => x.id === event.workspaceId)
-      if (!w || !isLocalWorkspace(w)) return next(event)
+      add = launchEnv(event, (await host.call('workspace.list', {})).workspaces, { home: toolkitHome(), binDir })
     } catch {
       return next(event)
     }
-    const env: Record<string, string> = { ...event.env, OPENPBS_TOOLKIT_HOME: toolkitHome() }
-    if (binDir) env.OPENPBS_TOOLKIT_BIN = binDir
-    if (event.terminalId) env.OPENPBS_ORCA_TERMINAL = event.terminalId
-    return next({ ...event, env })
+    return add ? next({ ...event, env: { ...event.env, ...add } }) : next(event)
   })
 
   const openDashboard = () =>
@@ -234,8 +245,17 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     // Text mode: long lines could still pass the limit; keep the end, which is what matters.
     return r.text.length > FRAME_BYTES ? { ...r, text: r.text.slice(-FRAME_BYTES) } : r
   })
-  orca.panels.handle('snapshot.get', async ({ profile }) => fitSnapshot(readLatest(profile), 900 * 1024))
+  // One Orca project's jobs (all of them when none is named), cut to fit the bridge only after
+  // filtering, with the project list and counts from the whole snapshot.
+  orca.panels.handle('snapshot.get', async ({ profile, orcaProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024))
   orca.panels.handle('dashboard.open', async () => openDashboard())
+  // The Orca project of the focused workspace: the dashboard's tab lives there, so it filters to it by default.
+  orca.panels.handle('orca.current', async () => {
+    const w = focusedWorkspace(await host.call('workspace.readContext', {}), (await host.call('workspace.list', {})).workspaces)
+    if (!w) return null
+    const o = originOf(w)
+    return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace }
+  })
   orca.panels.handle('watch.remove', async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch!({ profile, jobId })
     return tk.panelState()
