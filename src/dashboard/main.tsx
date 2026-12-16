@@ -114,13 +114,13 @@ function useProjectFilter(): ProjectFilter {
  * Replies are tagged with the request that asked, so switching profiles never shows (or keeps)
  * another profile's data. Nothing loads until the project filter is known.
  */
-function useWorker(chosen: string | null, orcaProject: string | null) {
+function useWorker(chosen: string | null, orcaProject: string | null, currentProject?: string) {
   const [state, setState] = useState<PanelState | null>(null)
   const [snap, setSnap] = useState<{ profile: string; project: string | null; data: ProjectSnapshot | null } | null>(null)
   // The selection as it is now: a load started by an older render (a Refresh, an event) still
   // asks for what is on screen, and the reply is tagged with what it was asked for.
-  const want = useRef({ chosen, orcaProject })
-  want.current = { chosen, orcaProject }
+  const want = useRef({ chosen, orcaProject, currentProject })
+  want.current = { chosen, orcaProject, currentProject }
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const gen = useRef(0)
@@ -137,9 +137,9 @@ function useWorker(chosen: string | null, orcaProject: string | null) {
       const st = (await orca.plugin.request('state.get')) as PanelState
       if (mine !== gen.current) return
       setState(st)
-      const { chosen: c, orcaProject: project } = want.current
+      const { chosen: c, orcaProject: project, currentProject: here } = want.current
       const n = resolveName(st, c)
-      const data = n ? await orca.plugin.request('snapshot.get', { profile: n, orcaProject: project ?? undefined }) : null
+      const data = n ? await orca.plugin.request('snapshot.get', { profile: n, orcaProject: project ?? undefined, ...(here ? { currentProject: here } : {}) }) : null
       if (mine !== gen.current) return
       setSnap(n ? { profile: n, project, data } : null)
       setError(null)
@@ -563,7 +563,7 @@ function App() {
   const [chosen, choose] = useChosenProfile()
   const [tab, setTab] = useState<'jobs' | 'cluster'>('jobs')
   const projectFilter = useProjectFilter()
-  const { state, snap, snapProject, loading, error, busy, refresh, name, missing } = useWorker(chosen, projectFilter.value)
+  const { state, snap, snapProject, loading, error, busy, refresh, name, missing } = useWorker(chosen, projectFilter.value, projectFilter.current?.key)
   const profile = useMemo(() => state?.profiles.find((p) => p.name === name), [state, name])
   if (!state) return <div class="app"><div class="note muted">{error ? <span class="error">{error}</span> : 'Loading…'}</div></div>
   const [tone, label] = profile ? connTone(profile) : ['neutral', 'no profile']

@@ -107,8 +107,10 @@ time it starts. Agents that Orca launches also get `OPENPBS_TOOLKIT_BIN` and
 `OPENPBS_ORCA_TERMINAL` and `OPENPBS_ORCA_WORKSPACE` in their environment.
 
 `opbs submit` records which Orca project and workspace the job came from: the workspace Orca
-launched the agent in, else the one whose agent owns the terminal, else the local workspace that
-contains the current directory. PBS has no field for it, so the toolkit keeps it on this computer
+launched the agent in, else the local workspace that contains the current directory. A job is
+matched to its record by PBS's creation time; a profile time zone that is off by whole quarter
+hours (for example the UTC fallback on a cluster in another zone) still matches, so a job ID
+PBS reuses exactly such an offset later could take the record. PBS has no field for it, so the toolkit keeps it on this computer
 (`~/.openpbs-toolkit/job-origins.json`) and adds it to each job as `orca` in snapshots and
 `--json` output. Jobs submitted with plain `qsub` have none. The dashboard starts on the project
 of the workspace focused when its tab opens and remembers the last choice per project (Orca does

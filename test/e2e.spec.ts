@@ -25,7 +25,7 @@ const fakeBin = new URL('./fake-pbs', import.meta.url).pathname
 const cliPath = new URL('../src/cli/opbs.ts', import.meta.url).pathname
 const { Toolkit } = await import('../src/worker/service.ts')
 const { loadWatches, saveWatches } = await import('../src/core/events.ts')
-const { loadProfiles } = await import('../src/core/profiles.ts')
+const { loadProfiles, saveProfiles } = await import('../src/core/profiles.ts')
 const { resolveOrigin } = await import('../src/core/origins.ts')
 // Hermetic key tests: no agent of the person running them.
 delete process.env.SSH_AUTH_SOCK
@@ -85,11 +85,15 @@ const chats: { sessionId: string; text: string }[] = []
 let originGate: Promise<void> = Promise.resolve()
 /** Holds every secret deletion (to act while a rename is still finishing). */
 let passwordGate: Promise<void> = Promise.resolve()
+/** Holds every secret write (to act while a rename copies the password). */
+let copyGate: Promise<void> = Promise.resolve()
+/** The cancel signal of the latest Orca-project lookup. */
+let lastOriginSignal: AbortSignal | undefined
 const notifications: string[] = []
 let locks: string[] = []
 const tk = new Toolkit({
   getPassword: async (p) => secrets.get(p) ?? null,
-  setPassword: async (p, pw) => void secrets.set(p, pw),
+  setPassword: async (p, pw) => (await copyGate, void secrets.set(p, pw)),
   deletePassword: async (p) => (await passwordGate, void secrets.delete(p)),
   getLocks: async () => locks,
   setLocks: async (l) => void (locks = l),
@@ -100,8 +104,9 @@ const tk = new Toolkit({
   sendToChat: async (sessionId, text) => (chats.push({ sessionId, text }), { status: 'sent' as const }),
   chatStatus: () => ({ ok: true, message: 'test' }),
   // Two Orca workspaces: the CLI runs in `root` (project md-sim) unless an agent names another.
-  orcaOrigin: async (caller) =>
-    (await originGate,
+  orcaOrigin: async (caller, signal) =>
+    ((lastOriginSignal = signal),
+    await originGate,
     resolveOrigin(caller, {
       workspaces: async () => [
         { id: 'ws-1', name: 'main', project: 'md-sim', projectId: 'proj-1', path: root, branch: 'main', hostId: 'local' },
@@ -456,6 +461,52 @@ test('a rename during a submit moves its Orca project with it; a new profile tak
     assert.ok(secrets.has('ren3') && !secrets.has('ren4'), 'password kept, copy removed')
   }
   for (const n of ['ren', 'ren2', 'ren3']) await tk.deleteProfile(n)
+})
+
+test('a submit that fails cancels its Orca-project lookup', async () => {
+  let release!: () => void
+  originGate = new Promise((r) => (release = r))
+  try {
+    await assert.rejects(tk.submit({ profile: 'fake', script: '#!/bin/bash\necho x\n', watch: false, in: 'no-such-folder' }), /no-such-folder|work folder|alias/)
+    assert.equal(lastOriginSignal?.aborted, true, 'nobody will read the answer: cancelled')
+  } finally {
+    originGate = Promise.resolve()
+    release()
+  }
+})
+
+test('rename: the new name is reserved from the start, and a rename that fails late undoes its copy', async () => {
+  const priv = tk as unknown as { timers: Map<string, unknown> }
+  await tk.saveProfile({ ...profile, name: 'rx' }, PASSWORD)
+  const hold = () => {
+    let release!: () => void
+    copyGate = new Promise((r) => (release = r))
+    return () => ((copyGate = Promise.resolve()), release())
+  }
+  // While the password is being copied: the new name cannot be taken by another profile.
+  let release = hold()
+  let renaming = tk.renameProfile('rx', 'ry')
+  await new Promise((r) => setTimeout(r, 20))
+  await assert.rejects(tk.saveProfile({ ...profile, name: 'ry' }, 'other'), /being renamed/)
+  // The profile is removed meanwhile: the rename fails, and its copy under the new name goes.
+  await tk.deleteProfile('rx')
+  release()
+  await assert.rejects(renaming, /removed while it was being renamed/)
+  assert.ok(!secrets.has('ry'), 'no copy of the password left under the new name')
+  assert.ok(!loadProfiles().profiles.some((x) => x.name === 'ry'))
+  // The new name appears another way meanwhile (another process wrote the list): the rename
+  // fails, its copy goes, and the old profile is polled again.
+  await tk.saveProfile({ ...profile, name: 'rx' }, PASSWORD)
+  release = hold()
+  renaming = tk.renameProfile('rx', 'rz')
+  await new Promise((r) => setTimeout(r, 20))
+  const f = loadProfiles()
+  saveProfiles({ ...f, profiles: [...f.profiles, { ...f.profiles.find((x) => x.name === 'rx')!, name: 'rz' }] })
+  release()
+  await assert.rejects(renaming, /already exists/)
+  assert.ok(!secrets.has('rz'))
+  assert.ok(priv.timers.has('rx'), 'the old name is polled again')
+  for (const n of ['rx', 'rz']) await tk.deleteProfile(n)
 })
 
 test('work folders: --in runs the job there, other directories are refused, space is collected', async () => {

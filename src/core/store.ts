@@ -156,14 +156,18 @@ export function fitSnapshot(s: Snapshot | null, limitBytes: number): Snapshot | 
   }
   out = { ...out, jobs: out.jobs.map((j) => (j.subjobs.length > 50 ? { ...j, subjobs: j.subjobs.slice(0, 50) } : j)) }
   if (size(out) <= limitBytes) return out
-  // Still too large (thousands of live jobs): as many as fit, in the snapshot's order.
+  // Still too large (thousands of live jobs): as many as fit, in the snapshot's order. The
+  // largest count that fits, by binary search (size grows with the count).
   const all = out.jobs
-  let n = all.length
-  while (n > 0) {
-    n = Math.floor(n / 2)
-    const cut = { ...out, jobs: all.slice(0, n), errors: [...s.errors, `showing ${n} of ${s.jobs.length} jobs: the snapshot is too large to send at once`] }
-    if (size(cut) <= limitBytes) return cut
+  const cutAt = (n: number) => ({ ...out, jobs: all.slice(0, n), errors: [...s.errors, `showing ${n} of ${s.jobs.length} jobs: the snapshot is too large to send at once`] })
+  let lo = 0
+  let hi = all.length - 1
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (size(cutAt(mid)) <= limitBytes) lo = mid
+    else hi = mid - 1
   }
+  if (lo > 0) return cutAt(lo)
   // Even without jobs the cluster part is too large: drop the rule attributes (only facts use
   // them), then keep halving the longest lists, so the reply always fits.
   out = { ...out, jobs: [], info: { ...out.info, rules: undefined }, errors: [...s.errors, 'no jobs shown: the snapshot is too large to send at once'] }
@@ -181,13 +185,17 @@ export function fitSnapshot(s: Snapshot | null, limitBytes: number): Snapshot | 
  * One Orca project's jobs from a snapshot (every job for ALL_PROJECTS), sized for the bridge
  * after filtering, so other projects' jobs never crowd it out; `orcaSummary` counts the whole one.
  */
-export function projectSnapshot(s: Snapshot | null, orcaProject: string | undefined, limitBytes: number): (Snapshot & { orcaSummary: ProjectSummary }) | null {
+export function projectSnapshot(s: Snapshot | null, orcaProject: string | undefined, limitBytes: number, keep: readonly string[] = []): (Snapshot & { orcaSummary: ProjectSummary }) | null {
   if (!s) return null
   const key = orcaProject ?? ALL_PROJECTS
   const full = summarizeProjects(s.jobs)
   // The whole reply must fit: the summary's share first (the most-used projects when there are
-  // very many), then the jobs in what is left.
-  const orcaSummary = { ...full, projects: [...full.projects].sort((a, b) => b.count - a.count).slice(0, MAX_SUMMARY_PROJECTS).sort((a, b) => a.name.localeCompare(b.name)) }
+  // very many), then the jobs in what is left. The chosen project and `keep` (the dashboard's
+  // own) are always listed, with their counts, however small.
+  const wanted = new Set([key, ...keep])
+  const pinned = full.projects.filter((p) => wanted.has(p.key))
+  const others = full.projects.filter((p) => !wanted.has(p.key)).sort((a, b) => b.count - a.count).slice(0, Math.max(0, MAX_SUMMARY_PROJECTS - pinned.length))
+  const orcaSummary = { ...full, projects: [...pinned, ...others].sort((a, b) => a.name.localeCompare(b.name)) }
   const room = limitBytes - Buffer.byteLength(JSON.stringify({ orcaSummary })) - 64
   return { ...fitSnapshot({ ...s, jobs: s.jobs.filter((j) => inOrcaProject(j, key)) }, room)!, orcaSummary }
 }

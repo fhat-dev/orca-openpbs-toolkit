@@ -24,7 +24,8 @@ declare module 'orca' {
     'log.tail': { input: { profile: string; jobId: string; lines?: number; offset?: number; fromEnd?: number; stream?: 'out' | 'err' }; output: LogRead & { jobId: string; state: string | null } }
     /** The full latest snapshot (all finished jobs, cluster info), for the dashboard. */
     /** `orcaProject`: only that Orca project's jobs (a key, or ALL_PROJECTS / NO_PROJECT); `orcaSummary` counts the whole snapshot. */
-    'snapshot.get': { input: { profile: string; orcaProject?: string }; output: (Snapshot & { orcaSummary?: ProjectSummary }) | null }
+    /** `currentProject`: the dashboard's own project, kept in the dropdown list like the chosen one. */
+    'snapshot.get': { input: { profile: string; orcaProject?: string; currentProject?: string }; output: (Snapshot & { orcaSummary?: ProjectSummary }) | null }
     /** Open (creating if missing) the focused workspace's .cluster.opbs in the dashboard. */
     'dashboard.open': { input: Record<string, never> | null; output: { path: string; created: boolean } }
     /** The Orca project of the focused workspace, or null when Orca names none. */

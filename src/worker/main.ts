@@ -247,7 +247,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
   // One Orca project's jobs (all of them when none is named), cut to fit the bridge only after
   // filtering, with the project list and counts from the whole snapshot.
-  orca.panels.handle('snapshot.get', async ({ profile, orcaProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024))
+  orca.panels.handle('snapshot.get', async ({ profile, orcaProject, currentProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024, currentProject ? [currentProject] : []))
   orca.panels.handle('dashboard.open', async () => openDashboard())
   // The Orca project of the focused workspace: the dashboard's tab lives there, so it filters to it by default.
   orca.panels.handle('orca.current', async () => dashboardProject(await host.call('workspace.readContext', {}), (await host.call('workspace.list', {})).workspaces))

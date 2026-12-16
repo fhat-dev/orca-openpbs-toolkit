@@ -145,7 +145,7 @@ test('an origin goes only to the job it was recorded for', () => {
   const o = originsFor('acct')
   assert.equal(attach([{ ...job('42.pbs'), ctime: at + 5_000 }], o, 'me@a:22')[0]!.orca?.project, 'md-sim')
   assert.equal(attach([{ ...job('42.pbs'), ctime: at + 5_000 }], o, 'me@b:22')[0]!.orca, undefined, 'profile now points at another cluster')
-  assert.equal(attach([{ ...job('42.pbs'), ctime: at + 3600_000 }], o, 'me@a:22')[0]!.orca, undefined, 'an id reused an hour later')
+  assert.equal(attach([{ ...job('42.pbs'), ctime: at + 3600_000 + 7 * 60_000 }], o, 'me@a:22')[0]!.orca, undefined, 'an id reused 67 min later')
   assert.equal(attach([{ ...job('42.pbs'), ctime: at - 20 * 60_000 }], o, 'me@a:22')[0]!.orca?.project, 'md-sim', 'cluster clock 20 min off')
   const shown = attach([job('42.pbs')], o, 'me@a:22')[0]!.orca ?? {}
   assert.ok(!('account' in shown) && !('ctime' in shown), 'bookkeeping stays in the store')
@@ -207,8 +207,8 @@ test('a raw <repo>::<path> id compares paths as the file system does', { skip: p
   const twin = [...rows, { id: 'C', name: 'c', projectId: 'pc', path: a, branch: null, hostId: 'local' }]
   assert.equal(workspaceById(`pc::${a}`, twin)?.id, 'C')
   assert.equal(workspaceById(`zz::${a}`, twin), undefined, 'ambiguous')
-  // The only row on that path belongs to another known project: not this one.
-  assert.equal(workspaceById(`pz::${b}`, rows), undefined)
+  // The only row on that path is the one, whatever project id Orca's list gives it.
+  assert.equal(workspaceById(`pz::${b}`, rows)?.id, 'B')
   const loose = [{ id: 'L', name: 'l', path: b, branch: null, hostId: 'local' }]
   assert.equal(workspaceById(`pz::${b}`, loose)?.id, 'L', 'a row with no project may be it')
 })
@@ -277,4 +277,70 @@ test('the reply fits even when the cluster part alone is too large', () => {
   assert.ok(Buffer.byteLength(JSON.stringify(r)) <= 100 * 1024)
   assert.ok(r.info.reservations.length > 0 && r.info.reservations.length < 4000)
   assert.ok(r.errors.some((e) => /part of the cluster/.test(e)))
+})
+
+test('a wrong profile time zone still binds: PBS times off by whole quarter hours', () => {
+  const at = Date.UTC(2026, 2, 1)
+  recordOrigin('zone', '8.pbs', { projectId: 'p1', project: 'md-sim', workspaceId: 'w', workspace: 'w', at })
+  const o = originsFor('zone')
+  // The cluster is in Asia/Tokyo but the profile says UTC: PBS times read 9 h late (2 min skew).
+  assert.equal(attach([{ ...job('8.pbs'), ctime: at + 9 * 3600_000 + 2 * 60_000 }], o)[0]!.orca?.project, 'md-sim')
+  // India's +5:30, read as UTC.
+  assert.equal(attach([{ ...job('8.pbs'), ctime: at - 5.5 * 3600_000 - 60_000 }], o)[0]!.orca?.project, 'md-sim')
+  // Not a zone difference: 3 h 7 min off, or more than 14 h.
+  assert.equal(attach([{ ...job('8.pbs'), ctime: at + 3 * 3600_000 + 7 * 60_000 }], o)[0]!.orca, undefined)
+  assert.equal(attach([{ ...job('8.pbs'), ctime: at + 20 * 3600_000 }], o)[0]!.orca, undefined)
+})
+
+test('a zone change re-binds a bound record; a reused id with an unrelated time does not', () => {
+  const at = Date.UTC(2026, 2, 2)
+  recordOrigin('rezone', '9.pbs', { projectId: 'p1', project: 'md-sim', workspaceId: 'w', workspace: 'w', at })
+  const poll = (startedAt: number, zone: string) => ({ zone, startedAt })
+  applyOrigins('rezone', [{ ...job('9.pbs'), ctime: at + 1_000 }], undefined, poll(at + 60_000, 'UTC'), at + 60_000)
+  assert.equal(originsFor('rezone')['9.pbs']?.ctime, at + 1_000)
+  // Days later the profile's zone is set to Europe/Berlin: the same PBS time now reads 1 h earlier.
+  const later = at + 3 * 86400_000
+  const rezoned = [{ ...job('9.pbs'), ctime: at + 1_000 - 3600_000 }]
+  applyOrigins('rezone', rezoned, undefined, poll(later, 'Europe/Berlin'), later)
+  assert.equal(rezoned[0]!.orca?.project, 'md-sim', 'kept, though the job is days older than 30 min')
+  assert.equal(originsFor('rezone')['9.pbs']?.ctimeZone, 'Europe/Berlin')
+  assert.equal(originsFor('rezone')['9.pbs']?.ctime, at + 1_000 - 3600_000, 'bound again in the new zone')
+  const reused = [{ ...job('9.pbs'), ctime: at + 1_000 - 3600_000 + 4_321_000 }]
+  applyOrigins('rezone', reused, undefined, poll(later + 1, 'Europe/Berlin'), later + 1)
+  assert.equal(reused[0]!.orca, undefined, 'bound: only the exact time matches')
+})
+
+test('a <repo>::<path> id with one listed row at that path takes it, whatever its project id', () => {
+  const rows: WorkspaceRow[] = [{ id: 'w-x', name: 'x', project: 'md', projectId: 'proj-17', path: tree, branch: 'x', hostId: 'local' }]
+  assert.equal(workspaceById(`repo-abc::${tree}`, rows)?.id, 'w-x')
+  // Several rows there: the repository's own, else none.
+  const two: WorkspaceRow[] = [...rows, { ...rows[0]!, id: 'w-y', projectId: 'repo-abc' }]
+  assert.equal(workspaceById(`repo-abc::${tree}`, two)?.id, 'w-y')
+  assert.equal(workspaceById(`other::${tree}`, two), undefined)
+})
+
+test('dashboard snapshot: the chosen and the current project stay in a trimmed project list', () => {
+  const base = { projectId: 'p', project: 'P', workspaceId: 'w', workspace: 'w', at: 1 }
+  const jobs = [
+    ...Array.from({ length: 600 }, (_, i) => ({ ...job(`${i}.pbs`), orca: { ...base, projectId: `big${i}`, project: `big-${i}` } })),
+    ...Array.from({ length: 600 }, (_, i) => ({ ...job(`${1000 + i}.pbs`), orca: { ...base, projectId: `big${i}`, project: `big-${i}` } })),
+    { ...job('5000.pbs'), orca: { ...base, projectId: 'small', project: 'small' } },
+    { ...job('5001.pbs'), orca: { ...base, projectId: 'mine', project: 'mine' } }
+  ]
+  const s = { profile: 'p', host: 'h', collectedAt: 1, durationMs: 1, ok: true, errors: [], jobs, info: { servers: [], pools: [], queues: [], reservations: [] } }
+  const r = projectSnapshot(s, 'small', 880 * 1024, ['mine'])!
+  const keys = r.orcaSummary.projects.map((p) => p.key)
+  assert.ok(keys.length <= 500)
+  assert.ok(keys.includes('small') && keys.includes('mine'), 'both listed')
+  assert.equal(r.orcaSummary.projects.find((p) => p.key === 'small')?.count, 1)
+})
+
+test('a snapshot just over the limit loses only the jobs that do not fit', () => {
+  const big = 'x'.repeat(400)
+  const jobs = Array.from({ length: 1000 }, (_, i) => ({ ...job(`${i}.pbs`), comment: big }))
+  const s = { profile: 'p', host: 'h', collectedAt: 1, durationMs: 1, ok: true, errors: [], jobs, info: { servers: [], pools: [], queues: [], reservations: [] } }
+  const full = Buffer.byteLength(JSON.stringify({ ...s, orcaSummary: { projects: [], all: 1000, none: 1000 } }))
+  const r = projectSnapshot(s, undefined, Math.floor(full * 0.97))!
+  assert.ok(r.jobs.length >= 950 && r.jobs.length < 1000, `kept ${r.jobs.length} of 1000`)
+  assert.ok(Buffer.byteLength(JSON.stringify(r)) <= Math.floor(full * 0.97))
 })
