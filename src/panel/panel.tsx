@@ -3,6 +3,7 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
   Card,
@@ -19,15 +20,14 @@ import {
   plugin,
   RadioGroup,
   read,
+  RelativeTime,
   Row,
   Select,
   set,
   Spinner,
   Stack,
   Switch,
-  Tab,
   Table,
-  Tabs,
   Text,
   type PanelContext
 } from 'orca'
@@ -148,12 +148,12 @@ function jobRows(jobs: Job[]) {
 
 const JOB_COLUMNS = [
   { key: 'id', label: 'Job', width: 'sm' as const },
-  { key: 'name', label: 'Name' },
+  { key: 'name', label: 'Name', minWidth: 'xs' as const },
   { key: 'state', label: 'S', width: 'xs' as const },
   { key: 'queue', label: 'Queue', width: 'sm' as const, hideBelow: 'sm' as const },
   { key: 'res', label: 'Res', width: 'xs' as const, hideBelow: 'md' as const },
   { key: 'wall', label: 'Wall / exit', width: 'md' as const, hideBelow: 'sm' as const },
-  { key: 'when', label: 'When', width: 'sm' as const }
+  { key: 'when', label: 'When', width: 'sm' as const, hideBelow: 'sm' as const }
 ]
 
 async function showLog(profile: string, jobId: string): Promise<void> {
@@ -213,7 +213,7 @@ function JobsTab({ snap, profile }: { snap: Snapshot | null; profile: string }) 
   }
   return (
     <Stack gap="md">
-      <Row justify="between" align="center">
+      <Row justify="between" align="center" gap="xs" wrap>
         <Text muted size="xs">{`Snapshot ${new Date(snap.collectedAt).toLocaleTimeString()} · ${snap.durationMs} ms${snap.ok ? '' : ` · ${snap.errors.length} error(s)`}`}</Text>
         <Button size="sm" variant="ghost" icon="open-external" onPress={() => void openDashboard()}>
           Full view
@@ -271,11 +271,11 @@ function ClusterTab({ snap }: { snap: Snapshot | null }) {
       <Table
         label="Node pools"
         columns={[
-          { key: 'pool', label: 'Pool' },
+          { key: 'pool', label: 'Pool', minWidth: 'xs' },
           { key: 'nodes', label: 'Nodes', hideBelow: 'md' },
           { key: 'gpu', label: 'GPU free', width: 'sm' },
-          { key: 'cpu', label: 'CPU free', width: 'sm' },
-          { key: 'shape', label: 'Per node', width: 'md', hideBelow: 'sm' }
+          { key: 'cpu', label: 'CPU free', width: 'sm', hideBelow: 'sm' },
+          { key: 'shape', label: 'Per node', width: 'md', hideBelow: 'md' }
         ]}
         rows={pools}
         maxHeight="md"
@@ -283,9 +283,9 @@ function ClusterTab({ snap }: { snap: Snapshot | null }) {
       <Table
         label="Execution queues"
         columns={[
-          { key: 'queue', label: 'Queue', width: 'sm' },
-          { key: 'limits', label: 'Limits' },
-          { key: 'peruser', label: 'Run/user', width: 'xs' },
+          { key: 'queue', label: 'Queue', minWidth: 'xs' },
+          { key: 'limits', label: 'Limits', hideBelow: 'sm' },
+          { key: 'peruser', label: 'Run/user', width: 'xs', hideBelow: 'md' },
           { key: 'now', label: 'Now', width: 'sm' }
         ]}
         rows={queues}
@@ -302,7 +302,7 @@ function FactsTab({ s, profile }: { s: PanelState; profile: Profile }) {
   const zone = profile.timezone ?? profile.discovered?.timezone ?? 'UTC'
   const exec = f.queues.filter((q) => q.type === 'execution')
   const routes = f.queues.filter((q) => q.type === 'route')
-  const recent = v.recent.flatMap((c) => c.changes.filter((x) => x.kind === 'rule' || x.notify).map((x, i) => ({ key: `${c.at}-${i}`, cells: { at: { type: 'relative' as const, at: c.at, format: 'short' as const }, text: x.text } })))
+  const recent = v.recent.flatMap((c) => c.changes.filter((x) => x.kind === 'rule' || x.notify).map((x, i) => ({ key: `${c.at}-${i}`, at: c.at, text: x.text })))
   return (
     <Stack gap="md">
       {v.unacked.length ? (
@@ -319,21 +319,21 @@ function FactsTab({ s, profile }: { s: PanelState; profile: Profile }) {
       ) : null}
       <Text muted size="xs">{`Verified ${fmtTime(f.at, zone)} (${zone}). Agents read ${v.mdPath}; curated notes go in ${v.notesPath}.`}</Text>
       <Heading level={3}>Routing</Heading>
-      <List label="Routing">
+      <Feed>
         {[
-          ...f.servers.map((sv) => <ListItem key={`s-${sv.name}`} title={`${sv.name}: default queue ${sv.defaultQueue ?? '?'}`} description={[sv.history && sv.history !== 'off' ? `finished jobs visible ${sv.history}` : 'no job history', sv.maxArraySize ? `arrays ≤ ${sv.maxArraySize}` : null, sv.version ? `PBS ${sv.version}` : null].filter(Boolean).join(' · ')} />),
-          ...routes.map((q) => <ListItem key={`r-${q.name}@${q.server}`} title={`${q.name}@${q.server} →`} description={q.routeTo.join(', ') || '(no destinations)'} />)
+          ...f.servers.map((sv) => <Line key={`s-${sv.name}`} title={`${sv.name}: default queue ${sv.defaultQueue ?? '?'}`} detail={[sv.history && sv.history !== 'off' ? `finished jobs visible ${sv.history}` : 'no job history', sv.maxArraySize ? `arrays ≤ ${sv.maxArraySize}` : null, sv.version ? `PBS ${sv.version}` : null].filter(Boolean).join(' · ')} />),
+          ...routes.map((q) => <Line key={`r-${q.name}@${q.server}`} title={`${q.name}@${q.server} →`} detail={q.routeTo.join(', ') || '(no destinations)'} />)
         ]}
-      </List>
+      </Feed>
       <Table
         label="Queue limits"
         columns={[
-          { key: 'queue', label: 'Queue', width: 'sm' },
-          { key: 'wall', label: 'Walltime' },
+          { key: 'queue', label: 'Queue', minWidth: 'xs' },
+          { key: 'wall', label: 'Walltime', minWidth: 'xs' },
           { key: 'gpu', label: 'GPUs', width: 'xs' },
           { key: 'cpu', label: 'CPUs', width: 'xs', hideBelow: 'md' },
-          { key: 'run', label: 'Run/user', width: 'xs' },
-          { key: 'queued', label: 'Queued/user', width: 'xs', hideBelow: 'sm' },
+          { key: 'run', label: 'Run/user', width: 'sm', hideBelow: 'sm' },
+          { key: 'queued', label: 'Queued/user', width: 'sm', hideBelow: 'md' },
           { key: 'notes', label: 'Notes', hideBelow: 'md' }
         ]}
         rows={exec.map((q) => ({
@@ -359,10 +359,10 @@ function FactsTab({ s, profile }: { s: PanelState; profile: Profile }) {
       <Table
         label="Node shapes"
         columns={[
-          { key: 'pool', label: 'Pool' },
+          { key: 'pool', label: 'Pool', width: 'sm' },
           { key: 'nodes', label: 'Nodes', width: 'xs' },
-          { key: 'shape', label: 'Per node' },
-          { key: 'gpu', label: 'Per GPU', hideBelow: 'sm' }
+          { key: 'shape', label: 'Per node', minWidth: 'sm' },
+          { key: 'gpu', label: 'Per GPU', hideBelow: 'md' }
         ]}
         rows={f.pools.map((x) => ({
           key: `${x.pool}@${x.server}`,
@@ -379,17 +379,64 @@ function FactsTab({ s, profile }: { s: PanelState; profile: Profile }) {
         <Table
           label="Reservations"
           columns={[
-            { key: 'name', label: 'Reservation' },
-            { key: 'when', label: 'When' },
-            { key: 'nodes', label: 'Nodes', width: 'xs' }
+            { key: 'name', label: 'Reservation', minWidth: 'xs' },
+            { key: 'when', label: 'When', minWidth: 'sm' },
+            { key: 'nodes', label: 'Nodes', width: 'xs', hideBelow: 'sm' }
           ]}
           rows={f.reservations.map((r) => ({ key: r.id, cells: { name: `${r.name ?? r.id}${r.mine ? ' (yours)' : ''}`, when: `${fmtTime(r.start, zone)} → ${fmtTime(r.end, zone)}`, nodes: r.nodes } }))}
           maxHeight="sm"
         />
       ) : null}
-      <Table label="Changes in the last 7 days" columns={[{ key: 'at', label: 'When', width: 'sm' }, { key: 'text', label: 'Change' }]} rows={recent} emptyText="No rule changes in the last 7 days" maxHeight="md" />
+      <Heading level={3}>Changes in the last 7 days</Heading>
+      <Feed empty="No rule changes in the last 7 days" scroll>
+        {recent.map((x) => <Line key={x.key} title={x.text} at={x.at} />)}
+      </Feed>
     </Stack>
   )
+}
+
+/**
+ * Lines of text that wrap instead of being cut off (a table cell or list row truncates, which in
+ * a narrow sidebar hides most of an event). `scroll` caps a long feed at a fixed height.
+ */
+function Feed({ empty, scroll, children }: { empty?: string; scroll?: boolean; children: unknown[] }) {
+  if (!children.length) return empty ? <Text muted size="sm">{empty}</Text> : null
+  return (
+    <Box border radius="md" padding="sm" gap="sm" {...(scroll ? { maxHeight: 360, scroll: 'y' as const } : {})}>
+      {children as never}
+    </Box>
+  )
+}
+
+/** `clip` keeps the detail to one line (the whole of it is in `opbs events` and the dashboard). */
+function Line({ title, detail, at, clip }: { title: string; detail?: string; at?: number; clip?: boolean }) {
+  return (
+    <Stack gap="none">
+      <Text size="sm">{title}</Text>
+      {detail ? (
+        <Text muted size="xs" truncate={clip}>
+          {detail}
+        </Text>
+      ) : null}
+      {at !== undefined ? (
+        <Text muted size="xs">
+          <RelativeTime at={at} format="short" />
+        </Text>
+      ) : null}
+    </Stack>
+  )
+}
+
+/**
+ * An event's first sentence (job, outcome, queue) as the headline and the rest (subjobs, the PBS
+ * comment) as detail, without the `opbs job` / `opbs log` hints written for agents.
+ */
+function eventParts(text: string): { title: string; detail?: string } {
+  const t = text.replace(/^\[opbs\] /, '').replace(/\s*Details: opbs job .*$/s, '').trim()
+  const i = t.search(/\.\s/)
+  if (i < 0) return { title: t }
+  const detail = t.slice(i + 1).trim()
+  return { title: t.slice(0, i + 1), ...(detail ? { detail } : {}) }
 }
 
 function EventsTab({ s }: { s: PanelState }) {
@@ -399,10 +446,10 @@ function EventsTab({ s }: { s: PanelState }) {
       <Table
         label="Watches"
         columns={[
-          { key: 'job', label: 'Job' },
-          { key: 'profile', label: 'Profile', width: 'sm' },
+          { key: 'job', label: 'Job', minWidth: 'sm' },
+          { key: 'profile', label: 'Profile', width: 'sm', hideBelow: 'sm' },
           { key: 'last', label: 'Last', width: 'xs' },
-          { key: 'to', label: 'Delivers to', hideBelow: 'sm' }
+          { key: 'to', label: 'Delivers to', hideBelow: 'md' }
         ]}
         rows={s.watches.map((w) => ({
           key: `${w.profile}/${w.jobId}`,
@@ -416,16 +463,12 @@ function EventsTab({ s }: { s: PanelState }) {
       />
       {s.pendingPushes ? <Text muted size="sm">{s.pendingPushes} event(s) waiting for a busy agent to finish its turn.</Text> : null}
       <Heading level={3}>Recent events</Heading>
-      <Table
-        label="Events"
-        columns={[
-          { key: 'at', label: 'When', width: 'sm' },
-          { key: 'text', label: 'Event' }
-        ]}
-        rows={s.events.map((e) => ({ key: e.id, cells: { at: { type: 'relative', at: e.at, format: 'short' }, text: e.text.replace(/^\[opbs\] /, '') } }))}
-        emptyText="No job events in the last 3 days"
-        maxHeight="lg"
-      />
+      <Feed empty="No job events in the last 3 days" scroll>
+        {s.events.map((e) => {
+          const { title, detail } = eventParts(e.text)
+          return <Line key={e.id} title={title} detail={detail} at={e.at} clip />
+        })}
+      </Feed>
     </Stack>
   )
 }
@@ -922,6 +965,36 @@ function Feedback({ p }: { p: PanelState['profiles'][number] | undefined }) {
   )
 }
 
+const VIEWS = [
+  { value: 'jobs', label: 'Jobs', icon: 'activity' },
+  { value: 'cluster', label: 'Cluster', icon: 'gauge' },
+  { value: 'facts', label: 'Facts', icon: 'book' },
+  { value: 'events', label: 'Events', icon: 'bell' },
+  { value: 'profiles', label: 'Profiles', icon: 'settings' }
+] as const
+
+/**
+ * The views, as buttons that wrap onto a second line in a narrow sidebar (Orca's Tabs keep one
+ * line and cut off the rest). Everything but Profiles needs a profile.
+ */
+function Nav({ current, hasProfile }: { current: string; hasProfile: boolean }) {
+  return (
+    <Row gap="xs" wrap>
+      {VIEWS.map((v) => (
+        <Button
+          size="xs"
+          icon={v.icon}
+          variant={v.value === current ? 'solid' : 'ghost'}
+          disabled={v.value !== 'profiles' && !hasProfile}
+          onPress={() => (set(tab, v.value), set(notice, null))}
+        >
+          {v.label}
+        </Button>
+      ))}
+    </Row>
+  )
+}
+
 export default function Panel() {
   const s = read(state)
   const err = read(error)
@@ -929,11 +1002,13 @@ export default function Panel() {
   if (!s) return err ? <Callout tone="danger" title="OpenPBS worker unavailable">{err}</Callout> : <Spinner label="Loading" />
   const p = currentProfile(s)
   const snap = p ? (s.snapshots[p.name] ?? null) : null
+  const hasProfiles = s.profiles.length > 0
+  const view = hasProfiles ? read(tab) : 'profiles'
   return (
     <Stack gap="md">
-      <Row justify="between" align="center">
+      <Row justify="between" align="center" gap="xs" wrap>
         {s.profiles.length > 1 ? (
-          <Select label="Profile" labelHidden value={p?.name ?? ''} options={s.profiles.map((x) => ({ value: x.name, label: `${x.name} (${x.host})` }))} onChange={(v) => (set(profileSel, v), set(selectedJob, null), set(log, null))} />
+          <Select label="Profile" labelHidden value={p?.name ?? ''} options={s.profiles.map((x) => ({ value: x.name, label: x.name }))} onChange={(v) => (set(profileSel, v), set(selectedJob, null), set(log, null))} />
         ) : (
           <Heading level={2}>{p ? p.name : 'OpenPBS'}</Heading>
         )}
@@ -943,38 +1018,13 @@ export default function Panel() {
           {p ? <IconButton icon="refresh" label="Refresh now" disabled={!!b} onPress={() => void act('Refreshing…', () => plugin.request('refresh', { name: p.name }))} /> : null}
         </Row>
       </Row>
-      <Tabs label="OpenPBS" value={s.profiles.length ? read(tab) : 'profiles'} onChange={(v) => (set(tab, v), set(notice, null))}>
-        <Tab value="jobs" label="Jobs" icon="activity" disabled={!p}>
-          <Stack gap="md">
-            <Feedback p={p} />
-            {p ? <JobsTab snap={snap} profile={p.name} /> : null}
-          </Stack>
-        </Tab>
-        <Tab value="cluster" label="Cluster" icon="gauge" disabled={!p}>
-          <Stack gap="md">
-            <Feedback p={p} />
-            <ClusterTab snap={snap} />
-          </Stack>
-        </Tab>
-        <Tab value="facts" label="Facts" icon="book" disabled={!p}>
-          <Stack gap="md">
-            <Feedback p={p} />
-            {p ? <FactsTab s={s} profile={p} /> : null}
-          </Stack>
-        </Tab>
-        <Tab value="events" label="Events" icon="bell" disabled={!p}>
-          <Stack gap="md">
-            <Feedback p={p} />
-            <EventsTab s={s} />
-          </Stack>
-        </Tab>
-        <Tab value="profiles" label="Profiles" icon="settings">
-          <Stack gap="md">
-            <Feedback p={p} />
-            <ProfilesTab s={s} />
-          </Stack>
-        </Tab>
-      </Tabs>
+      <Nav current={view} hasProfile={!!p} />
+      <Feedback p={p} />
+      {view === 'jobs' && p ? <JobsTab snap={snap} profile={p.name} /> : null}
+      {view === 'cluster' && p ? <ClusterTab snap={snap} /> : null}
+      {view === 'facts' && p ? <FactsTab s={s} profile={p} /> : null}
+      {view === 'events' && p ? <EventsTab s={s} /> : null}
+      {view === 'profiles' || !p ? <ProfilesTab s={s} /> : null}
     </Stack>
   )
 }

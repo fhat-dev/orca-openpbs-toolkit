@@ -136,7 +136,7 @@ test('the profile list shows each profile; adding another suggests hosts already
     }
   })
   const view = await mount(panel, { host })
-  await view.select({ label: 'OpenPBS' }, 'profiles')
+  await view.press({ text: 'Profiles' })
   assert.ok(view.find({ text: /alice@login\.hpc\.example\.org/ }), view.summary().join('\n'))
   assert.ok(view.find({ text: /PBS pbs101, pbs102 · Europe\/Berlin/ }), 'discovered facts shown')
   await view.press({ text: 'Add profile' })
@@ -165,7 +165,7 @@ test('editing a profile can rename it: rename first, then save under the new nam
     }
   })
   const view = await mount(panel, { host })
-  await view.select({ label: 'OpenPBS' }, 'profiles')
+  await view.press({ text: 'Profiles' })
   await view.press({ text: 'Edit' })
   await view.type({ label: 'Name' }, 'hpc-main', { replace: true })
   await view.press({ text: 'Save' })
@@ -198,7 +198,7 @@ test('work folders: listed with space on the card, added, made default, removed,
     }
   })
   const view = await mount(panel, { host })
-  await view.select({ label: 'OpenPBS' }, 'profiles')
+  await view.press({ text: 'Profiles' })
   const tree = JSON.stringify(view.tree())
   assert.ok(tree.includes('"icon":"star","title":"scratch (default)","description":"/scratch/alice · 2T/10T"'), tree.slice(0, 3000))
   assert.ok(tree.includes('"icon":"folder","title":"home","description":"/home/alice"'), 'home resolved through discovery; no figures yet')
@@ -291,7 +291,7 @@ test('facts tab: limits and node shapes, rule changes with an Acknowledge button
     }
   })
   const view = await mount(panel, { host })
-  await view.select({ label: 'OpenPBS' }, 'facts')
+  await view.press({ text: 'Facts' })
   const summary = view.summary().join('\n')
   assert.match(summary, /Cluster rules changed \(1\)/, summary)
   assert.ok(view.find({ text: /≤ 02:00:00/ }), 'walltime range of gdev')
@@ -318,11 +318,35 @@ test('profiles tab: the agent skill card installs for the agents used here', asy
     }
   })
   const view = await mount(panel, { host })
-  await view.select({ label: 'OpenPBS' }, 'profiles')
+  await view.press({ text: 'Profiles' })
   assert.ok(view.find({ text: /not used on this machine/ }), 'Codex is not offered where it is not used')
   await view.press({ text: 'Install for Claude Code' })
   assert.ok(view.find({ text: /Installed for Claude Code/ }), view.summary().join('\n'))
   assert.ok(!view.find({ text: 'Install for Claude Code' }), 'nothing left to install')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('events: a headline that wraps, the PBS comment as detail, no agent command hints; the views wrap as buttons', async () => {
+  const s = sampleState()
+  s.events = [
+    {
+      id: 'e1',
+      at: now - 60_000,
+      profile: 'hpc',
+      jobId: '101.pbs101',
+      kind: 'finished',
+      state: 'F',
+      text: '[opbs] 101.pbs101 (train-101) on hpc finished: exit 0 (success) after 0:10:00 in aiq1. PBS comment: "Job run at Wed". Details: opbs job 101.pbs101 --profile hpc; output: opbs log 101.pbs101 --profile hpc'
+    } as PanelState['events'][number]
+  ]
+  const view = await mount(panel, { host: mockHost({ requests: { 'state.get': () => s } }) })
+  await view.press({ text: 'Events' })
+  assert.ok(view.find({ text: '101.pbs101 (train-101) on hpc finished: exit 0 (success) after 0:10:00 in aiq1.' }), view.summary().join('\n'))
+  assert.ok(view.find({ text: 'PBS comment: "Job run at Wed".' }))
+  assert.ok(!view.find({ text: /opbs log/ }), 'agent hints are left out')
+  await view.press({ text: 'Jobs' })
+  assert.ok(view.find({ text: /train-101/ }), 'back on the jobs view')
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
