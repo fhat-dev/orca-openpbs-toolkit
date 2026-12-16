@@ -81,10 +81,12 @@ if (what === 'chat') {
       { name: 'dashboard-jobs', press: 'All', height: 470 },
       { name: 'dashboard-cluster', press: 'Cluster', height: 760 }
     ]
+    // Orca passes a theme to editor frames as --orca-* tokens; this is Solarized dark, as in the chat.
+    const theme = ':root{--orca-background:#002b36;--orca-foreground:#eee8d5;--orca-card:#073642;--orca-muted:#073642;--orca-muted-foreground:#839496;--orca-accent:#0e4a57;--orca-border:#0e4a57;--orca-input:#0e4a57;--orca-ring:#2aa198;--orca-primary:#2aa198;--orca-primary-foreground:#002b36;--orca-destructive:#dc322f}'
     for (const shot of shots) {
       const html = join(dir, `${shot.name}.html`)
       const press = `setTimeout(() => [...document.querySelectorAll('button,[role=tab]')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(shot.press)}))?.click(), 800)`
-      writeFileSync(html, `<!doctype html><html class="dark"><head><meta charset="utf-8"></head><body><script type="module" src="page.js"></script><script>${press}</script></body></html>`)
+      writeFileSync(html, `<!doctype html><html class="dark"><head><meta charset="utf-8"><style>${theme}</style></head><body><script type="module" src="page.js"></script><script>${press}</script></body></html>`)
       execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2', `--window-size=1280,${shot.height}`, '--virtual-time-budget=4000', '--allow-file-access-from-files', `--screenshot=${join(out, `${shot.name}.png`)}`, `file://${html}`], { stdio: 'ignore' })
     }
     copyFileSync(join(out, 'dashboard-jobs.png'), join(root, 'images/dashboard.png'))
