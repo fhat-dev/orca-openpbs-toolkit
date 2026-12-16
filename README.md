@@ -48,9 +48,10 @@ Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents wor
   `opbs skill install`. Installed copies follow plugin updates; a copy you edit, or another
   skill of that name, is never overwritten.
 - **Job events instead of polling** — `opbs submit`/`opbs watch` register the calling agent;
-  when the job starts, nears its walltime or finishes, the plugin types a one-line event into
-  that agent's Orca terminal (only while it is idle) and shows a desktop notification.
-  `opbs wait` blocks without its own SSH traffic.
+  when the job starts, nears its walltime or finishes, the plugin posts a one-line event as a
+  chat message to an agent in Orca's chat view, and shows a desktop notification. Nothing is
+  typed into terminals: an agent in a terminal runs `opbs wait <id>` in the background, which
+  ends when the job does, without SSH traffic of its own.
 - **Live job output** — `opbs submit` adds a `tee` preamble so `opbs log <id> -f` shows output
   while the job runs (PBS itself only copies `.OU` back at the end).
 
@@ -68,9 +69,31 @@ orca plugin dev load . --json   # prints the access it asks for and an --approve
 ```
 
 The plugin runs code (`trusted-worker`), so Orca asks you to approve it and the access it
-requests: storage, secrets, settings, notifications, typing into terminals (for job
-events), reading agent status and workspaces, and a hook on agent launch.
+requests: storage, secrets, settings, notifications, reading and opening workspaces (the
+dashboard), and a hook on agent launch (it tells agents where the `opbs` CLI is).
 
+**Outside what Orca asks you to approve:** the plugin API has no call that posts to an agent
+in Orca's chat view, or that says whether an Orca session is a chat or a terminal agent. The
+worker runs Orca's own CLI for both, always on this machine (`--environment local`):
+`orca agent show --id orca_session_id:<id>` when an agent registers a watch (is it in the chat
+view?), and `orca agent send --id orca_session_id:<id> --text <event>`
+to post an event to a chat-view agent. It uses only the session id the agent's
+`opbs submit`/`opbs watch` recorded, and sends nothing but job events. The CLI is found through
+`ORCA_CLI_BIN_DIR` or Orca's install folder; `opbs doctor` says whether it works.
+
+Events sent to agents carry only ids, states and numbers: job names and PBS comments come from
+the cluster and could read as instructions, so they stay in `opbs job` and the desktop
+notification. A message whose delivery is uncertain (the CLI timed out, or answered with
+anything but a clear accept or refusal) is not sent again: a missed event is preferred to a
+duplicate. A refused one is retried with a growing wait (up to five tries within 24 hours).
+Orca queues each message behind the agent's turn. A session Orca cannot place yet is asked
+about again with a growing wait (up to 10 minutes); one that turns out to be a terminal agent
+gets no messages (`orca agent send` refuses terminal agents, and nothing is typed into
+terminals).
+
+Turning off *Send job events to the submitting agent* in the plugin's settings stops chat
+messages, events already queued included; a watch made with `opbs watch --push` is the
+exception, as an explicit request.
 Then open the **OpenPBS** panel in the right sidebar → **Profiles** → **Add profile**.
 
 ## The `opbs` CLI

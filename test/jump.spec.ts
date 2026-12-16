@@ -98,8 +98,6 @@ const tk = new Toolkit({
   notify: () => {},
   statusBar: () => {},
   changed: () => {},
-  sendToTerminal: async () => true,
-  agentInfo: async () => ({ state: 'done' as const }),
   log: () => {}
 })
 await tk.start()

@@ -11,7 +11,7 @@ running, no profile, password locked) · **1** the operation failed (message on 
 
 | Command | What it does |
 | --- | --- |
-| `opbs doctor` | Plugin, each profile's connection, last snapshot, whether this shell is an Orca agent terminal. Start here. |
+| `opbs doctor` | Plugin, each profile's connection, last snapshot, and how job events reach this agent (chat message, or `opbs wait`). Start here. |
 | `opbs profile list [--json]` | Profiles: host, user, login method, status. (Add/change profiles in the Orca panel; only on the user's request.) |
 | `opbs refresh [--cluster] [--account]` | Collect now instead of waiting for the next poll. `--cluster` includes queues/nodes (and facts), `--account` allocation and quota. |
 
@@ -71,13 +71,21 @@ watch is removed. Exit 1 if any failed (already finished, unknown id, not yours)
 ## Waiting and events
 
 **`opbs watch <id> [--no-push] [--note TEXT]`** — adopt a job: events (started, held,
-walltime warning, finished, array progress) are typed into this agent's Orca terminal
-when it is idle, plus a desktop notification. `opbs unwatch <id>`, `opbs watches`.
+walltime warning, finished, array progress) are posted as a chat message to an agent in
+Orca's chat view, plus a desktop notification. Nothing is typed into terminals: agents in a
+terminal use `opbs wait`. `opbs unwatch <id>`, `opbs watches`.
 
-**`opbs wait <id> [--timeout 4h] [--json]`** — blocks until the job ends; reads the
+**`opbs wait <id> [--timeout 4h] [--json]`** — how an agent in a terminal learns a job ended:
+run it in the background. Blocks until the job ends; reads the
 plugin's state (no SSH of its own). Prints state changes on stderr, the final job detail on
-stdout. Exit **0** exit status 0 · **1** non-zero exit · **2** timeout (job still going) ·
-**3** vanished from PBS with no recorded outcome · **4** not found · **5** setup problem.
+stdout. Exit **0** exit status 0 · **1** non-zero or unknown exit status · **2** this wait's
+timeout passed (the job may still be running: wait again) · **3** vanished from PBS with no
+recorded outcome · **4** no such job · **5** setup problem (plugin not running, cannot watch).
+A recorded outcome is matched by job id and time (since the job's watch was made, else the
+last 7 days); PBS reuses job ids only after a long time.
+An outcome already recorded (the job ended while no wait ran, even if PBS has forgotten it)
+is reported at once, without the plugin. For a job that was watched or seen, "not found" is
+left to the plugin, which may still be recovering the exit status from the live log.
 After a laptop sleep it allows up to 3 minutes for a fresh poll before honouring an
 expired timeout.
 

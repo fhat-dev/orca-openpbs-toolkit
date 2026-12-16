@@ -29,49 +29,6 @@ test('H4: typed text cannot expand, chain, redirect or quote in a shell', () => 
   assert.match(sh.stderr, /command not found|syntax error/)
 })
 
-test('H4: events are typed only into a finished turn of the same agent session', async () => {
-  const typed: string[] = []
-  let agent: { state: 'working' | 'blocked' | 'waiting' | 'done'; sessionId?: string } | null = { state: 'blocked', sessionId: 's1' }
-  const tk = new Toolkit({
-    getPassword: async () => null,
-    setPassword: async () => {},
-    deletePassword: async () => {},
-    getLocks: async () => [],
-    setLocks: async () => {},
-    settings: async () => ({}),
-    notify: () => {},
-    statusBar: () => {},
-    changed: () => {},
-    sendToTerminal: async (_t, text) => (typed.push(text), true),
-    agentInfo: async () => agent,
-    log: () => {}
-  })
-  const queue = (sessionId?: string) => ((tk as unknown as { pending: unknown[] }).pending.push({ terminalId: 't1', sessionId, text: '[opbs] job done', queuedAt: Date.now() }))
-  queue('s1')
-  await tk.flushPushes()
-  assert.deepEqual(typed, [], 'blocked = waiting for a person (maybe a permission prompt): never typed')
-  agent = { state: 'waiting', sessionId: 's1' }
-  await tk.flushPushes()
-  assert.deepEqual(typed, [], 'waiting: never typed')
-  agent = { state: 'done', sessionId: 's2' }
-  await tk.flushPushes()
-  assert.deepEqual(typed, [], 'another session now runs in that terminal: dropped')
-  queue('s2')
-  await tk.flushPushes()
-  assert.deepEqual(typed, ['PBS job event: job done'])
-  queue('s2')
-  await tk.flushPushes()
-  assert.equal(typed.length, 1, 'not typed again right after a delivery')
-  tk.onAgentStatus({ terminalId: 't1', sessionId: 's2', state: 'done' })
-  await tk.flushPushes()
-  assert.equal(typed.length, 2, 'after Orca reports the next turn end, it goes')
-  agent = null
-  queue('s2')
-  tk.onAgentStatus({ terminalId: 't1', state: 'done' })
-  await tk.flushPushes()
-  assert.equal(typed.length, 2, 'no agent in the terminal: dropped, never typed into a shell')
-})
-
 const H = 'login.hpc.example.org'
 
 test('H5: values that reach a remote shell are validated', () => {

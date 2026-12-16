@@ -17,13 +17,13 @@ import { folderAllowed, folderFor, resolveIn, scratchFor, suggestedFolders } fro
 import { ensureDir, paths, readJson, writeJsonAtomic } from '../core/paths.ts'
 import { existsSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { describeExit } from '../core/pbs/units.ts'
-import { addWatch, detectEvents, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, saveWatches } from '../core/events.ts'
+import { addWatch, agentEventText, detectEvents, recoveredText, type Recovered, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, sameJob, saveWatches } from '../core/events.ts'
 import { pruneHistory, readLatest, readSummary, recordHistory, writeLatest, type HistoryMode } from '../core/store.ts'
 import { RpcError, startBroker, type Handler } from '../core/broker.ts'
 import { isFinished } from '../core/pbs/parse.ts'
 import { ackFacts, advise, factsFiles, loadFacts, readChanges, renderAdvice, requestFromScript, unackedChanges, updateFacts, type Advice, type AdviseRequest } from '../core/facts.ts'
 import type { ClusterFacts, FactChange, FactChangeSet } from '../core/types.ts'
+import type { ChatSendResult, SessionInfo } from './chat.ts'
 import { SkillError, chooseTargets, installSkill, skillStatus, skillTargets, type SkillStatus } from '../core/skill.ts'
 
 export interface ToolkitSettings {
@@ -53,8 +53,6 @@ export const DEFAULT_SETTINGS: ToolkitSettings = {
   notifyFactChanges: true
 }
 
-export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
-
 export interface SubmitRequest {
   profile?: string
   /** Script text from the local machine, or `remotePath` of a script already on the cluster. */
@@ -70,7 +68,7 @@ export interface SubmitRequest {
   /** Insert the live-log tee preamble (default true). */
   tee?: boolean
   /** Watch the job for the caller; false to skip. */
-  watch?: false | Partial<Pick<Watch, 'terminalId' | 'sessionId' | 'push' | 'cwd' | 'note'>>
+  watch?: false | (Partial<Pick<Watch, 'terminalId' | 'sessionId' | 'push' | 'cwd' | 'note'>> & { chat?: boolean })
 }
 
 export interface SubmitResult {
@@ -86,7 +84,7 @@ export interface SubmitResult {
   project: string | null
   tee: { injected: boolean; reason?: string; warning?: string }
   liveLog: string | null
-  watch: Watch | null
+  watch: (Watch & { delivery?: string }) | null
 }
 
 export interface HostAdapter {
@@ -100,27 +98,87 @@ export interface HostAdapter {
   notify(title: string, body: string): void
   statusBar(text: string, tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger', tooltip: string): void
   changed(profile: string | null): void
-  /** Type one line into a terminal and press Enter. */
-  sendToTerminal(terminalId: string, text: string): Promise<boolean>
-  /** The agent in that terminal right now (asked fresh), or null when there is none. */
-  agentInfo(terminalId: string): Promise<{ state: AgentState; sessionId?: string | null } | null>
+  /**
+   * Post one message to an agent in Orca's chat view, by its Orca session id. Orca queues it
+   * behind the agent's current turn. Absent when this host cannot reach chats.
+   */
+  sendToChat?(sessionId: string, text: string): Promise<ChatSendResult>
+  /** What Orca says an Orca session is (chat or terminal agent, its pane). Null: could not ask. */
+  describeSession?(sessionId: string): Promise<SessionInfo | null>
+  /** Whether chat delivery can work here, and why not; for `opbs doctor` and watch replies. */
+  chatStatus?(): { ok: boolean; message: string; /** A send has gone through, so the running Orca (not only its CLI) supports it. */ verified?: boolean; /** A check of the launcher is still running; `ok` is the previous result. */ checking?: boolean }
   log(message: string): void
 }
 
+/**
+ * A job event queued for an agent in Orca's chat view. Agents in terminals are not sent events
+ * (nothing is typed into terminals); they run `opbs wait` in the background instead.
+ */
 interface Pending {
-  terminalId: string
-  /** The agent session that asked; delivery requires the terminal to still run it. */
-  sessionId?: string
+  /**
+   * `chat`: posted with `orca agent send`. `unresolved`: known only by its Orca session, and
+   * Orca could not yet say whether it is a chat; asked again (with a backoff) until it answers
+   * or the event expires.
+   */
+  route: 'chat' | 'unresolved'
+  /** The asking agent's Orca session id (`ORCA_AGENT_SESSION_ID`): what `orca agent send/show` take. */
+  sessionId: string
+  /** Asked for explicitly (`opbs watch --push`): delivered even with agent delivery off in settings. */
+  forced?: boolean
   text: string
   queuedAt: number
   attempts?: number
+  /** After a failed attempt: not tried again before this time (backoff). */
+  nextAt?: number
+  /** A "waiting for ..." line was logged for it already. */
+  noted?: boolean
+}
+
+interface FlushLock {
+  current: Promise<void> | null
+  again: boolean
+}
+
+/** How long a queued event is kept, and how many failed attempts it gets. */
+const PENDING_TTL_MS = 24 * 3600_000
+const MAX_ATTEMPTS = 5
+/** Queued events are retried this often, so recovery does not wait for a new PBS event. */
+const RETRY_MS = 60_000
+/** Most `orca agent show` processes running at once, across registrations and route lookups. */
+const MAX_SHOWS = 3
+/** How long a registration (an agent waiting on `opbs watch`/`submit`) waits for Orca's answer. */
+const REGISTER_LOOKUP_MS = 15_000
+
+/**
+ * A queued event read from disk, or null when it is not a chat event this worker can send.
+ * Events an older worker queued for a terminal are not typed any more and are dropped.
+ */
+function validPending(x: unknown): Pending | null {
+  if (!x || typeof x !== 'object') return null
+  const i = x as Record<string, unknown>
+  if (typeof i.text !== 'string' || !i.text || typeof i.queuedAt !== 'number' || !Number.isFinite(i.queuedAt)) return null
+  if (!(i.route === 'chat' || i.route === 'unresolved') || typeof i.sessionId !== 'string' || !i.sessionId) return null
+  if (!(i.attempts === undefined || typeof i.attempts === 'number') || !(i.nextAt === undefined || typeof i.nextAt === 'number')) return null
+  return { route: i.route, sessionId: i.sessionId, text: i.text, queuedAt: i.queuedAt, ...(i.forced === true ? { forced: true } : {}), ...(typeof i.attempts === 'number' ? { attempts: i.attempts } : {}), ...(typeof i.nextAt === 'number' ? { nextAt: i.nextAt } : {}) }
+}
+
+/** Longest batch of event lines in one message; one longer event is cut by typedLine. */
+const BATCH_CHARS = 1400
+
+/** The first run of whole events that fits one message, and that message's text. */
+export function packEvents<T extends { text: string }>(items: T[]): { items: T[]; text: string } {
+  if (!items.length) return { items: [], text: '' }
+  const strip = (t: string) => t.replace(/^\[opbs\]\s*/, '')
+  let n = 1
+  let len = strip(items[0]!.text).length
+  while (n < items.length && len + 3 + strip(items[n]!.text).length <= BATCH_CHARS) len += 3 + strip(items[n++]!.text).length
+  const batch = items.slice(0, n)
+  return { items: batch, text: n === 1 ? batch[0]!.text : `${n} events: ${batch.map((i) => strip(i.text)).join(' | ')}` }
 }
 
 /**
- * What may be typed into a terminal. The text carries cluster-derived parts (job names, PBS
- * comments), and the terminal might be a shell by the time it arrives: keep only characters
- * that cannot expand, chain, redirect, quote or start a new line, and start with plain words
- * (not `[opbs]`, which a shell could glob into a command name).
+ * The text of a chat message: one line of plain characters (nothing that could read as markup,
+ * a command or a new line), starting with plain words.
  */
 export function typedLine(text: string): string {
   const body = text
@@ -167,9 +225,15 @@ export class Toolkit {
   private lastCluster = new Map<string, number>()
   private lastAccount = new Map<string, number>()
   private pending: Pending[] = []
-  private sessionTerminals = new Map<string, string>()
-  /** When we last typed into a terminal, and whether Orca has since reported a turn end. */
-  private lastSent = new Map<string, { at: number; turnEnded: boolean }>()
+  /** Per Orca session: when Orca may be asked again what it is, after an answer that settled nothing. */
+  private lookAfter = new Map<string, { at: number; wait: number }>()
+  private showsRunning = 0
+  /** Waiting `orca agent show` calls, oldest first; registrations (an agent waits on them) go before background lookups. */
+  private fgWaiters: (() => void)[] = []
+  /** How long a registration waits for Orca's answer (REGISTER_LOOKUP_MS; tests shorten it). */
+  registerLookupMs = REGISTER_LOOKUP_MS
+  private bgWaiters: (() => void)[] = []
+  private retryTimer: ReturnType<typeof setInterval> | null = null
   private settingsCache: ToolkitSettings = DEFAULT_SETTINGS
   /** The plugin's skills/openpbs folder, set by the Orca entry point. */
   skillBundle: string | null = null
@@ -199,8 +263,16 @@ export class Toolkit {
     const b = await startBroker(this.brokerHandlers(), (m) => this.host.log(m))
     this.brokerStop = b.stop
     this.brokerPort = b.info.port
-    // Events still waiting for a busy agent when the worker last stopped.
-    this.pending = readJson<Pending[]>(paths.pending(), []).filter((i) => Date.now() - i.queuedAt < 24 * 3600_000)
+    // Chat events not yet delivered when the worker last stopped. Entries an older worker queued
+    // for terminals (no longer typed) or cannot read are dropped.
+    const saved = readJson<unknown>(paths.pending(), [])
+    const valid = (Array.isArray(saved) ? saved : []).map(validPending).filter((i): i is Pending => !!i)
+    if (Array.isArray(saved) && valid.length !== saved.length) this.host.log(`push: dropped ${saved.length - valid.length} queued event(s) that were for terminals or unreadable`)
+    this.pending = valid.filter((i) => Date.now() - i.queuedAt < PENDING_TTL_MS)
+    // An older worker could leave one session's events on different routes: find it again.
+    for (const id of new Set(this.pending.map((i) => i.sessionId))) {
+      if (new Set(this.pending.filter((i) => i.sessionId === id).map((i) => i.route)).size > 1) this.setSessionRoute(id, 'unresolved')
+    }
     for (const p of loadProfiles().profiles) this.schedule(p.name, 2_000)
     this.updateStatusBar()
     // Sleep detector: timers do not advance while a laptop sleeps, so a 15 s heartbeat that
@@ -212,6 +284,9 @@ export class Toolkit {
       this.lastBeat = now
       if (gap > 75_000) this.onWake(gap)
     }, 15_000)
+    this.retryTimer = setInterval(() => {
+      if (this.pending.length) void this.flushPushes()
+    }, RETRY_MS)
     if (this.pending.length) void this.flushPushes()
   }
 
@@ -228,6 +303,7 @@ export class Toolkit {
   stop(): void {
     this.stopped = true
     if (this.heartbeat) clearInterval(this.heartbeat)
+    if (this.retryTimer) clearInterval(this.retryTimer)
     for (const t of this.timers.values()) clearTimeout(t)
     this.timers.clear()
     this.pool.closeAll()
@@ -236,6 +312,7 @@ export class Toolkit {
 
   async reloadSettings(): Promise<ToolkitSettings> {
     this.settingsCache = { ...DEFAULT_SETTINGS, ...(await this.host.settings()) }
+    this.prune() // agent delivery turned off: unforced queued events go now
     return this.settingsCache
   }
 
@@ -339,6 +416,13 @@ export class Toolkit {
     const w = loadWatches()
     let moved = 0
     for (const x of w.watches) if (x.profile === from) (x.profile = to), moved++
+    // Watch counters (warned, progress, missed polls) move with their watches.
+    for (const k of Object.keys(w.marks ?? {})) {
+      if (!k.startsWith(`${from}/`)) continue
+      w.marks![`${to}/${k.slice(from.length + 1)}`] = w.marks![k]!
+      delete w.marks![k]
+      moved++
+    }
     if (moved) saveWatches(w)
     for (const m of [this.lastCluster, this.lastAccount]) {
       const v = m.get(from)
@@ -353,6 +437,13 @@ export class Toolkit {
 
   async deleteProfile(name: string): Promise<void> {
     removeProfile(name)
+    // Its watches can never be polled again: drop them and their counters.
+    const w = loadWatches()
+    const before = w.watches.length
+    w.watches = w.watches.filter((x) => x.profile !== name)
+    const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`))
+    for (const k of marks) delete w.marks![k]
+    if (w.watches.length !== before || marks.length) saveWatches(w)
     this.pool.drop(name)
     clearTimeout(this.timers.get(name))
     this.timers.delete(name)
@@ -659,6 +750,8 @@ export class Toolkit {
 
   async submit(b: SubmitRequest): Promise<SubmitResult> {
     const p = this.profile(b.profile)
+    // Who asked, read now while it is certainly the caller (before the slow remote work).
+    const who = b.watch === false ? null : await this.resolveCaller(b.watch)
     const conn = this.pool.get(p)
     const scratch = scratchFor(p)
     let script = b.script
@@ -715,7 +808,8 @@ export class Toolkit {
     if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
       return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null }
     }
-    const watch = b.watch === false ? null : addWatch({ jobId, profile: p.name, ...(b.watch ?? {}) })
+    const added = who && b.watch !== false ? addWatch({ jobId, profile: p.name, ...who, cwd: b.watch?.cwd, note: b.watch?.note, push: typeof b.watch?.push === 'boolean' ? b.watch.push : undefined }) : null
+    const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null
     this.schedule(p.name, 10_000)
     return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch }
   }
@@ -728,8 +822,10 @@ export class Toolkit {
    * tee preamble wrote to its live log.
    */
   private async recoverVanished(p: Profile, e: JobEvent): Promise<void> {
-    const late = '(noticed late: this computer was asleep, offline or Orca was closed for longer than PBS keeps history)'
-    const next = `Output: opbs log ${e.jobId} --profile ${p.name}`
+    const set = (r: Recovered) => {
+      e.text = recoveredText(e.jobId, p.name, r, false)
+      e.agentText = recoveredText(e.jobId, p.name, r, true)
+    }
     try {
       const arr = /^(\d+)\[\]\.(.+)$/.exec(e.jobId)
       if (arr) {
@@ -739,7 +835,8 @@ export class Toolkit {
         const parts = r.stdout.split(/^@@SUB /m).slice(1)
         if (!parts.length) return
         let ok = 0
-        const failed: string[] = []
+        let failed = 0
+        const failures: { index: number; exit: number }[] = []
         let unknown = 0
         for (const part of parts) {
           const nl = part.indexOf('\n')
@@ -747,12 +844,16 @@ export class Toolkit {
           const fin = exitFromLiveLog(part.slice(nl + 1), id)
           if (!fin) unknown++
           else if (fin.status === 0) ok++
-          else failed.push(`${/\[(\d+)\]/.exec(id)?.[1] ?? id}:${fin.status}`)
+          else {
+            failed++
+            const index = /\[(\d+)\]/.exec(id)?.[1]
+            if (index) failures.push({ index: Number(index), exit: fin.status })
+          }
         }
         e.kind = 'finished'
         e.state = 'F'
-        e.exitStatus = failed.length ? 1 : unknown ? null : 0
-        e.text = `[opbs] array ${e.jobId} on ${p.name} ended, read from its subjobs' live logs because PBS no longer has the record: ${ok} ok, ${failed.length} failed${failed.length ? ` (index:exit ${failed.slice(0, 20).join(' ')})` : ''}${unknown ? `, ${unknown} without an exit line` : ''} ${late}. ${next}`
+        e.exitStatus = failed ? 1 : unknown ? null : 0
+        set({ kind: 'array', ok, failed, failures, unknown })
         return
       }
       const r = await this.tailLog(p.name, e.jobId, 400)
@@ -761,9 +862,9 @@ export class Toolkit {
         e.kind = 'finished'
         e.state = 'F'
         e.exitStatus = fin.status
-        e.text = `[opbs] ${e.jobId} on ${p.name} finished at ${fin.at} (cluster time): ${describeExit(fin.status)}, read from its live log because PBS no longer has the record ${late}. ${next}`
+        set({ kind: 'finished', exitStatus: fin.status, at: fin.at })
       } else if (r.source !== 'none') {
-        e.text = `[opbs] ${e.jobId} on ${p.name}: no longer in PBS history and its log has no exit line for its last run (killed hard, or the script replaced the toolkit's EXIT trap). ${next}`
+        set({ kind: 'no-exit-line' })
       }
     } catch (err) {
       this.host.log(`recover ${e.jobId}: ${(err as Error).message}`)
@@ -778,11 +879,20 @@ export class Toolkit {
     }
   }
 
+  /** Take delivered or abandoned items off the queue and write it at once. */
+  private settle(items: Iterable<Pending>): void {
+    const gone = new Set(items)
+    if (!gone.size) return
+    this.pending = this.pending.filter((i) => !gone.has(i))
+    this.savePending()
+  }
+
   private async handleEvents(p: Profile, prev: Snapshot | null, snap: Snapshot): Promise<void> {
     const file = loadWatches()
     const events = detectEvents(file, p.name, snap.jobs, Date.now(), { walltimeWarnFraction: this.settings.walltimeWarnPercent / 100, complete: snap.jobsComplete !== false })
-    // detectEvents rewrites a watch's id to the full job id before emitting, so they match.
-    const watchedByEvent = new Map(events.map((e) => [e.id, file.watches.find((w) => w.profile === p.name && w.jobId === e.jobId)]))
+    // Each event belongs to the exact watch that produced it (not another watch of the same id,
+    // such as a finished one for an earlier job that had this id).
+    const watchedByEvent = new Map(events.map((e) => [e.id, file.watches.find((w) => w.profile === p.name && w.createdAt === e.watchCreatedAt && sameJob(w.jobId, e.jobId))]))
     saveWatches(file)
     const unwatched = this.settings.notifyDesktop === 'all' ? detectUnwatchedFinishes(p.name, prev?.jobs, snap.jobs, file) : []
     const all = [...events, ...unwatched]
@@ -798,88 +908,306 @@ export class Toolkit {
     for (const e of wanted) {
       if (this.settings.notifyDesktop !== 'off') this.host.notify(notificationTitle(e), e.text.replace(/^\[opbs\] /, ''))
       const w = watchedByEvent.get(e.id)
-      if (!w) continue
-      const push = w.push ?? this.settings.pushToAgents
-      const terminalId = w.terminalId ?? (w.sessionId ? this.sessionTerminals.get(w.sessionId) : undefined)
-      if (push && terminalId) this.pending.push({ terminalId, sessionId: w.sessionId, text: e.text, queuedAt: Date.now() })
+      if (!w || !(w.push ?? this.settings.pushToAgents)) continue
+      const route = this.routeOf(w)
+      if (!route) {
+        // A terminal agent (or no agent): nothing is typed into terminals. The agent learns of
+        // the event through `opbs wait`; the user through the desktop notification.
+        continue
+      }
+      // A session already queued keeps its route (found at runtime).
+      const queued = this.pending.find((i) => i.sessionId === route.sessionId)
+      this.pending.push({ route: queued?.route ?? route.route, sessionId: route.sessionId, ...(w.push === true ? { forced: true } : {}), text: e.agentText ?? agentEventText(e), queuedAt: Date.now() })
     }
     this.savePending()
     void this.flushPushes()
   }
 
-  /** Orca told us an agent's state changed: remember it and deliver anything queued. */
-  onAgentStatus(e: { terminalId?: string; sessionId?: string; state: AgentState }): void {
-    if (e.terminalId && e.sessionId) this.sessionTerminals.set(e.sessionId, e.terminalId)
-    const sent = e.terminalId ? this.lastSent.get(e.terminalId) : undefined
-    if (sent && e.state === 'done') sent.turnEnded = true
-    if (e.state === 'done') void this.flushPushes()
+  /**
+   * Who is asking, recorded with a watch. An agent in Orca's chat view gets events as chat
+   * messages; an agent in a terminal (or one Orca cannot place) is told to run `opbs wait`.
+   * Orca is asked with a time limit and ahead of background lookups: the agent is waiting.
+   */
+  async resolveCaller(c: { terminalId?: unknown; sessionId?: unknown; chat?: unknown } | undefined): Promise<Partial<Pick<Watch, 'route' | 'terminalId' | 'sessionId'>>> {
+    const terminalId = typeof c?.terminalId === 'string' && c.terminalId ? c.terminalId : undefined
+    const sessionId = typeof c?.sessionId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(c.sessionId) ? c.sessionId : undefined
+    if (!sessionId) return terminalId ? { route: 'terminal', terminalId } : {}
+    const d = await this.describe(sessionId, { foreground: true })
+    if (d?.kind === 'chat') return { route: 'chat', sessionId }
+    if (d?.kind === 'terminal') return { route: 'terminal', sessionId, ...(terminalId ? { terminalId } : {}) }
+    // Orca could not say in time: trust the caller's own hints.
+    if (c?.chat === true) return { route: 'chat', sessionId }
+    if (terminalId) return { route: 'terminal', sessionId, terminalId }
+    return { sessionId }
   }
 
-  private flushing = false
-  private flushAgain = false
+  /**
+   * `orca agent show`, at most MAX_SHOWS at once. `foreground` (an agent waiting on a watch or
+   * submit) is served before queued background lookups, oldest first, and gives up after
+   * registerLookupMs; one that gives up while still queued leaves the queue without running.
+   */
+  private async describe(sessionId: string, opts: { foreground?: boolean } = {}): Promise<SessionInfo | null> {
+    if (!this.host.describeSession) return null
+    const queue = opts.foreground ? this.fgWaiters : this.bgWaiters
+    let leave: (() => void) | undefined
+    const slot = (): Promise<boolean> => {
+      if (this.showsRunning < MAX_SHOWS) {
+        this.showsRunning++
+        return Promise.resolve(true)
+      }
+      return new Promise<boolean>((resolve) => {
+        const go = () => resolve(true)
+        queue.push(go)
+        leave = () => {
+          const i = queue.indexOf(go)
+          if (i >= 0) queue.splice(i, 1)
+          resolve(false) // no effect if the slot was already handed over
+        }
+      })
+    }
+    const run = async (): Promise<SessionInfo | null> => {
+      if (!(await slot())) return null
+      try {
+        return await this.host.describeSession!(sessionId).catch(() => null)
+      } finally {
+        // Hand the slot straight to the next waiter: nothing can slip in between, and the
+        // count never exceeds MAX_SHOWS. It is released only when the CLI call has ended.
+        const next = this.fgWaiters.shift() ?? this.bgWaiters.shift()
+        if (next) next()
+        else this.showsRunning--
+      }
+    }
+    if (!opts.foreground) return run()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>((r) => {
+      timer = setTimeout(() => {
+        leave?.()
+        r(null)
+      }, this.registerLookupMs)
+    })
+    try {
+      return await Promise.race([run(), late])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   /**
-   * Type queued events into agents' terminals. Only when Orca, asked now, says the agent's turn
-   * is over (`done`): never while it works, and never while it waits for a person (`blocked`,
-   * `waiting`), where a typed Enter could answer a permission prompt. If the watch recorded
-   * the agent's session, the terminal must still run that session. Undelivered events stay on
-   * disk until delivered or expired.
+   * The route for a watch's events: `chat`, or `unresolved` for a watch known only by its Orca
+   * session (looked up at delivery). Null for a terminal agent or no agent: no event is sent.
+   */
+  private routeOf(w: Watch): { route: Pending['route']; sessionId: string } | null {
+    if (!w.sessionId || w.route === 'terminal') return null
+    if (!w.route && w.terminalId) return null // a watch from before routes, made in a terminal
+    return { route: w.route === 'chat' ? 'chat' : 'unresolved', sessionId: w.sessionId }
+  }
+
+  /** Every queued event of a session shares one route: a change moves them all. */
+  private setSessionRoute(sessionId: string, route: Pending['route']): void {
+    let changed = false
+    for (const i of this.pending) {
+      if (i.sessionId !== sessionId || i.route === route) continue
+      i.route = route
+      changed = true
+    }
+    if (changed) this.savePending()
+  }
+
+  private mayLook(sessionId: string): boolean {
+    return (this.lookAfter.get(sessionId)?.at ?? 0) <= Date.now()
+  }
+
+  /** Orca's answer settled nothing: ask again after a growing wait. */
+  private lookLater(sessionId: string): void {
+    const wait = Math.min((this.lookAfter.get(sessionId)?.wait ?? 15_000) * 2, 10 * 60_000)
+    this.lookAfter.set(sessionId, { at: Date.now() + wait, wait })
+  }
+
+  /** How a watch's events will reach the agent, in words for the CLI. */
+  deliveryNote(w: Pick<Watch, 'route' | 'terminalId' | 'sessionId' | 'push' | 'jobId'>): string {
+    const wait = `run \`opbs wait ${w.jobId}\` in the background to be told when it ends`
+    if (w.push === false) return `desktop notification only; ${wait}`
+    if (w.route === 'terminal' || (!w.route && w.terminalId)) return `desktop notification; nothing is typed into terminals, so ${wait}`
+    if (!w.sessionId) return `desktop notification (no Orca agent detected); ${wait}`
+    if (!(w.push ?? this.settings.pushToAgents)) return `desktop notification only: sending job events to agents is off in the plugin settings (\`opbs watch --push\` overrides it); ${wait}`
+    if (w.route === 'chat') {
+      const c = this.host.chatStatus?.() ?? { ok: false, message: 'this plugin host cannot post to chats' }
+      return c.ok ? 'events are posted to this chat as a message after your turn' : `desktop notification only: ${c.message}; ${wait}`
+    }
+    return `events are posted to this agent if Orca confirms it runs in the chat view; otherwise ${wait}`
+  }
+
+  /** Drop what has expired, failed too often, or may no longer be sent (setting turned off). */
+  private prune(): void {
+    const drop: Pending[] = []
+    for (const item of this.pending) {
+      if (Date.now() - item.queuedAt > PENDING_TTL_MS || (item.attempts ?? 0) >= MAX_ATTEMPTS) {
+        this.host.log(`push: gave up on an event for session ${item.sessionId} after ${item.attempts ?? 0} attempt(s)${item.noted ? ' (Orca could not say where it runs)' : ''}`)
+        drop.push(item) // the notification and `opbs events` still have it
+      } else if (!this.settings.pushToAgents && !item.forced) {
+        this.host.log(`push: sending job events to agents is off; not delivering an event for session ${item.sessionId}`)
+        drop.push(item)
+      }
+    }
+    this.settle(drop)
+  }
+
+  /**
+   * May this item be sent right now? Checked again immediately before every send: still
+   * queued, still a chat event, not expired, not out of attempts, and agent delivery still on
+   * (or asked for explicitly).
+   */
+  private sendable(item: Pending): boolean {
+    return this.pending.includes(item) && item.route === 'chat' && Date.now() - item.queuedAt <= PENDING_TTL_MS && (item.attempts ?? 0) < MAX_ATTEMPTS && (!!item.forced || this.settings.pushToAgents)
+  }
+
+  /** Not in a backoff after a failed attempt. */
+  private due(item: Pending): boolean {
+    return !item.nextAt || item.nextAt <= Date.now()
+  }
+
+  /** The items of one attempt failed: count it, and wait before the next try. */
+  private failed(items: Pending[]): void {
+    for (const i of items) {
+      i.attempts = (i.attempts ?? 0) + 1
+      i.nextAt = Date.now() + Math.min(30_000 * 2 ** (i.attempts - 1), 30 * 60_000)
+    }
+    this.savePending()
+  }
+
+  private noteOnce(item: Pending, why: string): void {
+    if (item.noted) return
+    item.noted = true
+    this.host.log(`push: holding an event for session ${item.sessionId}: ${why}`)
+    this.savePending()
+  }
+
+  /**
+   * Deliver queued events: route lookups and chat posting, each in its own lane, so a slow
+   * lookup never holds up a send. Undelivered events stay on disk until delivered or expired.
+   * Never rejects.
    */
   async flushPushes(): Promise<void> {
-    if (this.flushing) {
-      this.flushAgain = true
-      return
+    await Promise.all([this.resolvePending(), this.flushChats()])
+  }
+
+  private resolveFlush: FlushLock = { current: null, again: false }
+  private chatFlush: FlushLock = { current: null, again: false }
+
+  /**
+   * One pass of a lane at a time. A request during a pass makes it run once more, and the
+   * caller gets that same promise, so awaiting it means "delivered what could be". A pass that
+   * throws is logged; the promise never rejects (most callers do not wait for it).
+   */
+  private exclusive(lock: FlushLock, run: () => Promise<void>): Promise<void> {
+    if (lock.current) {
+      lock.again = true
+      return lock.current
     }
-    if (!this.pending.length) return
-    this.flushing = true
-    const settled = new Set<Pending>()
-    try {
-      const byTerminal = new Map<string, Pending[]>()
-      for (const item of this.pending) {
-        if (Date.now() - item.queuedAt > 24 * 3600_000 || (item.attempts ?? 0) >= 5) {
-          settled.add(item) // expired; the notification and `opbs events` still have it
-          continue
-        }
-        byTerminal.set(item.terminalId, [...(byTerminal.get(item.terminalId) ?? []), item])
+    lock.current = (async () => {
+      try {
+        do {
+          lock.again = false
+          try {
+            await run()
+          } catch (err) {
+            this.host.log(`push: delivery pass failed: ${(err as Error).message}`)
+          }
+        } while (lock.again)
+      } finally {
+        lock.current = null
       }
-      for (const [terminalId, items] of byTerminal) {
-        const recent = this.lastSent.get(terminalId)
-        if (recent && !recent.turnEnded && Date.now() - recent.at < 15_000) continue // just typed; let it start
-        let agent: Awaited<ReturnType<HostAdapter['agentInfo']>>
-        try {
-          agent = await this.host.agentInfo(terminalId)
-        } catch (err) {
-          this.host.log(`push: could not ask Orca about terminal ${terminalId}: ${(err as Error).message}`)
-          continue // keep; try again on the next trigger
+    })()
+    return lock.current
+  }
+
+  /** Run `one` over `items`, a few at a time; each call's error is its own (logged). */
+  private async fewAtATime<T>(items: T[], one: (x: T) => Promise<void>, what: (x: T) => string): Promise<void> {
+    const queue = [...items]
+    await Promise.all(
+      Array.from({ length: Math.min(3, queue.length) }, async () => {
+        for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+          const x = next
+          await one(x).catch((err: Error) => this.host.log(`push: ${what(x)}: ${err.message}`))
         }
-        if (!agent) {
-          this.host.log(`push: terminal ${terminalId} has no agent now; not typing ${items.length} event(s)`)
-          items.forEach((i) => settled.add(i))
-          continue
-        }
-        const deliverable = items.filter((i) => !i.sessionId || !agent!.sessionId || i.sessionId === agent!.sessionId)
-        items.filter((i) => !deliverable.includes(i)).forEach((i) => settled.add(i)) // another session now
-        if (!deliverable.length || agent.state !== 'done') continue
-        const text = typedLine(deliverable.length === 1 ? deliverable[0]!.text : `${deliverable.length} events: ${deliverable.map((i) => i.text.replace(/^\[opbs\] /, '')).join(' | ')}`)
-        const ok = await this.host.sendToTerminal(terminalId, text).catch(() => false)
-        if (ok) {
-          deliverable.forEach((i) => settled.add(i))
-          this.lastSent.set(terminalId, { at: Date.now(), turnEnded: false })
+      })
+    )
+  }
+
+  /**
+   * Ask Orca what each `unresolved` session is: a chat (its events are posted), a terminal agent
+   * or gone (its events are dropped: nothing is typed into terminals), or no answer (asked again
+   * after a growing wait).
+   */
+  private resolvePending(): Promise<void> {
+    return this.exclusive(this.resolveFlush, async () => {
+      const waiting = [...new Set(this.pending.filter((i) => i.route === 'unresolved').map((i) => i.sessionId))]
+      for (const id of this.lookAfter.keys()) if (!this.pending.some((i) => i.sessionId === id)) this.lookAfter.delete(id)
+      await this.fewAtATime(waiting.filter((id) => this.mayLook(id)), async (sessionId) => {
+        const d = await this.describe(sessionId)
+        const items = this.pending.filter((i) => i.sessionId === sessionId)
+        if (!items.length || items.some((i) => i.route !== 'unresolved')) return // settled or moved meanwhile
+        if (d?.kind === 'chat') {
+          this.lookAfter.delete(sessionId)
+          this.setSessionRoute(sessionId, 'chat')
+          void this.flushChats()
+        } else if (d?.kind === 'terminal' || d?.kind === 'gone') {
+          this.host.log(`push: session ${sessionId} ${d.kind === 'gone' ? 'is gone' : 'is a terminal agent (nothing is typed into terminals; it uses opbs wait)'}; dropping ${items.length} event(s)`)
+          this.settle(items)
         } else {
-          deliverable.forEach((i) => (i.attempts = (i.attempts ?? 0) + 1))
-          this.host.log(`push: terminal ${terminalId} did not accept the event`)
+          this.lookLater(sessionId)
+          for (const i of items) this.noteOnce(i, 'Orca could not say whether it runs in the chat view; asking again later')
         }
+      }, (id) => `looking up session ${id}`)
+    })
+  }
+
+  /**
+   * Post queued events to chat-view agents with `orca agent send`. Orca queues each message
+   * behind the agent's turn, so there is no state check. Sessions go a few at a time; within a
+   * session, messages go in order. A send whose outcome is unknown is never repeated.
+   */
+  private flushChats(): Promise<void> {
+    return this.exclusive(this.chatFlush, async () => {
+      this.prune()
+      const bySession = new Map<string, Pending[]>()
+      for (const item of this.pending) if (item.route === 'chat') bySession.set(item.sessionId, [...(bySession.get(item.sessionId) ?? []), item])
+      // A session waits whole while one of its messages is in backoff, to keep the order.
+      for (const [id, items] of bySession) if (items.some((i) => !this.due(i))) bySession.delete(id)
+      if (!bySession.size) return
+      const send = this.host.sendToChat?.bind(this.host)
+      if (!send) {
+        this.host.log(`push: this plugin host cannot post to chats; ${[...bySession.values()].flat().length} event(s) left to the desktop notification`)
+        this.settle([...bySession.values()].flat())
+        return
       }
-    } finally {
-      // Remove only what was settled; anything queued meanwhile stays.
-      this.pending = this.pending.filter((i) => !settled.has(i))
-      this.savePending()
-      this.flushing = false
-    }
-    if (this.flushAgain) {
-      this.flushAgain = false
-      await this.flushPushes()
-    }
+      await this.fewAtATime([...bySession], async ([sessionId, items]) => {
+        let rest = items
+        for (;;) {
+          // Settings, expiry and the queue can change during a send: check before each one.
+          rest = rest.filter((i) => this.sendable(i))
+          if (!rest.length) return
+          const batch = packEvents(rest)
+          const r: ChatSendResult = await send(sessionId, typedLine(batch.text)).catch((err: Error) => ({ status: 'uncertain' as const, message: err.message }))
+          if (r.status === 'sent' || r.status === 'uncertain') {
+            if (r.status === 'uncertain') this.host.log(`push: chat ${sessionId}: ${r.message}; the message may have arrived, so it is not sent again (${batch.items.length} event(s))`)
+            this.settle(batch.items)
+            rest = rest.filter((i) => !batch.items.includes(i))
+            continue
+          }
+          if (r.status === 'gone' || r.status === 'not-chat') {
+            const all = this.pending.filter((i) => i.sessionId === sessionId)
+            this.host.log(`push: chat ${sessionId}: ${r.status === 'gone' ? r.message : 'it is a terminal agent (nothing is typed into terminals; it uses opbs wait)'}; dropping ${all.length} event(s)`)
+            this.settle(all)
+          } else {
+            // Only the message that was tried counts; the ones after it wait their turn.
+            this.failed(batch.items)
+            this.host.log(`push: chat ${sessionId} did not take the event: ${r.message}`)
+          }
+          return
+        }
+      }, ([id]) => `chat ${id}`)
+    })
   }
 
   // ------------------------------------------------------------ status bar
@@ -955,7 +1283,7 @@ export class Toolkit {
 
   brokerHandlers(): Record<string, Handler> {
     const h: Record<string, Handler> = {
-      health: async () => ({ ok: true, pid: process.pid, profiles: loadProfiles().profiles.length }),
+      health: async () => ({ ok: true, pid: process.pid, profiles: loadProfiles().profiles.length, pushToAgents: this.settings.pushToAgents, chat: this.host.chatStatus?.() ?? null }),
       profiles: async () => {
         const f = loadProfiles()
         return {
@@ -1000,9 +1328,23 @@ export class Toolkit {
       snapshot: async (b) => readLatest(this.profile(b.profile).name),
       watch: async (b) => {
         const p = this.profile(b.profile)
-        const w = addWatch({ jobId: String(b.jobId), profile: p.name, terminalId: b.terminalId || undefined, sessionId: b.sessionId || undefined, cwd: b.cwd, note: b.note, push: b.push, on: b.on })
+        const who = await this.resolveCaller(b)
+        const w = addWatch({ jobId: String(b.jobId), profile: p.name, ...who, cwd: b.cwd, note: b.note, push: typeof b.push === 'boolean' ? b.push : undefined, on: b.on })
         this.schedule(p.name, 5_000)
-        return w
+        return { ...w, delivery: this.deliveryNote(w) }
+      },
+      // For `opbs wait`: make sure the job has a watch, keeping an active one exactly as it is
+      // (its agent, route and settings). Check and create happen in this one handler, so a
+      // concurrent `opbs watch` is never overwritten. A separate method, so a CLI newer than the
+      // worker gets "unknown method" instead of an ordinary watch that would take over.
+      'watch.ensure': async (b) => {
+        const p = this.profile(b.profile)
+        const jobId = String(b.jobId)
+        const active = loadWatches().watches.find((x) => x.profile === p.name && sameJob(x.jobId, jobId) && !x.done)
+        if (active) return { ...active, created: false }
+        const w = addWatch({ jobId, profile: p.name, push: false, note: typeof b.note === 'string' ? b.note : 'opbs wait' })
+        this.schedule(p.name, 5_000)
+        return { ...w, created: true }
       },
       submit: async (b) => this.submit(b as SubmitRequest),
       cancel: async (b) => this.cancel(b.profile, String(b.jobId ?? '')),

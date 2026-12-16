@@ -4,7 +4,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Toolkit, type AgentState, type HostAdapter, type ToolkitSettings } from './service.ts'
+import { Toolkit, type HostAdapter, type ToolkitSettings } from './service.ts'
 import { ensureDir, toolkitHome } from '../core/paths.ts'
 import { readLatest } from '../core/store.ts'
 import { isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
@@ -12,6 +12,7 @@ import { fitSnapshot } from '../core/store.ts'
 import type { ProfileInput } from '../core/profiles.ts'
 import '../panel/protocol.ts'
 import { bundledSkillDir, findPluginRoot, updateInstalledSkills } from '../core/skill.ts'
+import { checkChatCli, describeSession, findOrcaCli, sendToChat } from './chat.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
 /** Orca refuses a frame request's reply above 1 MiB; base64 adds a third, so 512 KiB of log is safe. */
@@ -59,20 +60,35 @@ exec node "$CLI" "$@"
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const host = orca.host
   const binDir = installShims((m) => orca.log(m))
-
-  /** The agent in a terminal right now, asked fresh from Orca (state and session). */
-  async function agentInfo(terminalId: string): Promise<{ state: AgentState; sessionId?: string | null } | null> {
-    const { workspaces } = await host.call('workspace.list', {})
-    for (const w of workspaces) {
+  // Chat-view agents are reached through Orca's CLI (see chat.ts). Looked up again while
+  // missing or after it failed to start; checked so `opbs doctor` tells the truth.
+  let orcaCli = findOrcaCli()
+  let chatCheck: { ok: boolean; message: string } = { ok: false, message: 'not checked yet' }
+  /** The launcher last checked, and the one a real send proved works (it survives re-checks). */
+  let checkedCli: string | null | undefined
+  let verifiedCli: string | null = null
+  let probing: Promise<void> | null = null
+  const recheckCli = (): Promise<void> =>
+    (probing ??= (async () => {
       try {
-        const { agents } = await host.call('agents.list', { workspaceId: w.id })
-        const a = agents.find((x) => x.terminalId === terminalId)
-        if (a) return { state: a.state, sessionId: a.sessionId ?? null }
-      } catch {
-        /* workspace on a host that is gone */
+        const cli = findOrcaCli()
+        orcaCli = cli
+        checkedCli = cli
+        if (verifiedCli !== cli) verifiedCli = null
+        const r = await checkChatCli(cli)
+        if (cli !== checkedCli) return // a newer check took over
+        // A send Orca accepted beats a --help that failed for some passing reason.
+        chatCheck = verifiedCli === cli && cli ? { ok: true, message: cli } : r
+        if (!chatCheck.ok) orca.log(`chat delivery unavailable: ${chatCheck.message}`)
+      } finally {
+        probing = null
       }
-    }
-    return null
+    })())
+  /** The launcher to use; a different one than last checked (it appeared, moved) is checked again. */
+  const chatCli = () => {
+    orcaCli ??= findOrcaCli()
+    if (orcaCli !== checkedCli) void recheckCli()
+    return orcaCli
   }
 
   const adapter: HostAdapter = {
@@ -92,11 +108,29 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     notify: (title, body) => void host.call('notifications.show', { title, body: body.slice(0, 500) }).catch(() => {}),
     statusBar: (text, tone, tooltip) => void host.call('statusBar.update', { id: 'pbs', text, tone, tooltip: tooltip.slice(0, 500) }).catch(() => {}),
     changed: (profile) => orca.panels.post('state.changed', { profile }),
-    sendToTerminal: async (terminalId, text) => {
-      const r = await host.call('terminal.sendText', { terminalId, text: text.replace(/[\r\n]+/g, ' '), enter: true })
-      return r.accepted
+    sendToChat: async (sessionId, text) => {
+      const cli = chatCli()
+      if (!cli) return { status: 'failed', message: "Orca's CLI was not found (set ORCA_CLI_BIN_DIR)" }
+      const { launchFailed, ...r } = await sendToChat(cli, sessionId, text)
+      if (cli !== orcaCli) return r // the launcher changed during the send: its result says nothing about the current one
+      if (launchFailed) {
+        if (verifiedCli === cli) verifiedCli = null
+        void recheckCli()
+      } else if (r.status === 'sent') {
+        // A message Orca accepted shows the running Orca supports it, beyond the launcher's --help.
+        verifiedCli = cli
+        if (cli === checkedCli) chatCheck = { ok: true, message: cli }
+      }
+      return r
     },
-    agentInfo,
+    describeSession: async (sessionId) => {
+      const cli = chatCli()
+      return cli ? describeSession(cli, sessionId) : null
+    },
+    chatStatus: () => {
+      chatCli() // re-checks in the background if the launcher changed
+      return { ...chatCheck, verified: !!verifiedCli && verifiedCli === checkedCli, ...(probing ? { checking: true } : {}) }
+    },
     log: (m) => orca.log(m)
   }
 
@@ -112,14 +146,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       orca.log(`agent skill update: ${(err as Error).message}`)
     }
   }
+  await recheckCli()
   await tk.start()
-  orca.log(`openpbs toolkit: broker on 127.0.0.1:${tk.brokerPort}; CLI shim in ${binDir ?? '(not installed)'}`)
+  orca.log(`openpbs toolkit: broker on 127.0.0.1:${tk.brokerPort}; CLI shim in ${binDir ?? '(not installed)'}; chat delivery ${chatCheck.ok ? `via ${chatCheck.message}` : `unavailable (${chatCheck.message})`}`)
 
   orca.settings.onDidChange(() => void tk.reloadSettings())
-
-  orca.events.on('agent.status.changed', (e) => {
-    tk.onAgentStatus({ terminalId: e.terminalId, sessionId: e.sessionId, state: e.state })
-  })
 
   // Tell agents Orca launches on this machine where the CLI is and which terminal they are in,
   // so a watch they register can wake them. SSH/WSL launches are left alone (Orca's guidance).

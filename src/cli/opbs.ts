@@ -6,7 +6,7 @@ import { basename, dirname } from 'node:path'
 import { BrokerUnavailable, RpcError, call } from '../core/broker.ts'
 import { getProfile, loadProfiles } from '../core/profiles.ts'
 import { formatJumps, parseJumpList } from '../core/route.ts'
-import { findJob, readEvents, sameJob, summarizeSubjobs } from '../core/events.ts'
+import { findJob, loadWatches, readEvents, sameJob, summarizeSubjobs } from '../core/events.ts'
 import { readLatest } from '../core/store.ts'
 import { isFinished } from '../core/pbs/parse.ts'
 import { describeExit, formatWalltime } from '../core/pbs/units.ts'
@@ -92,13 +92,28 @@ function resolveProfile(a: Args): Profile {
   return p
 }
 
-/** Identity of the calling agent, so a watch can wake it. */
+/** Identity of the calling agent: a chat-view agent gets events as chat messages; a terminal agent runs `opbs wait`. */
 function callerIdentity() {
   return {
     terminalId: process.env.OPENPBS_ORCA_TERMINAL || process.env.ORCA_TERMINAL_ID || undefined,
     sessionId: process.env.ORCA_AGENT_SESSION_ID || undefined,
+    /** A hint for the worker when it cannot ask Orca what this session is. */
+    chat: inOrcaChat() || undefined,
     cwd: process.cwd()
   }
+}
+
+/** Orca's chat view: an agent session that job events are posted to. */
+function inOrcaChat(): boolean {
+  return process.env.ORCA_STRUCTURED_SESSION === '1'
+}
+
+/** How a watch's events reach the agent: the worker's own words, which know the settings. */
+function deliveryNote(w: { delivery?: string; terminalId?: string; sessionId?: string; push?: boolean }): string {
+  if (w.delivery) return w.delivery
+  // An older worker that does not say.
+  if (!w.terminalId && !w.sessionId) return 'desktop notification (no Orca agent detected); run `opbs wait <id>` in the background to be told when it ends'
+  return w.push === false ? 'desktop notification only' : 'see `opbs doctor` for whether events can reach this agent'
 }
 
 // ---------------------------------------------------------------- formatting
@@ -360,7 +375,7 @@ async function cmdSubmit(a: Args): Promise<void> {
       `runs in    ${r.workdir ?? '(home)'}${r.folder ? `   (folder ${r.folder})` : ''}`,
       `script     ${r.remoteScript}`,
       r.tee.injected ? `live log   ${r.liveLog}   → opbs log ${r.jobId} -f` : `live log   not added: ${r.tee.reason}`,
-      r.watch ? `watching   yes — ${r.watch.terminalId || r.watch.sessionId ? 'events will be typed into this agent’s terminal when idle' : 'desktop notification; use `opbs wait` to block'}` : 'watching   no'
+      r.watch ? `watching   yes — ${deliveryNote(r.watch)}` : 'watching   no'
     ].join('\n')
   })
   if (!r.ok) process.exitCode = 1
@@ -450,8 +465,8 @@ async function cmdWatch(a: Args): Promise<void> {
   const id = a._[1]
   if (!id) throw new UsageError('opbs watch <job-id> [--no-push] [--note TEXT]')
   const p = resolveProfile(a)
-  const w = await call<Watch>('watch', { profile: p.name, jobId: id, ...callerIdentity(), push: bool(a, 'no-push') ? false : bool(a, 'push') ? true : undefined, note: str(a, 'note') })
-  print(w, bool(a, 'json'), () => `watching ${w.jobId} on ${p.name}: ${w.terminalId || w.sessionId ? (w.push === false ? 'desktop notification only' : 'events are typed into this agent’s terminal when it is idle') : 'desktop notification (no Orca terminal detected; use `opbs wait` to block)'}`)
+  const w = await call<Watch & { delivery?: string }>('watch', { profile: p.name, jobId: id, ...callerIdentity(), push: bool(a, 'no-push') ? false : bool(a, 'push') ? true : undefined, note: str(a, 'note') })
+  print(w, bool(a, 'json'), () => `watching ${w.jobId} on ${p.name}: ${deliveryNote(w)}`)
 }
 
 async function cmdUnwatch(a: Args): Promise<void> {
@@ -464,13 +479,19 @@ async function cmdUnwatch(a: Args): Promise<void> {
 
 async function cmdWatches(a: Args): Promise<void> {
   const ws = await call<Watch[]>('watches')
-  print(ws, bool(a, 'json'), () => (ws.length ? table([['JOB', 'PROFILE', 'LAST', 'PUSH TO', 'SINCE'], ...ws.map((w) => [w.jobId, w.profile, w.done ? 'done' : (w.lastState ?? '?'), w.terminalId ?? w.sessionId ?? '-', ago(w.createdAt)])]) : 'No watches.'))
+  print(ws, bool(a, 'json'), () => (ws.length ? table([['JOB', 'PROFILE', 'LAST', 'AGENT', 'SINCE'], ...ws.map((w) => [w.jobId, w.profile, w.done ? 'done' : (w.lastState ?? '?'), w.route === 'chat' ? `chat ${w.sessionId}` : w.terminalId ? `terminal ${w.terminalId}` : (w.sessionId ?? '-'), ago(w.createdAt)])]) : 'No watches.'))
 }
 
 /**
- * Block until the job finishes. Reads the worker's snapshot file, so many waiters cost no
- * extra SSH; registering the watch makes the worker poll quickly. Exit: 0 job exit 0,
- * 1 job failed, 2 timeout, 3 job vanished from PBS, 4 not found, 5 setup problem.
+ * Block until the job finishes. Reads the worker's snapshot and event files, so many waiters
+ * cost no extra SSH; making sure a watch exists makes the worker poll quickly. An outcome
+ * already recorded (the job ended while no wait was running) is returned at once, even with the
+ * worker stopped. Exit: 0 job exit 0, 1 job failed or its exit status is unknown, 2 this wait's
+ * timeout passed (the job may still be running: wait again), 3 the job vanished from PBS with
+ * no recorded outcome, 4 not found, 5 setup problem.
+ *
+ * Known limit: outcomes are matched by job id and time (since the job's watch was made, else
+ * the last 7 days), not by PBS's job identity; PBS reuses ids only after a long time.
  */
 async function cmdWait(a: Args): Promise<void> {
   const id = a._[1]
@@ -478,39 +499,74 @@ async function cmdWait(a: Args): Promise<void> {
   const p = resolveProfile(a)
   const timeout = parseDuration(str(a, 'timeout'), 4 * 3_600_000)
   const started = Date.now()
-  const existing = (await call<Watch[]>('watches', {}, 30_000)).find((w) => w.profile === p.name && sameJob(w.jobId, id) && !w.done)
-  if (!existing) await call('watch', { profile: p.name, jobId: id, push: false, note: 'opbs wait' }, 30_000)
-  let lastState = ''
-  let lastCollected = 0
-  let missing = 0
-  let staleNoted = false
-  for (;;) {
-    // The worker's verdict first: a finish recovered from the live log after PBS forgot the
-    // job only exists as an event.
-    const ev = readEvents(started - 60_000, p.name)
-      .filter((e) => sameJob(e.jobId, id) && (e.kind === 'finished' || e.kind === 'vanished'))
-      .at(-1)
+  const json = bool(a, 'json')
+  // The job's newest watch (from submit or watch) marks when the job began, so a result the
+  // worker recorded before this wait started still counts; without one, a recent result does.
+  const watch = loadWatches()
+    .watches.filter((w) => w.profile === p.name && sameJob(w.jobId, id))
+    .sort((x, y) => y.createdAt - x.createdAt)[0]
+  // (Reassigned to the ensured watch's time once there is one.)
+  let since = watch ? watch.createdAt - 60_000 : started - 7 * 86_400_000
+
+  /** The job's outcome, if the snapshot or the event log has one: printed, and true. */
+  const outcome = (): boolean => {
     const s = readLatest(p.name)
     const j = s && findJob(s.jobs, id)
     if (j && isFinished(j.state)) {
-      print(j, bool(a, 'json'), () => jobDetail(j, p))
+      print(j, json, () => jobDetail(j, p))
       process.exitCode = j.exitStatus === 0 ? 0 : 1
-      return
+      return true
     }
-    if (ev && !(j && !isFinished(j.state))) {
-      print(ev, bool(a, 'json'), () => ev.text)
-      if (ev.kind === 'vanished') die(ev.text, 3)
-      process.exitCode = ev.exitStatus === 0 ? 0 : 1
-      return
-    }
+    if (j) return false // PBS shows it still going: newer than any recorded event
+    // The worker's verdict: a finish recovered from the live log after PBS forgot the job
+    // exists only as an event.
+    const ev = readEvents(since, p.name)
+      .filter((e) => sameJob(e.jobId, id) && (e.kind === 'finished' || e.kind === 'vanished'))
+      .at(-1)
+    if (!ev) return false
+    print(ev, json, () => ev.text)
+    if (ev.kind === 'vanished') {
+      process.stderr.write(`opbs: ${ev.text}\n`)
+      process.exitCode = 3 // set, not exit(): a large --json document must finish writing
+    } else process.exitCode = ev.exitStatus === 0 ? 0 : 1
+    return true
+  }
+
+  // Already decided: needs neither the worker nor a watch.
+  if (outcome()) return
+  // Make sure a watch exists (the worker then polls quickly and records the outcome), keeping
+  // an existing one exactly as it is: its agent may get chat messages. This also checks the
+  // worker is running; failing here is a setup problem (exit 5), never "the job failed".
+  let adopted: boolean
+  try {
+    const w = await call<Watch & { created?: boolean }>('watch.ensure', { profile: p.name, jobId: id, note: 'opbs wait' }, 30_000)
+    adopted = w.created === false
+    // From here on the watch decides the window: one just made (or made concurrently) means
+    // an outcome recorded before it belongs to an earlier job.
+    since = w.createdAt - 60_000
+  } catch (err) {
+    die(`cannot watch ${id}: ${(err as Error).message}`, 5)
+  }
+  let lastState = ''
+  let lastCollected = 0
+  let missing = 0
+  let seen = false
+  let staleNoted = false
+  for (;;) {
+    if (outcome()) return
+    const s = readLatest(p.name)
+    const j = s && findJob(s.jobs, id)
     if (j) {
       missing = 0
+      seen = true
       if (j.state !== lastState) {
         process.stderr.write(`[${new Date().toLocaleTimeString()}] ${j.id}: ${j.state} (${j.queue})\n`)
         lastState = j.state
       }
-    } else if (s && s.collectedAt > started && s.collectedAt !== lastCollected && s.jobsComplete !== false) {
-      // Count each fresh, complete snapshot once, not each re-read of the same one.
+    } else if (!adopted && !seen && s && s.collectedAt > started && s.collectedAt !== lastCollected && s.jobsComplete !== false) {
+      // An id nobody watched and PBS does not show: count each fresh, complete snapshot once.
+      // A job that was watched or seen is left to the worker, which records its outcome (it may
+      // still be recovering it from the live log); the wait's own timeout bounds that.
       lastCollected = s.collectedAt
       if (++missing >= 3) die(`${id}: not in PBS on ${p.name} (live or history)`, 4)
     }
@@ -708,10 +764,24 @@ async function cmdRefresh(a: Args): Promise<void> {
   print(r, bool(a, 'json'), () => `${p.name}: ${r.jobs} jobs${r.ok ? '' : `; errors: ${r.errors.join('; ')}`}`)
 }
 
+/** `opbs doctor`'s line on whether job events can reach the calling agent. */
+export function eventDeliveryLine(id: { terminalId?: string; sessionId?: string; chat?: boolean }, h: { pushToAgents?: boolean; chat?: { ok: boolean; message: string; verified?: boolean; checking?: boolean } | null }): string {
+  const wait = 'run `opbs wait <id>` in the background to be told when a job ends'
+  if (!id.terminalId && !id.sessionId) return `~ not inside an Orca agent: watches give desktop notifications; ${wait}`
+  if (!id.chat) return `~ this agent runs in a terminal: nothing is typed into terminals, so ${wait} (exit 2 = timed out: run it again)`
+  if (h.pushToAgents === false) return `~ sending job events to agents is off in the plugin settings (\`opbs watch --push\` overrides it); ${wait}`
+  if (h.chat === undefined) return `~ Orca chat session ${id.sessionId}: this plugin version cannot post to chats; ${wait}`
+  if (h.chat?.checking && !h.chat.verified) return `~ Orca chat session ${id.sessionId}: still checking Orca's CLI; run \`opbs doctor\` again in a few seconds`
+  if (h.chat?.ok && !h.chat.verified) return `✓ Orca chat session ${id.sessionId}: Orca's CLI can post chat messages, so job events should arrive after your turn (detected; confirmed by the first one delivered)`
+  return h.chat?.ok ? `✓ Orca chat session ${id.sessionId}: job events arrive as chat messages after your turn` : `✗ Orca chat session ${id.sessionId}: job events cannot reach this chat (${h.chat?.message ?? 'unknown'}); ${wait}`
+}
+
 async function cmdDoctor(): Promise<void> {
   const out: string[] = []
+  let health: { pushToAgents?: boolean; chat?: { ok: boolean; message: string; verified?: boolean; checking?: boolean } | null } = {}
   try {
-    const h = await call<{ pid: number }>('health', {}, 5000)
+    const h = await call<{ pid: number; pushToAgents?: boolean; chat?: { ok: boolean; message: string; verified?: boolean; checking?: boolean } | null }>('health', {}, 5000)
+    health = h
     out.push(`✓ Orca plugin running (worker pid ${h.pid})`)
   } catch (err) {
     out.push(`✗ Orca plugin not reachable: ${(err as Error).message}`)
@@ -735,7 +805,7 @@ async function cmdDoctor(): Promise<void> {
     out.push(`  snapshot: ${s ? `${ago(s.collectedAt)}, ${s.jobs.length} jobs${s.ok ? '' : `, errors: ${s.errors.join('; ')}`}` : 'none yet'}`)
   }
   const id = callerIdentity()
-  out.push(id.terminalId ? `✓ this shell is Orca terminal ${id.terminalId}: job events can be typed into it` : id.sessionId ? `~ Orca agent session ${id.sessionId}: events reach this agent if Orca reports its terminal` : '~ not inside an Orca agent terminal: watches give desktop notifications; use `opbs wait` to block')
+  out.push(eventDeliveryLine(id, health))
   process.stdout.write(out.join('\n') + '\n')
 }
 
@@ -758,8 +828,8 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
                                          upload, add live-log tee, qsub, watch for you
   opbs cancel <id> [<id>...]           qdel (on the server that holds the job); stops watching it
   opbs log <id> [-n N] [-f]            live output (tee'd log) or PBS .OU when ended
-  opbs watch <id> [--no-push]          get an event (typed into this agent's terminal) on start/finish
-  opbs wait <id> [--timeout 4h]        block until it ends (exit 0 ok, 1 failed, 2 timeout)
+  opbs watch <id> [--no-push]          events on start/finish: a chat message in Orca's chat view, else a notification
+  opbs wait <id> [--timeout 4h]        block until it ends (0 ok, 1 failed, 2 wait timed out, 5 setup)
   opbs events [--since 24h] [-f]       job events
   opbs folders [--refresh]               work folders (aliases), free space and quota
   opbs exec [--in ALIAS] [--stdin] -- <command>

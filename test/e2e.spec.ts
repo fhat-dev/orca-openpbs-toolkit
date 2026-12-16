@@ -79,7 +79,7 @@ const port = (server.address() as { port: number }).port
 
 // ---------------------------------------------------------------- fake Orca host
 const secrets = new Map<string, string>()
-const typed: { terminalId: string; text: string }[] = []
+const chats: { sessionId: string; text: string }[] = []
 const notifications: string[] = []
 let locks: string[] = []
 const tk = new Toolkit({
@@ -92,8 +92,8 @@ const tk = new Toolkit({
   notify: (title) => void notifications.push(title),
   statusBar: () => {},
   changed: () => {},
-  sendToTerminal: async (terminalId, text) => (typed.push({ terminalId, text }), true),
-  agentInfo: async () => ({ state: 'done' as const }),
+  sendToChat: async (sessionId, text) => (chats.push({ sessionId, text }), { status: 'sent' as const }),
+  chatStatus: () => ({ ok: true, message: 'test' }),
   log: () => {}
 })
 await tk.start()
@@ -102,8 +102,11 @@ after(() => {
   server.close()
 })
 
+// The CLI reads who is calling from Orca's variables; the test's own (an Orca chat or terminal
+// running the tests) must not leak in.
+const hostEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ORCA_AGENT_SESSION_ID|ORCA_STRUCTURED_SESSION|ORCA_TERMINAL_ID|OPENPBS_ORCA_TERMINAL)$/.test(k)))
 const cli = (args: string[], env: Record<string, string> = {}, cwd?: string) =>
-  promisify(execFile)(process.execPath, [cliPath, ...args], { env: { ...process.env, ...env }, timeout: 60_000, cwd: cwd ?? root }).then(
+  promisify(execFile)(process.execPath, [cliPath, ...args], { env: { ...hostEnv, ...env }, timeout: 60_000, cwd: cwd ?? root }).then(
     (r) => ({ code: 0, ...r }),
     (e) => ({ code: e.code as number, stdout: e.stdout as string, stderr: e.stderr as string })
   )
@@ -138,31 +141,25 @@ test('CLI: profile list and doctor go through the broker', async () => {
   assert.match(d.stdout, /✓ fake: connected as/)
 })
 
-test('submit -> live log -> watch event typed into the agent terminal -> wait', async () => {
+test('submit -> live log -> watch event posted to the chat agent -> wait', async () => {
   const local = join(root, 'train.pbs')
   writeFileSync(local, '#!/bin/bash\n#PBS -N train\n#PBS -l walltime=00:10:00\nfor i in 1 2 3; do echo "step $i"; sleep 0.4; done\necho "boom" >&2\nexit 0\n')
-  const sub = await cli(['submit', local, '--json'], { OPENPBS_ORCA_TERMINAL: 'term-1' })
+  // An agent in Orca's chat view (no `orca agent show` here: the CLI's chat hint decides).
+  const sub = await cli(['submit', local, '--json'], { ORCA_AGENT_SESSION_ID: 'chat-1', ORCA_STRUCTURED_SESSION: '1' })
   assert.equal(sub.code, 0, sub.stderr)
   const r = JSON.parse(sub.stdout)
   assert.equal(r.ok, true, r.stderr)
   assert.equal(r.jobId, '1000.pbs101')
   assert.equal(r.project, 'P123', 'default charge code applied')
   assert.equal(r.tee.injected, true)
-  assert.equal(r.watch.terminalId, 'term-1')
+  assert.equal(r.watch.route, 'chat')
+  assert.match(r.watch.delivery, /posted to this chat/)
 
   // Poll as the worker would until the fake job ends.
   for (let i = 0; i < 40; i++) {
     const s = await tk.refresh('fake', { cluster: i === 0 })
     if (s.jobs.find((j) => j.id === '1000.pbs101')?.state === 'F') break
     await new Promise((res) => setTimeout(res, 300))
-  }
-  await tk.flushPushes()
-  if (typed.some((t) => /started/.test(t.text))) {
-    // Typing the start event made the agent busy: the finish waits until Orca says its turn ended.
-    assert.ok(!typed.some((t) => /finished/.test(t.text)), 'held while the agent is working')
-    const saved = readFileSync(join(process.env.OPENPBS_TOOLKIT_HOME!, 'pending-pushes.json'), 'utf8')
-    assert.match(saved, /finished/, 'held events are on disk, so a worker restart does not lose them')
-    tk.onAgentStatus({ terminalId: 'term-1', state: 'done' })
   }
   await tk.flushPushes()
 
@@ -175,8 +172,8 @@ test('submit -> live log -> watch event typed into the agent terminal -> wait', 
   assert.match(log.stdout, /step 1/)
   assert.match(log.stderr, /live log/)
 
-  const events = typed.filter((t) => t.terminalId === 'term-1').map((t) => t.text)
-  assert.ok(events.some((t) => /finished: exit 0/.test(t)), `pushed: ${JSON.stringify(typed)}`)
+  const events = chats.filter((t) => t.sessionId === 'chat-1').map((t) => t.text)
+  assert.ok(events.some((t) => /finished: exit 0/.test(t)), `posted: ${JSON.stringify(chats)}`)
   assert.ok(notifications.some((n) => /done/.test(n)))
 
   const w = await cli(['wait', '1000', '--timeout', '20s'])
@@ -189,6 +186,23 @@ test('submit -> live log -> watch event typed into the agent terminal -> wait', 
   assert.equal(q.code, 0, q.stderr)
   assert.match(q.stdout, /gdev .*2:00:00/)
   assert.match(q.stdout, /GPU free/)
+})
+
+test('a terminal agent is told to use opbs wait; nothing is posted or typed for it', async () => {
+  const local = join(root, 'term.pbs')
+  writeFileSync(local, '#!/bin/bash\n#PBS -N term\necho hi\n')
+  const before = chats.length
+  const r = JSON.parse((await cli(['submit', local, '--json'], { OPENPBS_ORCA_TERMINAL: 'term-1', ORCA_AGENT_SESSION_ID: 'term-session' })).stdout)
+  assert.equal(r.ok, true)
+  assert.equal(r.watch.route, 'terminal')
+  assert.match(r.watch.delivery, new RegExp(`nothing is typed into terminals, so run \\\`opbs wait ${r.jobId.replace(/[.[\]]/g, '\\$&')}\\\``))
+  for (let i = 0; i < 40; i++) {
+    const s = await tk.refresh('fake')
+    if (s.jobs.find((j) => j.id === r.jobId)?.state === 'F') break
+    await new Promise((res) => setTimeout(res, 300))
+  }
+  await tk.flushPushes()
+  assert.deepEqual(chats.slice(before).filter((c) => c.sessionId === 'term-session'), [])
 })
 
 test('a failing job exits wait with 1, and qsub errors are reported', async () => {
@@ -212,7 +226,7 @@ test('a failing job exits wait with 1, and qsub errors are reported', async () =
 test('laptop closed past PBS history: the exit status is recovered from the live log', async () => {
   const local = join(root, 'overnight.pbs')
   writeFileSync(local, '#!/bin/bash\n#PBS -N overnight\necho working\nexit 3\n')
-  const sub = JSON.parse((await cli(['submit', local, '--json'], { OPENPBS_ORCA_TERMINAL: 'term-2' })).stdout)
+  const sub = JSON.parse((await cli(['submit', local, '--json'], { ORCA_AGENT_SESSION_ID: 'chat-2', ORCA_STRUCTURED_SESSION: '1' })).stdout)
   assert.equal(sub.ok, true)
   const seq = sub.jobId.split('.')[0]
   const stateFile = join(root, 'pbs', `${seq}.json`)
@@ -223,12 +237,50 @@ test('laptop closed past PBS history: the exit status is recovered from the live
   const wf = loadWatches()
   wf.watches.find((w) => w.jobId === sub.jobId)!.createdAt = Date.now() - 13 * 3600_000
   saveWatches(wf)
-  tk.onAgentStatus({ terminalId: 'term-2', state: 'done' })
   tk.onWake(13 * 3600_000)
   for (let i = 0; i < 3; i++) await tk.refresh('fake')
   await tk.flushPushes()
-  const msg = typed.find((t) => t.terminalId === 'term-2')?.text ?? ''
-  assert.match(msg, /finished at .*exit 3 .*read from its live log because PBS no longer has the record/, msg || JSON.stringify(typed))
+  const msg = chats.find((t) => t.sessionId === 'chat-2')?.text ?? ''
+  assert.match(msg, /finished at .*exit 3 .*read from its live log because PBS no longer has the record/, msg || JSON.stringify(chats))
+})
+
+test('wait: an outcome recorded before the wait started is reported, even with the plugin stopped', async () => {
+  // A copy of the toolkit's home with no running worker (no broker), as after Orca quit.
+  const home = join(root, 'offline-home')
+  mkdirSync(home, { recursive: true })
+  writeFileSync(join(home, 'profiles.json'), readFileSync(join(process.env.OPENPBS_TOOLKIT_HOME!, 'profiles.json')))
+  const now = Date.now()
+  writeFileSync(join(home, 'watches.json'), JSON.stringify({ watches: [{ jobId: '4242.pbs101', profile: 'fake', createdAt: now - 3 * 3600_000, done: true }] }))
+  writeFileSync(join(home, 'events.jsonl'), JSON.stringify({ id: 'e1', at: now - 2 * 3600_000, kind: 'finished', jobId: '4242.pbs101', profile: 'fake', state: 'F', exitStatus: 0, text: '[opbs] 4242.pbs101 on fake finished: exit 0 (success)' }) + '\n')
+  const ok = await cli(['wait', '4242', '--profile', 'fake', '--timeout', '5s'], { OPENPBS_TOOLKIT_HOME: home })
+  assert.equal(ok.code, 0, ok.stderr)
+  assert.match(ok.stdout, /finished: exit 0/)
+  // Nothing recorded and no worker: a setup problem (5), not a job failure.
+  const none = await cli(['wait', '4343', '--profile', 'fake', '--timeout', '5s'], { OPENPBS_TOOLKIT_HOME: home })
+  assert.equal(none.code, 5, none.stderr)
+})
+
+test('wait: a job gone with no outcome exits 3 and its --json document is complete', async () => {
+  const home = join(root, 'vanished-home')
+  mkdirSync(home, { recursive: true })
+  writeFileSync(join(home, 'profiles.json'), readFileSync(join(process.env.OPENPBS_TOOLKIT_HOME!, 'profiles.json')))
+  writeFileSync(join(home, 'events.jsonl'), JSON.stringify({ id: 'v1', at: Date.now() - 3600_000, profile: 'fake', state: '?', kind: 'vanished', jobId: '7777.pbs101', text: '[opbs] 7777 vanished ' + 'x'.repeat(200_000) }) + '\n')
+  const gone = await cli(['wait', '7777', '--profile', 'fake', '--json', '--timeout', '5s'], { OPENPBS_TOOLKIT_HOME: home })
+  assert.equal(gone.code, 3)
+  assert.equal(JSON.parse(gone.stdout).kind, 'vanished', 'the whole JSON document was written')
+})
+
+test('wait: ensuring a watch keeps an existing one exactly as it is', async () => {
+  const handlers = (tk as unknown as { brokerHandlers(): Record<string, (b: Record<string, unknown>) => Promise<Record<string, unknown>>> }).brokerHandlers()
+  await handlers.watch!({ profile: 'fake', jobId: '8888.pbs101', sessionId: 'chat-9', chat: true })
+  const w = await handlers['watch.ensure']!({ profile: 'fake', jobId: '8888.pbs101', note: 'opbs wait' })
+  assert.equal(w.created, false)
+  assert.equal(w.route, 'chat')
+  assert.equal(w.sessionId, 'chat-9')
+  assert.equal(w.push, undefined, 'its delivery setting is untouched')
+  const fresh = await handlers['watch.ensure']!({ profile: 'fake', jobId: '8889.pbs101' })
+  assert.equal(fresh.created, true)
+  assert.equal(fresh.push, false, 'a watch made for a wait sends no chat messages')
 })
 
 test('concurrent submits of the same script get separate uploads; qsub path is quoted', async () => {

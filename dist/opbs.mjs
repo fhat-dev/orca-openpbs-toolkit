@@ -161,6 +161,11 @@ var isFinished = (state) => FINISHED_STATES.has(state);
 var BYTES = { "": 1024, k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 1024 ** 4, p: 1024 ** 5 };
 
 // src/core/events.ts
+function loadWatches() {
+  const f = readJson(paths.watches(), { version: 1, watches: [] });
+  if (!Array.isArray(f.watches)) f.watches = [];
+  return f;
+}
 function normalizeJobId(id) {
   return id.trim().split("@")[0];
 }
@@ -442,8 +447,18 @@ function callerIdentity() {
   return {
     terminalId: process.env.OPENPBS_ORCA_TERMINAL || process.env.ORCA_TERMINAL_ID || void 0,
     sessionId: process.env.ORCA_AGENT_SESSION_ID || void 0,
+    /** A hint for the worker when it cannot ask Orca what this session is. */
+    chat: inOrcaChat() || void 0,
     cwd: process.cwd()
   };
+}
+function inOrcaChat() {
+  return process.env.ORCA_STRUCTURED_SESSION === "1";
+}
+function deliveryNote(w) {
+  if (w.delivery) return w.delivery;
+  if (!w.terminalId && !w.sessionId) return "desktop notification (no Orca agent detected); run `opbs wait <id>` in the background to be told when it ends";
+  return w.push === false ? "desktop notification only" : "see `opbs doctor` for whether events can reach this agent";
 }
 var ago = (ms) => {
   if (!ms) return "-";
@@ -703,7 +718,7 @@ ${(r.stderr || r.stdout).trim()}`;
       `runs in    ${r.workdir ?? "(home)"}${r.folder ? `   (folder ${r.folder})` : ""}`,
       `script     ${r.remoteScript}`,
       r.tee.injected ? `live log   ${r.liveLog}   \u2192 opbs log ${r.jobId} -f` : `live log   not added: ${r.tee.reason}`,
-      r.watch ? `watching   yes \u2014 ${r.watch.terminalId || r.watch.sessionId ? "events will be typed into this agent\u2019s terminal when idle" : "desktop notification; use `opbs wait` to block"}` : "watching   no"
+      r.watch ? `watching   yes \u2014 ${deliveryNote(r.watch)}` : "watching   no"
     ].join("\n");
   });
   if (!r.ok) process.exitCode = 1;
@@ -795,7 +810,7 @@ async function cmdWatch(a) {
   if (!id) throw new UsageError("opbs watch <job-id> [--no-push] [--note TEXT]");
   const p = resolveProfile(a);
   const w = await call("watch", { profile: p.name, jobId: id, ...callerIdentity(), push: bool(a, "no-push") ? false : bool(a, "push") ? true : void 0, note: str(a, "note") });
-  print(w, bool(a, "json"), () => `watching ${w.jobId} on ${p.name}: ${w.terminalId || w.sessionId ? w.push === false ? "desktop notification only" : "events are typed into this agent\u2019s terminal when it is idle" : "desktop notification (no Orca terminal detected; use `opbs wait` to block)"}`);
+  print(w, bool(a, "json"), () => `watching ${w.jobId} on ${p.name}: ${deliveryNote(w)}`);
 }
 async function cmdUnwatch(a) {
   const id = a._[1];
@@ -808,7 +823,7 @@ async function cmdUnwatch(a) {
 }
 async function cmdWatches(a) {
   const ws = await call("watches");
-  print(ws, bool(a, "json"), () => ws.length ? table([["JOB", "PROFILE", "LAST", "PUSH TO", "SINCE"], ...ws.map((w) => [w.jobId, w.profile, w.done ? "done" : w.lastState ?? "?", w.terminalId ?? w.sessionId ?? "-", ago(w.createdAt)])]) : "No watches.");
+  print(ws, bool(a, "json"), () => ws.length ? table([["JOB", "PROFILE", "LAST", "AGENT", "SINCE"], ...ws.map((w) => [w.jobId, w.profile, w.done ? "done" : w.lastState ?? "?", w.route === "chat" ? `chat ${w.sessionId}` : w.terminalId ? `terminal ${w.terminalId}` : w.sessionId ?? "-", ago(w.createdAt)])]) : "No watches.");
 }
 async function cmdWait(a) {
   const id = a._[1];
@@ -816,35 +831,55 @@ async function cmdWait(a) {
   const p = resolveProfile(a);
   const timeout = parseDuration(str(a, "timeout"), 4 * 36e5);
   const started = Date.now();
-  const existing = (await call("watches", {}, 3e4)).find((w) => w.profile === p.name && sameJob(w.jobId, id) && !w.done);
-  if (!existing) await call("watch", { profile: p.name, jobId: id, push: false, note: "opbs wait" }, 3e4);
-  let lastState = "";
-  let lastCollected = 0;
-  let missing = 0;
-  let staleNoted = false;
-  for (; ; ) {
-    const ev = readEvents(started - 6e4, p.name).filter((e) => sameJob(e.jobId, id) && (e.kind === "finished" || e.kind === "vanished")).at(-1);
+  const json = bool(a, "json");
+  const watch = loadWatches().watches.filter((w) => w.profile === p.name && sameJob(w.jobId, id)).sort((x, y) => y.createdAt - x.createdAt)[0];
+  let since = watch ? watch.createdAt - 6e4 : started - 7 * 864e5;
+  const outcome = () => {
     const s = readLatest(p.name);
     const j = s && findJob(s.jobs, id);
     if (j && isFinished(j.state)) {
-      print(j, bool(a, "json"), () => jobDetail(j, p));
+      print(j, json, () => jobDetail(j, p));
       process.exitCode = j.exitStatus === 0 ? 0 : 1;
-      return;
+      return true;
     }
-    if (ev && !(j && !isFinished(j.state))) {
-      print(ev, bool(a, "json"), () => ev.text);
-      if (ev.kind === "vanished") die(ev.text, 3);
-      process.exitCode = ev.exitStatus === 0 ? 0 : 1;
-      return;
-    }
+    if (j) return false;
+    const ev = readEvents(since, p.name).filter((e) => sameJob(e.jobId, id) && (e.kind === "finished" || e.kind === "vanished")).at(-1);
+    if (!ev) return false;
+    print(ev, json, () => ev.text);
+    if (ev.kind === "vanished") {
+      process.stderr.write(`opbs: ${ev.text}
+`);
+      process.exitCode = 3;
+    } else process.exitCode = ev.exitStatus === 0 ? 0 : 1;
+    return true;
+  };
+  if (outcome()) return;
+  let adopted;
+  try {
+    const w = await call("watch.ensure", { profile: p.name, jobId: id, note: "opbs wait" }, 3e4);
+    adopted = w.created === false;
+    since = w.createdAt - 6e4;
+  } catch (err) {
+    die(`cannot watch ${id}: ${err.message}`, 5);
+  }
+  let lastState = "";
+  let lastCollected = 0;
+  let missing = 0;
+  let seen = false;
+  let staleNoted = false;
+  for (; ; ) {
+    if (outcome()) return;
+    const s = readLatest(p.name);
+    const j = s && findJob(s.jobs, id);
     if (j) {
       missing = 0;
+      seen = true;
       if (j.state !== lastState) {
         process.stderr.write(`[${(/* @__PURE__ */ new Date()).toLocaleTimeString()}] ${j.id}: ${j.state} (${j.queue})
 `);
         lastState = j.state;
       }
-    } else if (s && s.collectedAt > started && s.collectedAt !== lastCollected && s.jobsComplete !== false) {
+    } else if (!adopted && !seen && s && s.collectedAt > started && s.collectedAt !== lastCollected && s.jobsComplete !== false) {
       lastCollected = s.collectedAt;
       if (++missing >= 3) die(`${id}: not in PBS on ${p.name} (live or history)`, 4);
     }
@@ -1035,10 +1070,22 @@ async function cmdRefresh(a) {
   const r = await call("refresh", { profile: p.name, cluster: bool(a, "cluster"), account: bool(a, "account") });
   print(r, bool(a, "json"), () => `${p.name}: ${r.jobs} jobs${r.ok ? "" : `; errors: ${r.errors.join("; ")}`}`);
 }
+function eventDeliveryLine(id, h) {
+  const wait = "run `opbs wait <id>` in the background to be told when a job ends";
+  if (!id.terminalId && !id.sessionId) return `~ not inside an Orca agent: watches give desktop notifications; ${wait}`;
+  if (!id.chat) return `~ this agent runs in a terminal: nothing is typed into terminals, so ${wait} (exit 2 = timed out: run it again)`;
+  if (h.pushToAgents === false) return `~ sending job events to agents is off in the plugin settings (\`opbs watch --push\` overrides it); ${wait}`;
+  if (h.chat === void 0) return `~ Orca chat session ${id.sessionId}: this plugin version cannot post to chats; ${wait}`;
+  if (h.chat?.checking && !h.chat.verified) return `~ Orca chat session ${id.sessionId}: still checking Orca's CLI; run \`opbs doctor\` again in a few seconds`;
+  if (h.chat?.ok && !h.chat.verified) return `\u2713 Orca chat session ${id.sessionId}: Orca's CLI can post chat messages, so job events should arrive after your turn (detected; confirmed by the first one delivered)`;
+  return h.chat?.ok ? `\u2713 Orca chat session ${id.sessionId}: job events arrive as chat messages after your turn` : `\u2717 Orca chat session ${id.sessionId}: job events cannot reach this chat (${h.chat?.message ?? "unknown"}); ${wait}`;
+}
 async function cmdDoctor() {
   const out = [];
+  let health = {};
   try {
     const h = await call("health", {}, 5e3);
+    health = h;
     out.push(`\u2713 Orca plugin running (worker pid ${h.pid})`);
   } catch (err) {
     out.push(`\u2717 Orca plugin not reachable: ${err.message}`);
@@ -1062,7 +1109,7 @@ async function cmdDoctor() {
     out.push(`  snapshot: ${s ? `${ago(s.collectedAt)}, ${s.jobs.length} jobs${s.ok ? "" : `, errors: ${s.errors.join("; ")}`}` : "none yet"}`);
   }
   const id = callerIdentity();
-  out.push(id.terminalId ? `\u2713 this shell is Orca terminal ${id.terminalId}: job events can be typed into it` : id.sessionId ? `~ Orca agent session ${id.sessionId}: events reach this agent if Orca reports its terminal` : "~ not inside an Orca agent terminal: watches give desktop notifications; use `opbs wait` to block");
+  out.push(eventDeliveryLine(id, health));
   process.stdout.write(out.join("\n") + "\n");
 }
 var PROFILE_ADD_USAGE = "opbs profile add --name <name> --host <login-host> --user <user> [--key [PATH] | --password] [--port N] [--project CODE[,CODE]] [--folders alias=path,...] [--default-folder ALIAS] [--no-restrict] [--jump user@host[:port][,next...]|none] [--jump-key PATH] [--no-ssh-config] [--pbs-servers a,b] [--timezone ZONE]";
@@ -1082,8 +1129,8 @@ var HELP = `opbs ${VERSION} \u2014 PBS Pro / OpenPBS clusters from Orca (needs t
                                          upload, add live-log tee, qsub, watch for you
   opbs cancel <id> [<id>...]           qdel (on the server that holds the job); stops watching it
   opbs log <id> [-n N] [-f]            live output (tee'd log) or PBS .OU when ended
-  opbs watch <id> [--no-push]          get an event (typed into this agent's terminal) on start/finish
-  opbs wait <id> [--timeout 4h]        block until it ends (exit 0 ok, 1 failed, 2 timeout)
+  opbs watch <id> [--no-push]          events on start/finish: a chat message in Orca's chat view, else a notification
+  opbs wait <id> [--timeout 4h]        block until it ends (0 ok, 1 failed, 2 wait timed out, 5 setup)
   opbs events [--since 24h] [-f]       job events
   opbs folders [--refresh]               work folders (aliases), free space and quota
   opbs exec [--in ALIAS] [--stdin] -- <command>
@@ -1135,3 +1182,6 @@ main().catch((err) => {
   }
   die(err.stack ?? String(err));
 });
+export {
+  eventDeliveryLine
+};

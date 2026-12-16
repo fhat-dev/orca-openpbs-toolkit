@@ -92,8 +92,6 @@ function makeToolkit() {
     notify: (t) => void notes.push(t),
     statusBar: () => {},
     changed: () => {},
-    sendToTerminal: async () => true,
-    agentInfo: async () => ({ state: 'done' as const }),
     log: () => {}
   })
   return { tk, secrets, locks: () => locks, notes }

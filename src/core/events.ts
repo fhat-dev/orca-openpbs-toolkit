@@ -66,10 +66,19 @@ export function findJob(jobs: Job[], id: string): Job | undefined {
   }
 }
 
+/** A watch's "who asked and how to reach them" fields, replaced together on re-registration. */
+const OWNER_FIELDS = ['route', 'terminalId', 'sessionId'] as const
+
 export function addWatch(w: Omit<Watch, 'createdAt'> & { createdAt?: number }): Watch {
   const f = loadWatches()
   const existing = f.watches.find((x) => x.profile === w.profile && sameJob(x.jobId, w.jobId) && !x.done)
-  const watch: Watch = { ...existing, ...w, jobId: normalizeJobId(w.jobId), createdAt: existing?.createdAt ?? w.createdAt ?? Date.now(), done: false }
+  // Who to reach is the new caller's, whole: none of the previous watcher's routing survives.
+  const kept: Partial<Watch> = { ...existing }
+  // (paneKey, agentSessionId, jobCreated: fields older workers recorded.)
+  for (const k of [...OWNER_FIELDS, 'paneKey', 'agentSessionId', 'jobCreated']) delete (kept as Record<string, unknown>)[k]
+  // Re-watching by the bare number keeps the full id an earlier poll resolved (and its marks).
+  const jobId = existing && existing.jobId.length > normalizeJobId(w.jobId).length ? existing.jobId : normalizeJobId(w.jobId)
+  const watch: Watch = { ...kept, ...w, jobId, createdAt: existing?.createdAt ?? w.createdAt ?? Date.now(), done: false }
   f.watches = f.watches.filter((x) => x !== existing)
   f.watches.push(watch)
   saveWatches(f)
@@ -114,6 +123,90 @@ export function eventText(kind: JobEventKind, j: Job | undefined, profile: strin
       return `${head}: ${summarizeSubjobs(j)}.`
     case 'vanished':
       return `${head}: no longer in PBS history, final state unknown. ${next}`
+  }
+}
+
+/** A PBS-supplied identifier (job id, queue, profile) as a plain token, or `?`. */
+function token(s: string | null | undefined): string {
+  const t = String(s ?? '').trim()
+  return /^[A-Za-z0-9._@\[\]-]{1,128}$/.test(t) ? t : '?'
+}
+
+/**
+ * The line sent to an agent (typed into its terminal or posted to its chat). Unlike
+ * `eventText`, which notifications show, it carries only validated identifiers and fixed
+ * status words: no job name, PBS comment or node list, which come from the cluster and could
+ * read as instructions. The agent reads those with `opbs job`.
+ */
+export function agentEventText(e: Pick<JobEvent, 'kind' | 'jobId' | 'profile' | 'exitStatus' | 'job'>): string {
+  const id = token(e.jobId)
+  const profile = token(e.profile)
+  const j = e.job
+  const head = `[opbs] ${id} on ${profile}`
+  const next = `Details: opbs job ${id} --profile ${profile}; output: opbs log ${id} --profile ${profile}`
+  const queue = j?.queue ? ` in ${token(j.queue)}` : ''
+  const subjobs = agentSubjobs
+  switch (e.kind) {
+    case 'started':
+      return `${head} started${queue}${j ? `, walltime ${formatWalltime(j.requested.walltimeS)}` : ''}.`
+    case 'finished': {
+      const arr = j?.isArray && j.subjobs.length ? ` Subjobs: ${subjobs(j)}.` : ''
+      return `${head} finished: ${describeExit(e.exitStatus)}${j ? ` after ${runtime(j)}` : ''}${queue}.${arr}${lateNote(j?.obittime)} ${next}`
+    }
+    case 'held':
+      return `${head} is held (the reason is in opbs job). ${next}`
+    case 'walltime-warning':
+      return j ? `${head} has used ${formatWalltime(j.used.walltimeS)} of ${formatWalltime(j.requested.walltimeS)} walltime; it will be killed (exit 143) at the limit.` : `${head} is near its walltime limit.`
+    case 'array-progress':
+      return j ? `${head}: ${subjobs(j)}.` : `${head}: array progress. ${next}`
+    case 'vanished':
+      return `${head}: no longer in PBS history, final state unknown. ${next}`
+  }
+}
+
+/** PBS job states; any other state text is shown as `?`. */
+const PBS_STATES = new Set(['B', 'E', 'F', 'H', 'M', 'Q', 'R', 'S', 'T', 'U', 'W', 'X'])
+
+/** `summarizeSubjobs` for agents: counts and PBS state letters only, nothing else from PBS. */
+function agentSubjobs(j: Job): string {
+  const by = new Map<string, number>()
+  let failed = 0
+  for (const s of j.subjobs) {
+    const st = PBS_STATES.has(s.state) ? s.state : '?'
+    by.set(st, (by.get(st) ?? 0) + 1)
+    if (isFinished(s.state) && typeof s.exitStatus === 'number' && s.exitStatus !== 0) failed++
+  }
+  const parts = [...by.entries()].map(([k, v]) => `${v} ${k}`)
+  return `${j.subjobs.length} total (${parts.join(', ')})${failed ? `, ${failed} failed` : ''}`
+}
+
+const LATE_RECOVERY = '(noticed late: this computer was asleep, offline or Orca was closed for longer than PBS keeps history)'
+
+/** What a vanished job's live log showed, as typed fields. */
+export type Recovered =
+  | { kind: 'array'; ok: number; failed: number; /** The failed subjobs whose index is known. */ failures: { index: number; exit: number }[]; unknown: number }
+  | { kind: 'finished'; exitStatus: number; at: string }
+  | { kind: 'no-exit-line' }
+
+/**
+ * The text for a vanished job recovered from its live log. `forAgent` keeps it to validated
+ * identifiers, numbers and a plain timestamp, like `agentEventText`.
+ */
+export function recoveredText(jobId: string, profile: string, r: Recovered, forAgent: boolean): string {
+  const id = forAgent ? token(jobId) : jobId
+  const prof = forAgent ? token(profile) : profile
+  const next = `Output: opbs log ${id} --profile ${prof}`
+  switch (r.kind) {
+    case 'array': {
+      const list = r.failures.slice(0, 20).map((f) => `${f.index}:${f.exit}`).join(' ')
+      return `[opbs] array ${id} on ${prof} ended, read from its subjobs' live logs because PBS no longer has the record: ${r.ok} ok, ${r.failed} failed${list ? ` (index:exit ${list})` : ''}${r.unknown ? `, ${r.unknown} without an exit line` : ''} ${LATE_RECOVERY}. ${next}`
+    }
+    case 'finished': {
+      const at = forAgent && !/^[0-9TZ:.+\- ]{1,40}$/.test(r.at) ? 'an unknown time' : r.at
+      return `[opbs] ${id} on ${prof} finished at ${at} (cluster time): ${describeExit(r.exitStatus)}, read from its live log because PBS no longer has the record ${LATE_RECOVERY}. ${next}`
+    }
+    case 'no-exit-line':
+      return `[opbs] ${id} on ${prof}: no longer in PBS history and its log has no exit line for its last run (killed hard, or the script replaced the toolkit's EXIT trap). ${next}`
   }
 }
 
@@ -176,6 +269,15 @@ export function detectEvents(
   for (const w of file.watches) {
     if (w.profile !== profile || w.done) continue
     const j = findJob(jobs, w.jobId)
+    // Marks are kept under the full job id. A bare id resolving to the full one brings its
+    // counters along (merged with any the full id already has), so flags are never lost.
+    if (j && j.id !== w.jobId) {
+      const bare = `${profile}/${w.jobId}`
+      const full = `${profile}/${j.id}`
+      if (marks[bare]) marks[full] = { ...marks[bare], ...marks[full] }
+      delete marks[bare]
+      w.jobId = j.id // resolve a bare sequence number to the full id
+    }
     const key = `${profile}/${w.jobId}`
     const mark = (marks[key] ??= {})
     const emit = (kind: JobEventKind) => {
@@ -192,6 +294,7 @@ export function detectEvents(
         exitStatus: j?.exitStatus,
         comment: j?.comment,
         text: eventText(kind, j, profile, j?.id ?? w.jobId),
+        watchCreatedAt: w.createdAt,
         job: j
       })
     }
@@ -203,15 +306,16 @@ export function detectEvents(
       if (mark.missing >= 3 && now - w.createdAt > 10 * 60_000) {
         emit('vanished')
         w.done = true
+        w.doneAt = now
       }
       continue
     }
     mark.missing = 0
-    if (j.id !== w.jobId) w.jobId = j.id // resolve a bare sequence number to the full id
     const prev = w.lastState
     if (isFinished(j.state)) {
       emit('finished')
       w.done = true
+      w.doneAt = now
     } else if (RUNNING.has(j.state) && (prev === undefined ? (j.stime ?? 0) >= w.createdAt - 60_000 : !RUNNING.has(prev))) {
       emit('started')
     } else if (j.state === 'H' && prev !== 'H') {
@@ -232,9 +336,13 @@ export function detectEvents(
     }
     w.lastState = j.state
   }
-  // Forget finished watches after a day, so the file does not grow forever.
+  // Forget finished watches a day after they finished (not after they were made: a watch that
+  // just finished must still be there when its event is routed), so the file does not grow
+  // forever. Marks go with their watches.
   const keep = now - 24 * 3600_000
-  file.watches = file.watches.filter((w) => !w.done || (w.createdAt > keep))
+  file.watches = file.watches.filter((w) => !w.done || (w.doneAt ?? w.createdAt) > keep)
+  const live = new Set(file.watches.map((w) => `${w.profile}/${w.jobId}`))
+  for (const k of Object.keys(marks)) if (k.startsWith(`${profile}/`) && !live.has(k)) delete marks[k]
   return out
 }
 

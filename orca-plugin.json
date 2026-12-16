@@ -3,7 +3,7 @@
   "id": "openpbs-toolkit",
   "name": "OpenPBS Toolkit",
   "version": "0.1.0",
-  "description": "PBS Pro / OpenPBS clusters for agents in Orca: saved cluster profiles with unattended SSH (keys or a stored password), job monitor, live job logs, and job-finished events pushed to the agent that submitted.",
+  "description": "PBS Pro / OpenPBS clusters for agents in Orca: saved cluster profiles with unattended SSH (keys or a stored password), job monitor, live job logs, and job-finished events posted to chat-view agents and desktop notifications.",
   "author": { "name": "miaopas" },
   "repository": "https://github.com/fhat-dev/orca-openpbs-toolkit",
   "license": "MIT",
@@ -16,8 +16,6 @@
     { "kind": "secrets:own" },
     { "kind": "settings:own" },
     { "kind": "notifications:show" },
-    { "kind": "terminal:send" },
-    { "kind": "agent:read" },
     { "kind": "workspace:read" },
     { "kind": "workspace:write" }
   ],
@@ -33,9 +31,6 @@
       { "id": "openpbs.dashboard", "title": "OpenPBS: Open dashboard" },
       { "id": "openpbs.installSkill", "title": "OpenPBS: Install agent skill (Claude Code, Codex)" }
     ],
-    "events": [
-      { "on": "agent.status.changed" }
-    ],
     "hooks": [
       { "event": "agent.launch.before", "onError": "pass" }
     ],
@@ -49,7 +44,7 @@
       { "key": "accountEveryMinutes", "title": "Collect allocation and quota every (minutes)", "type": "integer", "default": 60, "minimum": 15, "maximum": 1440 },
       { "key": "historyMode", "title": "History to keep", "type": "string", "default": "jobs", "enum": ["off", "jobs", "summary"], "enumLabels": ["Nothing", "My finished jobs", "My jobs + cluster load over time"] },
       { "key": "historyRetentionDays", "title": "Keep history for (days, 0 = forever)", "type": "integer", "default": 90, "minimum": 0, "maximum": 3650 },
-      { "key": "pushToAgents", "title": "Type job events into the submitting agent's terminal", "description": "Only when the agent is idle; queued while it is working.", "type": "boolean", "default": true },
+      { "key": "pushToAgents", "title": "Send job events to the submitting agent", "description": "For agents in Orca's chat view: posted as a chat message that Orca queues behind its turn. Nothing is typed into terminals; terminal agents run opbs wait.", "type": "boolean", "default": true },
       { "key": "notifyDesktop", "title": "Desktop notifications", "type": "string", "default": "all", "enum": ["all", "watched", "off"], "enumLabels": ["Any of my jobs finishing", "Watched jobs only", "Off"] },
       { "key": "notifyFactChanges", "title": "Notify when a cluster's rules change", "description": "Queue limits, routing, node pools, or maintenance-sized reservations.", "type": "boolean", "default": true },
       { "key": "walltimeWarnPercent", "title": "Warn watched jobs at this % of walltime", "type": "integer", "default": 90, "minimum": 50, "maximum": 99 }

@@ -368,18 +368,26 @@ export interface Watch {
   jobId: string
   profile: string
   createdAt: Millis
-  /** Orca terminal of the agent that asked; the worker types events into it. */
+  /**
+   * Where the agent that asked runs: Orca's chat view (events are posted to it as chat
+   * messages) or a terminal (nothing is typed into terminals; it runs `opbs wait`). Absent in
+   * watches from before routes, or when Orca could not say (looked up when an event comes).
+   */
+  route?: 'terminal' | 'chat'
+  /** Orca terminal of the agent that asked, when it runs in one (recorded, never typed into). */
   terminalId?: string
-  /** Orca agent session id, used to find the terminal when terminalId is missing. */
+  /** The asking agent's Orca session id (`ORCA_AGENT_SESSION_ID`), what `orca agent send/show` take. */
   sessionId?: string
   cwd?: string
   note?: string
-  /** Type events into the agent's terminal. Default from settings. */
+  /** Post events to a chat-view agent. Default from settings; true also overrides the setting being off. */
   push?: boolean
   /** Event kinds to deliver; default all. */
   on?: JobEventKind[]
   lastState?: string
   done?: boolean
+  /** When the worker marked it done; it is forgotten a day after that. */
+  doneAt?: Millis
 }
 
 export type JobEventKind = 'started' | 'finished' | 'held' | 'walltime-warning' | 'array-progress' | 'vanished'
@@ -394,8 +402,15 @@ export interface JobEvent {
   queue?: string
   exitStatus?: number | null
   comment?: string | null
-  /** One line, the text pushed to agents and shown in notifications. */
+  /** One line, shown in notifications and `opbs events`. */
   text: string
+  /**
+   * The line sent to the agent when it is not the default `agentEventText` (a recovered exit):
+   * only the toolkit's own words, ids and numbers, never cluster-supplied names or comments.
+   */
+  agentText?: string
+  /** The `createdAt` of the watch that produced the event: which watch (and agent) it is for. */
+  watchCreatedAt?: Millis
   job?: Job
 }
 
