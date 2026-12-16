@@ -43,6 +43,8 @@ const notice = atom<string | null>(null)
 const tab = atom('tab', 'jobs', { persist: 'plugin' })
 const profileSel = atom('profile', '', { persist: 'plugin' })
 const selectedJob = atom<string | null>(null)
+// Profile cards start folded to their name and status; these are the unfolded ones.
+const openCards = atom<string[]>('openCards', [], { persist: 'plugin' })
 const log = atom<LogView | null>(null)
 
 // Profile form: closed (the list), or open to add (editing null) or edit a profile.
@@ -594,56 +596,70 @@ function ProfileCard({ p, s }: { p: PanelState['profiles'][number]; s: PanelStat
   const def = p.defaultFolder ?? p.folders?.[0]?.alias
   // A healthy connection's route is already said by "via ..."; show the message only when it matters.
   const message = p.status.message && p.status.state !== 'connected' ? p.status.message : null
+  const open = read(openCards).includes(p.name)
   return (
     <Card>
       <Stack gap="sm">
         {/* The name keeps its width; the badges wrap under it rather than squeeze it. */}
         <Row justify="between" align="center" gap="xs" wrap>
-          <Box shrink={false}>
-            <Text weight="semibold">{p.name}</Text>
-          </Box>
+          <Row gap="xs" align="center">
+            <IconButton
+              icon={open ? 'collapse' : 'expand'}
+              label={`${open ? 'Hide' : 'Show'} ${p.name} details`}
+              variant="ghost"
+              size="sm"
+              onPress={() => set(openCards, open ? read(openCards).filter((n) => n !== p.name) : [...read(openCards), p.name])}
+            />
+            <Box shrink={false}>
+              <Text weight="semibold">{p.name}</Text>
+            </Box>
+          </Row>
           <Row gap="xs" align="center">
             {isDefault ? <Badge tone="accent">default</Badge> : null}
             {connBadge(p)}
           </Row>
         </Row>
-        <Text muted size="sm">{`${p.user}@${p.host}${p.port && p.port !== 22 ? `:${p.port}` : ''}${p.jumps?.length ? ` via ${jumpText(p.jumps)}` : ''}`}</Text>
         {message ? <Text size="sm" tone={p.status.state === 'locked' ? 'danger' : 'warning'}>{message}</Text> : null}
         {p.passwordWarning ? <Text size="sm" tone="warning">{p.passwordWarning}</Text> : null}
-        <KeyValue
-          label={`${p.name} details`}
-          items={[
-            { label: 'Login', value: p.auth === 'key' ? 'SSH key' : 'Password' },
-            { label: 'PBS', value: servers.length ? `${servers.join(', ')}${zone ? ` · ${zone}` : ''}` : 'found on first connect' },
-            ...(p.projects.length ? [{ label: 'Projects', value: p.projects.map((x) => x.code).join(', ') }] : [])
-          ]}
-        />
-        {p.folders?.length ? (
-          <Stack gap="xs">
-            {p.folders.map((f) => {
-              const fig = shortUsage(usage.find((x) => x.alias === f.alias))
-              // Paths wrap: a cut-off path hides the part that tells folders apart.
-              return <Line key={f.alias} title={`${f.alias}${f.alias === def ? ' (default)' : ''}${fig ? ` · ${fig}` : ''}`} detail={jobFiles(f.path, p.user, d?.home).base} />
-            })}
+        {open ? (
+          <Stack gap="sm">
+            <Text muted size="sm">{`${p.user}@${p.host}${p.port && p.port !== 22 ? `:${p.port}` : ''}${p.jumps?.length ? ` via ${jumpText(p.jumps)}` : ''}`}</Text>
+            <KeyValue
+              label={`${p.name} details`}
+              items={[
+                { label: 'Login', value: p.auth === 'key' ? 'SSH key' : 'Password' },
+                { label: 'PBS', value: servers.length ? `${servers.join(', ')}${zone ? ` · ${zone}` : ''}` : 'found on first connect' },
+                ...(p.projects.length ? [{ label: 'Projects', value: p.projects.map((x) => x.code).join(', ') }] : [])
+              ]}
+            />
+            {p.folders?.length ? (
+              <Stack gap="xs">
+                {p.folders.map((f) => {
+                  const fig = shortUsage(usage.find((x) => x.alias === f.alias))
+                  // Paths wrap: a cut-off path hides the part that tells folders apart.
+                  return <Line key={f.alias} title={`${f.alias}${f.alias === def ? ' (default)' : ''}${fig ? ` · ${fig}` : ''}`} detail={jobFiles(f.path, p.user, d?.home).base} />
+                })}
+              </Stack>
+            ) : (
+              <Text muted size="sm">{`Job files in ${jobFiles(p.scratch ?? '', p.user, d?.home).base}/.opbs`}</Text>
+            )}
+            {d?.notes?.length ? <Text size="sm" tone="warning">{d.notes.join('; ')}</Text> : null}
+            <Row gap="xs" align="center" wrap>
+              <Button size="sm" variant="outline" onPress={() => openForm(p)}>
+                Edit
+              </Button>
+              <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
+                Test
+              </Button>
+              {!isDefault ? (
+                <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name }))}>
+                  Make default
+                </Button>
+              ) : null}
+              <IconButton icon="delete" label={`Remove ${p.name}`} tone="danger" variant="ghost" size="sm" onPress={() => void act('Removing…', () => plugin.request('profile.remove', { name: p.name }))} />
+            </Row>
           </Stack>
-        ) : (
-          <Text muted size="sm">{`Job files in ${jobFiles(p.scratch ?? '', p.user, d?.home).base}/.opbs`}</Text>
-        )}
-        {d?.notes?.length ? <Text size="sm" tone="warning">{d.notes.join('; ')}</Text> : null}
-        <Row gap="xs" align="center" wrap>
-          <Button size="sm" variant="outline" onPress={() => openForm(p)}>
-            Edit
-          </Button>
-          <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
-            Test
-          </Button>
-          {!isDefault ? (
-            <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name }))}>
-              Make default
-            </Button>
-          ) : null}
-          <IconButton icon="delete" label={`Remove ${p.name}`} tone="danger" variant="ghost" size="sm" onPress={() => void act('Removing…', () => plugin.request('profile.remove', { name: p.name }))} />
-        </Row>
+        ) : null}
       </Stack>
     </Card>
   )
