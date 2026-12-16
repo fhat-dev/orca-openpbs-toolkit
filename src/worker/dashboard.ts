@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { DASHBOARD_DIR, DASHBOARD_FILE } from '../core/projectfile.ts'
-import { workspaceById } from '../core/origins.ts'
+import { originOf, workspaceById, type WorkspaceRow as OriginRow } from '../core/origins.ts'
 
 export type FocusContext = { workspaceId?: string; displayName?: string; branch?: string } | null
 export type WorkspaceRow = { id: string; name: string; path: string; hostId: string | null; branch?: string | null }
@@ -119,4 +119,16 @@ export async function openDashboard(host: DashboardHost): Promise<{ path: string
     throw err
   }
   return { path, created }
+}
+
+/**
+ * The Orca project the dashboard starts on: the focused workspace's. The dashboard opens only in
+ * a workspace on this computer, so a focused SSH, WSL or remote-runtime workspace cannot be the
+ * tab's own (it was restored or opened while that one had focus): then none, and it shows all.
+ */
+export function dashboardProject(ctx: FocusContext, rows: readonly OriginRow[]): { projectId: string | null; project: string; workspaceId: string; workspace: string } | null {
+  const w = focusedWorkspace(ctx, rows)
+  if (!w || !isLocalWorkspace(w)) return null
+  const o = originOf(w)
+  return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace }
 }

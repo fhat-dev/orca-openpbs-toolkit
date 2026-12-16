@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { focusedWorkspace, openDashboard, withExcludeLine, type DashboardHost } from '../src/worker/dashboard.ts'
+import { dashboardProject, focusedWorkspace, openDashboard, withExcludeLine, type DashboardHost } from '../src/worker/dashboard.ts'
 
 function fakeHost(path: string, extra: Partial<{ hostId: string | null; focused: string | null; failOpen: boolean }> = {}) {
   const opened: [string, string][] = []
@@ -93,4 +93,17 @@ test('the focused workspace is found when Orca names it differently in readConte
     openEditor: async (id, p) => void opened.push([id, p])
   })
   assert.deepEqual(opened, [['list-9', '.openpbs/dashboard.opbs']])
+})
+
+test('the dashboard starts on the focused project only when that workspace is on this computer', () => {
+  const rows = [
+    { id: 'L', name: 'local', project: 'toolkit', projectId: 'repoL', path: '/Users/me/toolkit', branch: 'main', hostId: 'local' },
+    { id: 'S', name: 'wt1', project: 'sim', projectId: 'repoS', path: '/home/me/sim/wt1', branch: 'wt1', hostId: 'ssh:gpu-box' },
+    { id: 'W', name: 'wsl', project: 'w', projectId: 'repoW', path: '\\\\wsl.localhost\\Ubuntu\\home\\me', branch: null, hostId: 'local' }
+  ]
+  assert.deepEqual(dashboardProject({ workspaceId: 'L' }, rows), { projectId: 'repoL', project: 'toolkit', workspaceId: 'L', workspace: 'local' })
+  assert.equal(dashboardProject({ workspaceId: 'S' }, rows), null, 'an SSH worktree cannot hold the dashboard tab')
+  assert.equal(dashboardProject({ workspaceId: 'repoS::/home/me/sim/wt1' }, rows), null)
+  assert.equal(dashboardProject({ workspaceId: 'W' }, rows), null, 'nor a WSL folder')
+  assert.equal(dashboardProject(null, rows), null)
 })
