@@ -250,6 +250,8 @@ export class Toolkit {
   private submitting = new Set<{ profile: string }>()
   /** Old names of renames still deleting their stored password: not available to a new profile yet. */
   private renamingFrom = new Set<string>()
+  /** New names of renames in progress: reserved from the first await, so no profile takes them meanwhile. */
+  private renamingTo = new Set<string>()
   private lastCluster = new Map<string, number>()
   private lastAccount = new Map<string, number>()
   private pending: Pending[] = []
@@ -396,7 +398,7 @@ export class Toolkit {
 
   async saveProfile(input: ProfileInput, password?: string): Promise<Profile> {
     const existing = loadProfiles().profiles.find((p) => p.name === input.name)
-    if (!existing && this.renamingFrom.has(input.name)) throw new RpcError('busy', `profile "${input.name}" is being renamed; try again in a moment`, 409)
+    if (!existing && (this.renamingFrom.has(input.name) || this.renamingTo.has(input.name))) throw new RpcError('busy', `profile "${input.name}" is being renamed; try again in a moment`, 409)
     const p = buildProfile(input, existing)
     const identityChanged = !!existing && loginIdentity(existing) !== loginIdentity(p)
     // Stop the old connection first, so an in-flight login with the old settings cannot finish.
@@ -426,30 +428,38 @@ export class Toolkit {
     const p = f.profiles.find((x) => x.name === from)
     if (!p) throw new RpcError('no_profile', `no profile named "${from}"`, 404)
     if (f.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
-    if (this.renamingFrom.has(to)) throw new RpcError('busy', `profile "${to}" is being renamed; try again in a moment`, 409)
-    // Stop polling and the connection under the old name first.
-    clearTimeout(this.timers.get(from))
-    this.timers.delete(from)
-    await this.inflight.get(from)?.catch(() => {})
-    this.pool.drop(from)
-    // The secret is bound to the account (user@host:port), not the name: move it as it is.
-    const secret = await this.host.getPassword(from)
-    if (secret) await this.host.setPassword(to, secret)
-    // Read the list again: it may have changed while the secret moved.
-    const g = loadProfiles()
-    const q = g.profiles.find((x) => x.name === from)
-    if (!q) throw new RpcError('no_profile', `profile "${from}" was removed while it was being renamed`, 404)
-    if (g.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
-    q.name = to
-    if (g.defaultProfile === from) g.defaultProfile = to
-    // Everything keyed by the name moves with the profile list, before anything else is awaited:
-    // a profile created under the old name, or a submit, never sees the move half done.
+    if (this.renamingFrom.has(to) || this.renamingTo.has(to)) throw new RpcError('busy', `profile "${to}" is being renamed; try again in a moment`, 409)
+    // Reserve the new name before anything is awaited: saveProfile refuses it until the rename ends.
+    this.renamingTo.add(to)
+    let secret: string | null = null
+    let q: Profile | undefined
     try {
+      // Stop polling and the connection under the old name first.
+      clearTimeout(this.timers.get(from))
+      this.timers.delete(from)
+      await this.inflight.get(from)?.catch(() => {})
+      this.pool.drop(from)
+      // The secret is bound to the account (user@host:port), not the name: move it as it is.
+      secret = await this.host.getPassword(from)
+      if (secret) await this.host.setPassword(to, secret)
+      // Read the list again: it may have changed while the secret moved.
+      const g = loadProfiles()
+      q = g.profiles.find((x) => x.name === from)
+      if (!q) throw new RpcError('no_profile', `profile "${from}" was removed while it was being renamed`, 404)
+      if (g.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
+      q.name = to
+      if (g.defaultProfile === from) g.defaultProfile = to
+      // Everything keyed by the name moves with the profile list, before anything else is awaited:
+      // a profile created under the old name, or a submit, never sees the move half done.
       saveProfiles(g)
     } catch (err) {
-      // Nothing moved: the profile keeps its name and password; drop the copy made for the new name.
+      // Nothing moved: drop the copy of the password made for the new name, and poll the
+      // profile again under its old name (unless it is gone).
       if (secret) await this.host.deletePassword(to).catch(() => {})
+      if (loadProfiles().profiles.some((x) => x.name === from)) this.schedule(from, 2_000)
       throw err
+    } finally {
+      this.renamingTo.delete(to)
     }
     try {
       if (existsSync(paths.monitorDir(from)) && !existsSync(paths.monitorDir(to))) {

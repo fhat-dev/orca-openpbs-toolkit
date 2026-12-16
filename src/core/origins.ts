@@ -71,8 +71,8 @@ const inside = (dir: string, root: string) => dir === root || dir.startsWith(roo
 /**
  * The `workspace.list` row for an id as another part of Orca gives it. The launch hook and
  * `readContext` may name a worktree `<repo-id>::<path>` where the list has another id: then the
- * row with that path (on this computer, compared as the file system does), preferring the one
- * of that repository, and only when that leaves exactly one.
+ * row with that path (on this computer, compared as the file system does); among several, the
+ * one of that repository, and only when that leaves exactly one.
  */
 export function workspaceById<W extends WorkspaceRow>(id: string | undefined, rows: readonly W[], isLocal: (w: W) => boolean = () => true): W | undefined {
   if (!id) return undefined
@@ -85,6 +85,9 @@ export function workspaceById<W extends WorkspaceRow>(id: string | undefined, ro
   const local = canonicalPath(path)
   const written = pathAsWritten(path)
   const byPath = rows.filter((r) => (isLocal(r) ? canonicalPath(r.path) === local : pathAsWritten(r.path) === written))
+  // One row with that path is the one, whatever its project id (Orca's list may not use the
+  // repository id the hook does). The project rules only pick among several.
+  if (byPath.length === 1) return byPath[0]
   const ofRepo = byPath.filter((r) => r.projectId === repo)
   if (ofRepo.length === 1) return ofRepo[0]
   // A row of another known project is never this one; one with no project may be.
@@ -182,7 +185,7 @@ export interface OriginRecord extends OrcaOrigin {
   account?: string
   /** The job's PBS `ctime`, bound on the first poll that shows it; later polls must match it exactly. */
   ctime?: Millis
-  /** The time zone `ctime` was read in: after the profile's zone changes the binding is made again. */
+  /** The time zone `ctime` was read in: after the profile's zone changes it is bound again (see originFits). */
   ctimeZone?: string
 }
 
@@ -214,6 +217,21 @@ const UNSEEN_GRACE_MS = 7 * 86400_000
  * hours or days off. Once bound, only the exact `ctime` matches.
  */
 export const CTIME_SKEW_MS = 30 * 60_000
+/**
+ * A profile's time zone can be wrong (discovery fell back to UTC) or change later. PBS times read
+ * in the wrong zone are off by the zone difference: a whole number of quarter hours, at most
+ * ZONE_OFFSET_MAX_MS. So before binding, a `ctime` that far from the submit also counts when it
+ * is within ZONE_RESIDUE_MS of such an offset (the clocks' own skew).
+ */
+const QUARTER_HOUR_MS = 15 * 60_000
+const ZONE_OFFSET_MAX_MS = 14 * 3600_000
+const ZONE_RESIDUE_MS = 5 * 60_000
+
+/** `delta` is a time-zone difference (plus at most `residue` of clock skew). */
+function zoneShift(delta: number, residue: number): boolean {
+  const steps = Math.round(delta / QUARTER_HOUR_MS)
+  return Math.abs(steps * QUARTER_HOUR_MS) <= ZONE_OFFSET_MAX_MS && Math.abs(delta - steps * QUARTER_HOUR_MS) <= residue
+}
 
 export function loadOrigins(): OriginsFile {
   const f = readJson<OriginsFile>(paths.origins(), { version: 1, jobs: {} })
@@ -260,13 +278,19 @@ const isBound = (o: OriginRecord, zone?: string) => o.ctime !== undefined && (zo
 
 /**
  * Whether a recorded origin is this job's: same cluster account, and PBS created it when it was
- * submitted (exactly the bound creation time once there is one, read in the same zone).
+ * submitted. Once bound: exactly the bound creation time, read in the same zone; after the
+ * profile's zone changed, the bound time read in the old zone and this one differ by the zones'
+ * difference (exactly whole quarter hours), and the record is bound again in the new zone.
+ * Before binding: within CTIME_SKEW_MS of the submit, or off by a zone difference (the profile's
+ * zone may be wrong).
  */
 export function originFits(j: Pick<Job, 'ctime'>, o: OriginRecord, account?: string, zone?: string): boolean {
   if (o.account && account && o.account !== account) return false
   if (!j.ctime) return o.ctime === undefined
   if (isBound(o, zone)) return j.ctime === o.ctime
-  return Math.abs(j.ctime - o.at) <= CTIME_SKEW_MS
+  if (o.ctime !== undefined) return zoneShift(j.ctime - o.ctime, 0)
+  const delta = j.ctime - o.at
+  return Math.abs(delta) <= CTIME_SKEW_MS || zoneShift(delta, ZONE_RESIDUE_MS)
 }
 
 /**
