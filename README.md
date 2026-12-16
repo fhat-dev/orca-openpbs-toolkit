@@ -1,55 +1,30 @@
 # OpenPBS Toolkit
 
 **PBS Pro / OpenPBS clusters for the agents you run in [Orca](https://github.com/stablyai/orca).**
-Save a cluster login once; then you and your agents submit, size, watch and debug jobs without
-typing a password, polling `qstat`, or guessing queue limits. When a job finishes, the agent
-that submitted it is told.
 
-![The OpenPBS dashboard: every job across the cluster, with state, resources, walltime and the Orca project it came from](images/screenshots/dashboard-jobs.png)
+Your agent sizes the job from the cluster's own rules, submits it, and ends its turn. Hours
+later the plugin posts the job's result into the chat, and the agent picks up where it left
+off: no passwords, no polling `qstat`, no guessing queue limits.
 
-<table>
-  <tr>
-    <td width="25%"><img src="images/screenshots/panel-jobs.png" alt="Sidebar: active and finished jobs"></td>
-    <td width="25%"><img src="images/screenshots/panel-facts.png" alt="Sidebar: the cluster's queue limits and node shapes"></td>
-    <td width="25%"><img src="images/screenshots/panel-events.png" alt="Sidebar: watched jobs and recent job events"></td>
-    <td width="25%"><img src="images/screenshots/panel-profiles.png" alt="Sidebar: cluster profiles"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Your jobs</sub></td>
-    <td align="center"><sub>The cluster's rules</sub></td>
-    <td align="center"><sub>Job events</sub></td>
-    <td align="center"><sub>Cluster profiles</sub></td>
-  </tr>
-</table>
-
-<sub>Screenshots show a made-up cluster (`login.hpc.example.org`, user `alice`).</sub>
+![An agent in Orca checks where a 4-GPU job lands, submits it, waits without polling, and reports the result when the job-finished event arrives](images/chat-demo.gif)
 
 ## Features
 
-- **One login per cluster, held for you.** A profile is a login host, a username and an SSH key
-  or password. The plugin keeps one SSH connection per profile, so agents never see or type
-  credentials. Jump hosts and `~/.ssh/config` aliases work as they do for `ssh`.
-- **Nothing cluster-specific to configure.** On first connect it finds `qstat`, the PBS servers
-  and the peers that routing queues send jobs to, the time zone PBS prints times in, and the
-  work folders you have.
-- **Job events instead of polling.** `opbs submit` watches the job. When it starts, nears its
-  walltime or finishes, the submitting agent in Orca's chat view gets a one-line message, and
-  you get a desktop notification. Agents in a terminal run `opbs wait <id>`.
-- **The cluster's rules, as memory for agents.** Routing, walltime/CPU/GPU ranges, per-user
-  running and queued limits, node shapes and maintenance reservations, read from PBS itself and
-  kept in `FACTS.md`. When a limit or route changes you are notified. `opbs advise` says which
-  queue a request lands in, and what the limits and backlog are there.
-- **Live job output.** `opbs log <id> -f` follows a job's output while it runs (PBS itself only
-  copies `.OU` back at the end).
-- **Work folders.** Each profile has named folders (`scratch`, `home`, `proj-md`, ...) jobs may
-  run in; agents pick one by name, so nothing lands in a small home directory by accident. Free
-  space and quota are shown per folder.
-- **Sidebar panel, dashboard and status bar.** Jobs, cluster load, facts, events and profiles
-  in the sidebar; a full-page dashboard with filters and a large live log; a status-bar item.
-- **An agent skill for Claude Code and Codex** that teaches agents all of the above. One click
-  installs it.
+- **Logins held for you.** Save a cluster once (SSH key or password, jump hosts included); the
+  plugin keeps the connection, and agents never see credentials.
+- **Job events instead of polling.** When a job starts, nears its walltime or finishes, the
+  agent that submitted it gets a message in its chat, and you get a desktop notification.
+- **The cluster's rules, known up front.** Queue routing, walltime and GPU limits, per-user caps
+  and node shapes come from PBS itself, so agents size jobs to fit. You are told when they change.
+- **Live logs and work folders.** Follow a job's output while it runs; jobs run only in the
+  folders you allow.
+- **A sidebar and a dashboard.** Your jobs, cluster load and events at a glance in Orca.
+- **Zero cluster setup.** It finds `qstat`, the PBS servers and time zone on first connect.
+- **A skill for Claude Code and Codex**, installed with one click, that teaches agents all this.
 
-![The dashboard's cluster view: node pools, queues and reservations](images/screenshots/dashboard-cluster.png)
+![The OpenPBS dashboard in Orca: every job with its state, resources, walltime and the Orca project it came from](images/dashboard.png)
+
+<sub>The chat above is an illustration of a session, and both pictures use a made-up cluster (`hpc`, user `alice`); the `opbs` output and the event text are the toolkit's real wording.</sub>
 
 ## Install
 
@@ -243,9 +218,11 @@ the CLI. Fixtures in `test/fixtures/` are real PBS dumps with personal and site 
 (`scripts/scrub-fixtures.mjs <your-username>` handles personal data; run it on any new dump
 before committing).
 
-The screenshots come from the made-up cluster in `src/panel/demo.ts`:
-`node scripts/screenshots.mjs dashboard` (headless Chrome) and
-`node scripts/screenshots.mjs panel` (with Orca's window minimized).
+The README's pictures use made-up data: `node scripts/screenshots.mjs chat` builds
+`images/chat-demo.gif` from `scripts/chat-demo.html` (headless Chrome and ffmpeg), and
+`node scripts/screenshots.mjs dashboard` the dashboard from `src/panel/demo.ts`.
+`node scripts/screenshots.mjs panel` (with Orca's window minimized) shoots the sidebar into
+`images/screenshots/`.
 
 Layout: `src/core/` (pure logic: SSH, route, discovery, PBS parsers, collector, events, store,
 broker), `src/worker/` (Orca worker), `src/panel/` (sidebar panel, no build step),

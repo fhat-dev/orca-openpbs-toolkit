@@ -1,14 +1,16 @@
-// Regenerates the README screenshots in images/screenshots/ from the made-up cluster in
-// src/panel/demo.ts (no real cluster, host or account is involved).
+// Pictures of the plugin from made-up data (src/panel/demo.ts, scripts/chat-demo.html): no real
+// cluster, host or account is involved. The README uses images/chat-demo.gif and
+// images/dashboard.png; the rest go to images/screenshots/ (git-ignored), for store listings.
 //
 //   node scripts/screenshots.mjs dashboard   # the dashboard, in headless Chrome
 //   node scripts/screenshots.mjs panel       # the sidebar panel, via `orca plugin shot --scenario`
+//   node scripts/screenshots.mjs chat        # images/chat-demo.gif from scripts/chat-demo.html (needs ffmpeg)
 //
 // Panel shots draw inside Orca's window, so minimize Orca first (Orca refuses otherwise).
 // Run `npm run build` first so dist/dashboard.js is current.
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -17,12 +19,33 @@ const out = join(root, 'images/screenshots')
 mkdirSync(out, { recursive: true })
 const what = process.argv[2] ?? 'dashboard'
 
-if (what === 'panel') {
+const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+
+if (what === 'chat') {
+  // One PNG per step of the conversation, then a GIF that holds each for its own time.
+  const page = join(root, 'scripts/chat-demo.html')
+  const dom = execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--virtual-time-budget=500', '--dump-dom', `file://${page}#step=0`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const holds = JSON.parse(/<title>(.*?)<\/title>/s.exec(dom)[1])
+  const dir = mkdtempSync(join(tmpdir(), 'opbs-chat-'))
+  try {
+    const list = []
+    holds.forEach((ms, i) => {
+      const png = join(dir, `${String(i).padStart(3, '0')}.png`)
+      execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2', '--window-size=900,560', '--default-background-color=00000000', '--virtual-time-budget=500', `--screenshot=${png}`, `file://${page}#step=${i}`], { stdio: 'ignore' })
+      list.push(`file '${png}'`, `duration ${ms / 1000}`)
+    })
+    list.push(list.at(-2)) // the concat demuxer drops the last duration otherwise
+    writeFileSync(join(dir, 'frames.txt'), list.join('\n') + '\n')
+    const gif = join(root, 'images/chat-demo.gif')
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', join(dir, 'frames.txt'), '-vf', 'scale=1350:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];[b][p]paletteuse=dither=none', '-loop', '0', gif], { stdio: 'inherit' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+} else if (what === 'panel') {
   for (const s of ['jobs', 'cluster', 'facts', 'events', 'profiles']) {
     execFileSync('orca', ['plugin', 'shot', '.', '--scenario', s, '--width', '360', '--theme', 'dark', '--out', join(out, `panel-${s}.png`)], { cwd: root, stdio: 'inherit' })
   }
 } else {
-  const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   const dir = mkdtempSync(join(tmpdir(), 'opbs-shot-'))
   try {
     // A stand-in for the `orca` object Orca gives editor frames, answering from the demo data.
@@ -64,8 +87,9 @@ if (what === 'panel') {
       writeFileSync(html, `<!doctype html><html class="dark"><head><meta charset="utf-8"></head><body><script type="module" src="page.js"></script><script>${press}</script></body></html>`)
       execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2', `--window-size=1280,${shot.height}`, '--virtual-time-budget=4000', '--allow-file-access-from-files', `--screenshot=${join(out, `${shot.name}.png`)}`, `file://${html}`], { stdio: 'ignore' })
     }
+    copyFileSync(join(out, 'dashboard-jobs.png'), join(root, 'images/dashboard.png'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
-console.log(`wrote ${what} screenshots to images/screenshots/`)
+console.log(what === 'chat' ? 'wrote images/chat-demo.gif' : `wrote ${what} screenshots to images/screenshots/${what === 'dashboard' ? ' and images/dashboard.png' : ''}`)

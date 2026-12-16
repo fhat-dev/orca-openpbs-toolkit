@@ -1,0 +1,149 @@
+<!doctype html>
+<!--
+  The README's chat animation: an agent sizes a job, submits it, ends its turn, and is woken by
+  the job's event. scripts/screenshots.mjs (mode `chat`) captures it one step at a time
+  (#step=N) and joins the frames into images/chat-demo.gif. Everything here is made up; the
+  opbs lines follow the CLI's and the event's real wording.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #0b0b0c; --panel: #111113; --card: #18181b; --line: #27272a; --fg: #ececef; --muted: #9b9ba3;
+    --accent: #4493f8; --ok: #4ade80; --tool: #141417; --user: #1f2937;
+    font-family: -apple-system, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { width: 900px; height: 560px; padding: 0; }
+  .win { position: relative; width: 900px; height: 560px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; color: var(--fg); }
+  .bar { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--muted); }
+  .dots { display: flex; gap: 6px; margin-right: 8px; }
+  .dots i { width: 11px; height: 11px; border-radius: 50%; background: #3f3f46; display: block; }
+  .bar b { color: var(--fg); font-weight: 600; }
+  .bar .status { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .pill { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.run { color: #93c5fd; border-color: #1e3a5f; }
+  .pill.done { color: var(--ok); border-color: #14532d; }
+  .feed { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; padding: 18px 22px 14px; }
+  .feed > * { flex: none; }
+  .msg { font-size: 14px; line-height: 1.5; max-width: 760px; }
+  .user { align-self: flex-end; background: var(--user); padding: 9px 13px; border-radius: 12px 12px 4px 12px; max-width: 600px; }
+  .agent { align-self: flex-start; }
+  .agent code, .user code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12.5px; background: #1f1f23; padding: 1px 5px; border-radius: 4px; }
+  .tool { align-self: stretch; background: var(--tool); border: 1px solid var(--line); border-radius: 8px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; line-height: 1.55; overflow: hidden; }
+  .tool .cmd { padding: 7px 11px; color: var(--fg); display: flex; gap: 8px; align-items: center; }
+  .tool .cmd .k { color: var(--muted); }
+  .tool .out { padding: 0 11px 8px 27px; color: #b4b4bc; white-space: pre; }
+  .tool .spin { margin-left: auto; color: var(--muted); font-size: 11px; }
+  .sep { align-self: center; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 10px; width: 100%; }
+  .sep::before, .sep::after { content: ''; flex: 1; border-top: 1px dashed var(--line); }
+  .event { align-self: stretch; border: 1px solid #1e3a5f; background: #0f1a2a; border-radius: 8px; padding: 9px 12px; font-size: 13px; line-height: 1.5; }
+  .event .who { font-size: 11.5px; color: #93c5fd; font-weight: 600; margin-bottom: 3px; display: flex; align-items: center; gap: 6px; }
+  .event .t { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; color: #dbe7f7; }
+  .input { flex: none; margin: 0 22px 16px; border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; font-size: 14px; color: var(--muted); background: var(--panel); min-height: 44px; }
+  .input.typing { color: var(--fg); }
+  .caret { display: inline-block; width: 1px; height: 16px; background: var(--fg); vertical-align: -3px; margin-left: 1px; }
+  .thinking { color: var(--muted); font-size: 13px; }
+  .toast { position: absolute; right: 16px; top: 52px; width: 330px; background: #1c1c20; border: 1px solid #34343a; border-radius: 10px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 12.5px; line-height: 1.45; }
+  .toast .h { font-weight: 600; display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
+  .toast .s { color: var(--muted); }
+  .ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="bar"><div class="dots"><i></i><i></i><i></i></div><b>llm-finetune</b> · agent chat<div class="status" id="status"></div></div>
+  <div class="feed" id="feed"></div>
+  <div class="input" id="input">Ask the agent…</div>
+  <div id="toast"></div>
+</div>
+<script>
+const ASK = 'Fine-tune llama on the cluster with 4 GPUs for up to a day, and tell me how it went.'
+const tool = (cmd, out, running) => `<div class="tool"><div class="cmd"><span class="k">$</span>${cmd}${running ? '<span class="spin">running…</span>' : ''}</div>${out ? `<div class="out">${out}</div>` : ''}</div>`
+const ADVISE_CMD = 'opbs advise --ngpus 4 --walltime 24:00:00'
+const ADVISE_OUT = `Lands in: gpu@pbs1  (via workq)
+Per-user limits there: running 4, queued 20; you have 0 running, 0 waiting
+Queue now: 96 running, 41 waiting (all users)
+Node pool gpu: 2 of 32 nodes idle, 14 GPUs and 900 CPUs free`
+const SUBMIT_CMD = 'opbs submit train.pbs --in scratch/llama-ft'
+const SUBMIT_OUT = `submitted 48231.pbs1 on hpc (project 10004217)
+runs in    /scratch/alice/llama-ft   (folder scratch)
+live log   /scratch/alice/.opbs/live/48231.pbs1.log   → opbs log 48231.pbs1 -f
+watching   yes — events are posted to this chat as a message after your turn`
+const LOG_CMD = 'opbs log 48231.pbs1 --profile hpc -n 4'
+const LOG_OUT = `epoch 3/3  step 4800/4800  train loss 1.31
+eval  loss 1.42  ppl 4.14   (epoch 1: 1.71)
+saved checkpoint /scratch/alice/llama-ft/ckpt-final
+done in 5:11:48`
+const EVENT = '[opbs] 48231.pbs1 on hpc finished: exit 0 (success) after 5:12:04 in gpu. Details: opbs job 48231.pbs1 --profile hpc; output: opbs log 48231.pbs1 --profile hpc'
+
+const STARTED = '[opbs] 48231.pbs1 on hpc started in gpu, walltime 24:00:00.'
+const ev = (t) => `<div class="event"><div class="who">● OpenPBS Toolkit · job event</div><div class="t">${t}</div></div>`
+const blocks = {
+  user: `<div class="msg user">${ASK}</div>`,
+  a1: `<div class="msg agent">I'll check where a 4-GPU, 24-hour job lands and what the limits are first.</div>`,
+  advRun: tool(ADVISE_CMD, '', true),
+  adv: tool(ADVISE_CMD, ADVISE_OUT),
+  subRun: tool(SUBMIT_CMD, '', true),
+  sub: tool(SUBMIT_CMD, SUBMIT_OUT),
+  a2: `<div class="msg agent">Submitted <code>48231.pbs1</code> to the <code>gpu</code> queue; two nodes are idle, so it should start soon. I'll stop here — the toolkit messages me when the job starts and when it finishes.</div>`,
+  started: ev(STARTED),
+  a2b: `<div class="msg agent">It's running. I'll wait for it to finish.</div>`,
+  later: `<div class="sep">agent idle · no polling · 5 h 12 min later</div>`,
+  event: ev(EVENT),
+  logRun: tool(LOG_CMD, '', true),
+  log: tool(LOG_CMD, LOG_OUT),
+  a3: `<div class="msg agent"><span class="ok">✓</span> Done in 5 h 12 min, exit 0. Final eval loss <b>1.42</b> (perplexity 4.14), down from 1.71 after the first epoch. The checkpoint is in <code>/scratch/alice/llama-ft/ckpt-final</code>. Want me to run the eval suite on it next?</div>`
+}
+const thinking = '<div class="thinking">Thinking…</div>'
+
+// Each step: what the feed shows (older messages scroll off the top), the input box, the
+// status pill, and the desktop notification. `hold`: ms on screen.
+const typed = (n) => ({ input: ASK.slice(0, n), hold: 90 })
+const A = ['user', 'a1']
+const steps = [
+  { feed: [], hold: 900 },
+  ...[8, 18, 30, 42, 54, 66, 78, ASK.length].map(typed),
+  { feed: [], input: ASK, hold: 600 },
+  { feed: ['user', thinking], hold: 900 },
+  { feed: [...A, 'advRun'], hold: 900 },
+  { feed: [...A, 'adv'], hold: 2600 },
+  { feed: [...A, 'adv', 'subRun'], hold: 900 },
+  { feed: [...A, 'adv', 'sub'], status: 'Q', hold: 2600 },
+  { feed: [...A, 'adv', 'sub', 'a2'], status: 'Q', hold: 3000 },
+  { feed: [...A, 'adv', 'sub', 'a2', 'started'], status: 'R', hold: 1800 },
+  { feed: [...A, 'adv', 'sub', 'a2', 'started', 'a2b'], status: 'R', hold: 1500 },
+  { feed: [...A, 'adv', 'sub', 'a2', 'started', 'a2b', 'later'], status: 'R', hold: 1500 },
+  { feed: [...A, 'adv', 'sub', 'a2', 'started', 'a2b', 'later', 'event'], status: 'F', toast: true, hold: 3400 },
+  { feed: [...A, 'adv', 'sub', 'a2', 'started', 'a2b', 'later', 'event', 'logRun'], status: 'F', hold: 900 },
+  { feed: [...A, 'adv', 'sub', 'a2', 'started', 'a2b', 'later', 'event', 'log'], status: 'F', hold: 2200 },
+  { feed: [...A, 'adv', 'sub', 'a2', 'started', 'a2b', 'later', 'event', 'log', 'a3'], status: 'F', hold: 6000 }
+]
+// Fill in the feed for typing steps from the step before.
+for (let i = 1; i < steps.length; i++) if (!steps[i].feed) steps[i].feed = steps[i - 1].feed
+
+function show(i) {
+  const s = steps[i]
+  document.getElementById('feed').innerHTML = s.feed.map((k) => blocks[k] ?? k).join('')
+  const input = document.getElementById('input')
+  if (s.input) { input.className = 'input typing'; input.innerHTML = s.input + '<span class="caret"></span>' }
+  else { input.className = 'input'; input.textContent = 'Ask the agent…' }
+  const pill = { Q: '<span class="pill">48231 queued</span>', R: '<span class="pill run">48231 running</span>', F: '<span class="pill done">48231 finished</span>' }[s.status]
+  document.getElementById('status').innerHTML = pill ? `PBS ${pill}` : ''
+  document.getElementById('toast').innerHTML = s.toast ? `<div class="toast"><div class="h">✓ PBS job done llama-ft</div><div class="s">48231.pbs1 (llama-ft) on hpc finished: exit 0 (success) after 5:12:04 in gpu.</div></div>` : ''
+}
+const m = /step=(\d+)/.exec(location.hash)
+if (m) show(Number(m[1]))
+else {
+  // Opened directly: play it.
+  let i = 0
+  const next = () => { show(i); setTimeout(next, steps[i].hold); i = (i + 1) % steps.length }
+  next()
+}
+// The capture script reads each step's hold time from here.
+document.title = JSON.stringify(steps.map((s) => s.hold))
+</script>
+</body>
+</html>
