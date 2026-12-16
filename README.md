@@ -26,8 +26,8 @@ Makes any **PBS Pro / OpenPBS** cluster a first-class environment for agents wor
   folders, so nothing lands in a small home directory by accident. The default folder is where
   `qsub` runs when a job names none, and holds the toolkit's `.opbs/scripts` and `.opbs/live`.
   Free space and quota per folder are collected with the account info.
-- **Dashboard** — a full-page view in an editor tab: every job with filters and a large
-  live-following log, and the cluster's node pools, queues and reservations with all columns.
+- **Dashboard** — a full-page view in an editor tab: every job with filters (state, text, and
+  the Orca project it was submitted from) and a large live-following log, and the cluster's node pools, queues and reservations with all columns.
   Open it from the status bar item, the sidebar (the ↗ button, or **Full view**) or the command
   **OpenPBS: Open dashboard**. Orca shows plugin pages only as editors for a file, so the tab
   opens on an empty placeholder, `.openpbs/dashboard.opbs`, created in the project on first open
@@ -104,7 +104,16 @@ Then open the **OpenPBS** panel in the right sidebar → **Profiles** → **Add 
 
 The plugin writes a shim to `~/.openpbs-toolkit/bin/opbs` (and `opbs.cmd` on Windows) each
 time it starts. Agents that Orca launches also get `OPENPBS_TOOLKIT_BIN` and
-`OPENPBS_ORCA_TERMINAL` in their environment.
+`OPENPBS_ORCA_TERMINAL` and `OPENPBS_ORCA_WORKSPACE` in their environment.
+
+`opbs submit` records which Orca project and workspace the job came from: the workspace Orca
+launched the agent in, else the one whose agent owns the terminal, else the local workspace that
+contains the current directory. PBS has no field for it, so the toolkit keeps it on this computer
+(`~/.openpbs-toolkit/job-origins.json`) and adds it to each job as `orca` in snapshots and
+`--json` output. Jobs submitted with plain `qsub` have none. The dashboard starts on the project
+of the workspace focused when its tab opens and remembers the last choice per project (Orca does
+not tell a plugin page which workspace its tab belongs to, so a tab restored while another
+workspace is focused starts on that one's project; the dropdown says which).
 
 ```sh
 opbs doctor                                   # plugin, profiles, connections

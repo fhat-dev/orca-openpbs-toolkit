@@ -1,5 +1,7 @@
 // Pure helpers for the dashboard (also unit-tested in Node).
 import type { Job, PoolSummary, Queue } from '../core/types.ts'
+import { ALL_PROJECTS } from '../core/orcakeys.ts'
+export { ALL_PROJECTS, NO_PROJECT, inOrcaProject, orcaKey, orcaProjects, projectKey, type ProjectCount } from '../core/orcakeys.ts'
 
 export const FINISHED = new Set(['F', 'X'])
 export const isDone = (j: Pick<Job, 'state'>) => FINISHED.has(j.state)
@@ -69,7 +71,15 @@ export function jobTime(j: Job): number {
 export function matches(j: Job, q: string): boolean {
   if (!q.trim()) return true
   const s = q.toLowerCase()
-  return [j.id, j.name, j.queue, j.project ?? '', j.state, STATE_LABEL[j.state] ?? '', j.nodes.join(' ')].some((x) => x.toLowerCase().includes(s))
+  return [j.id, j.name, j.queue, j.project ?? '', j.orca?.project ?? '', j.state, STATE_LABEL[j.state] ?? '', j.nodes.join(' ')].some((x) => x.toLowerCase().includes(s))
+}
+
+/** Where the dashboard remembers the project filter: one choice per Orca project it is opened in. */
+export const filterStorageKey = (current: string | null) => `dashboard.orcaProject${current ? `:${current}` : ''}`
+
+/** The filter to start with: the remembered choice, else the current project, else every job. */
+export function initialProjectFilter(remembered: unknown, current: string | null): string {
+  return typeof remembered === 'string' && remembered ? remembered : (current ?? ALL_PROJECTS)
 }
 
 export type SortDir = 1 | -1

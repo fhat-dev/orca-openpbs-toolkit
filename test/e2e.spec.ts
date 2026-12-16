@@ -26,6 +26,7 @@ const cliPath = new URL('../src/cli/opbs.ts', import.meta.url).pathname
 const { Toolkit } = await import('../src/worker/service.ts')
 const { loadWatches, saveWatches } = await import('../src/core/events.ts')
 const { loadProfiles } = await import('../src/core/profiles.ts')
+const { resolveOrigin } = await import('../src/core/origins.ts')
 // Hermetic key tests: no agent of the person running them.
 delete process.env.SSH_AUTH_SOCK
 
@@ -80,12 +81,16 @@ const port = (server.address() as { port: number }).port
 // ---------------------------------------------------------------- fake Orca host
 const secrets = new Map<string, string>()
 const chats: { sessionId: string; text: string }[] = []
+/** Holds every Orca-project lookup until it resolves (to rename a profile mid-submit). */
+let originGate: Promise<void> = Promise.resolve()
+/** Holds every secret deletion (to act while a rename is still finishing). */
+let passwordGate: Promise<void> = Promise.resolve()
 const notifications: string[] = []
 let locks: string[] = []
 const tk = new Toolkit({
   getPassword: async (p) => secrets.get(p) ?? null,
   setPassword: async (p, pw) => void secrets.set(p, pw),
-  deletePassword: async (p) => void secrets.delete(p),
+  deletePassword: async (p) => (await passwordGate, void secrets.delete(p)),
   getLocks: async () => locks,
   setLocks: async (l) => void (locks = l),
   settings: async () => ({ pollMinutes: 60, historyMode: 'summary' as const }),
@@ -94,6 +99,15 @@ const tk = new Toolkit({
   changed: () => {},
   sendToChat: async (sessionId, text) => (chats.push({ sessionId, text }), { status: 'sent' as const }),
   chatStatus: () => ({ ok: true, message: 'test' }),
+  // Two Orca workspaces: the CLI runs in `root` (project md-sim) unless an agent names another.
+  orcaOrigin: async (caller) =>
+    (await originGate,
+    resolveOrigin(caller, {
+      workspaces: async () => [
+        { id: 'ws-1', name: 'main', project: 'md-sim', projectId: 'proj-1', path: root, branch: 'main', hostId: 'local' },
+        { id: 'ws-2', name: 'plots', project: 'analysis', projectId: 'proj-2', path: join(root, 'nowhere'), branch: null, hostId: 'local' }
+      ]
+    })),
   log: () => {}
 })
 await tk.start()
@@ -154,6 +168,7 @@ test('submit -> live log -> watch event posted to the chat agent -> wait', async
   assert.equal(r.tee.injected, true)
   assert.equal(r.watch.route, 'chat')
   assert.match(r.watch.delivery, /posted to this chat/)
+  assert.equal(r.orca?.project, 'md-sim', 'found from the working directory')
 
   // Poll as the worker would until the fake job ends.
   for (let i = 0; i < 40; i++) {
@@ -182,6 +197,7 @@ test('submit -> live log -> watch event posted to the chat agent -> wait', async
 
   const st = await cli(['status', '--json'])
   assert.equal(JSON.parse(st.stdout).jobs[0].id, '1000.pbs101')
+  assert.equal(JSON.parse(st.stdout).jobs[0].orca?.projectId, 'proj-1', 'the snapshot carries the Orca project')
   const q = await cli(['queues'])
   assert.equal(q.code, 0, q.stderr)
   assert.match(q.stdout, /gdev .*2:00:00/)
@@ -208,8 +224,10 @@ test('a terminal agent is told to use opbs wait; nothing is posted or typed for 
 test('a failing job exits wait with 1, and qsub errors are reported', async () => {
   const local = join(root, 'fail.pbs')
   writeFileSync(local, '#!/bin/bash\n#PBS -N fail\necho dying\nexit 7\n')
-  const sub = JSON.parse((await cli(['submit', local, '--json', '--no-push'])).stdout)
+  // The workspace Orca launched the agent in wins over the working directory.
+  const sub = JSON.parse((await cli(['submit', local, '--json', '--no-push'], { OPENPBS_ORCA_WORKSPACE: 'ws-2' })).stdout)
   assert.equal(sub.ok, true)
+  assert.equal(sub.orca?.project, 'analysis')
   for (let i = 0; i < 40; i++) {
     const s = await tk.refresh('fake')
     if (s.jobs.find((j) => j.id === sub.jobId)?.state === 'F') break
@@ -289,6 +307,7 @@ test('concurrent submits of the same script get separate uploads; qsub path is q
   const [a, b] = await Promise.all([cli(['submit', local, '--json', '--no-watch']), cli(['submit', local, '--json', '--no-watch'])])
   const ra = JSON.parse(a.stdout)
   const rb = JSON.parse(b.stdout)
+  assert.equal(ra.orca?.project, 'md-sim', '--no-watch still records the Orca project')
   assert.equal(ra.ok && rb.ok, true, JSON.stringify({ a: [ra.ok, ra.stderr, ra.stdout], b: [rb.ok, rb.stderr, rb.stdout] }))
   assert.notEqual(ra.remoteScript, rb.remoteScript)
   assert.notEqual(ra.jobId, rb.jobId)
@@ -370,6 +389,73 @@ test('renaming a profile moves its password, snapshot, watches and default with 
   const r = await cli(['profile', 'rename', 'main', 'fake'])
   assert.equal(r.code, 0, r.stderr)
   assert.equal(loadProfiles().defaultProfile, 'fake')
+})
+
+test('a rename during a submit moves its Orca project with it; a new profile taking the old name keeps its own', async () => {
+  const { originsFor } = await import('../src/core/origins.ts')
+  await tk.saveProfile({ ...profile, name: 'ren' }, PASSWORD)
+  const script = '#!/bin/bash\n#PBS -N ren\necho hi\n'
+  let release!: () => void
+  originGate = new Promise((r) => (release = r))
+  const { readdirSync } = await import('node:fs')
+  const jobsBefore = readdirSync(join(root, 'pbs')).length
+  const pending = tk.submit({ profile: 'ren', script, watch: false, caller: { workspaceId: 'ws-2' } })
+  // Rename once qsub has made the job, while the submit still waits for Orca's answer.
+  for (let i = 0; i < 100 && readdirSync(join(root, 'pbs')).length === jobsBefore; i++) await new Promise((r) => setTimeout(r, 50))
+  assert.notEqual(readdirSync(join(root, 'pbs')).length, jobsBefore, 'qsub ran')
+  await tk.renameProfile('ren', 'ren2')
+  release()
+  const first = await pending
+  assert.equal(first.ok, true, first.stderr)
+  assert.equal(originsFor('ren2')[first.jobId!]?.project, 'analysis', 'recorded under the new name')
+  assert.equal(originsFor('ren')[first.jobId!], undefined)
+  originGate = Promise.resolve()
+  await tk.saveProfile({ ...profile, name: 'ren' }, PASSWORD)
+  const second = await tk.submit({ profile: 'ren', script, watch: false, caller: { workspaceId: 'ws-1' } })
+  assert.equal(second.ok, true, second.stderr)
+  assert.equal(originsFor('ren')[second.jobId!]?.project, 'md-sim', 'the new profile records under its own name')
+  // A rename commits the list and everything keyed by the name at once; the old name stays
+  // reserved until its stored password is deleted, and then a new profile under it starts clean.
+  let releaseSecret!: () => void
+  passwordGate = new Promise((r) => (releaseSecret = r))
+  const renaming = tk.renameProfile('ren', 'ren3')
+  for (let i = 0; i < 100 && !loadProfiles().profiles.some((x) => x.name === 'ren3'); i++) await new Promise((r) => setTimeout(r, 20))
+  // Committed together: the list, and the origins with it.
+  assert.ok(loadProfiles().profiles.some((x) => x.name === 'ren3') && !loadProfiles().profiles.some((x) => x.name === 'ren'))
+  assert.equal(originsFor('ren3')[second.jobId!]?.project, 'md-sim')
+  // The old name's secret is still being deleted: the name is not free yet.
+  await assert.rejects(tk.saveProfile({ ...profile, name: 'ren', host: 'localhost' }, PASSWORD), /being renamed/)
+  releaseSecret()
+  passwordGate = Promise.resolve()
+  await renaming
+  assert.equal(originsFor('ren3')[second.jobId!]?.project, 'md-sim', "the renamed profile's origins moved with it")
+  await tk.saveProfile({ ...profile, name: 'ren', host: 'localhost' }, PASSWORD)
+  const third = await tk.submit({ profile: 'ren', script, watch: false, caller: { workspaceId: 'ws-2' } })
+  assert.equal(third.ok, true, third.stderr)
+  assert.equal(originsFor('ren')[third.jobId!]?.project, 'analysis')
+  assert.deepEqual(Object.keys(originsFor('ren')), [third.jobId], 'the new profile inherits nothing')
+  assert.ok(secrets.has('ren') && secrets.has('ren3'), 'each keeps its own password')
+
+  // The toolkit's folder cannot be written: the submit still succeeds, says the project was not
+  // saved, and reports no project as recorded.
+  const { chmodSync } = await import('node:fs')
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const home = process.env.OPENPBS_TOOLKIT_HOME!
+    chmodSync(home, 0o500)
+    try {
+      const r = await tk.submit({ profile: 'ren', script, watch: false, caller: { workspaceId: 'ws-1' } })
+      assert.equal(r.ok, true, r.stderr)
+      assert.equal(r.orca, null)
+      assert.match(r.orcaWarning ?? '', /could not save .*md-sim/)
+      // A rename whose profile list cannot be written changes nothing, the password included.
+      await assert.rejects(tk.renameProfile('ren3', 'ren4'))
+    } finally {
+      chmodSync(home, 0o700)
+    }
+    assert.ok(loadProfiles().profiles.some((x) => x.name === 'ren3'))
+    assert.ok(secrets.has('ren3') && !secrets.has('ren4'), 'password kept, copy removed')
+  }
+  for (const n of ['ren', 'ren2', 'ren3']) await tk.deleteProfile(n)
 })
 
 test('work folders: --in runs the job there, other directories are refused, space is collected', async () => {

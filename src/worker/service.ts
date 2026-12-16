@@ -1,6 +1,7 @@
 // The toolkit's long-running half: SSH pool, poll loop, events, delivery to agents, and the
 // broker the CLI/MCP call. Talks to Orca only through `HostAdapter`, so tests can fake it.
-import type { ConnStatus, JobEvent, Profile, Snapshot, Watch } from '../core/types.ts'
+import type { ConnStatus, JobEvent, OrcaOrigin, Profile, Snapshot, Watch } from '../core/types.ts'
+import { applyOrigins, recordOrigin, renameOrigins, type Caller } from '../core/origins.ts'
 import { SshPool, SshError, forgetHostKey, loginIdentity } from '../core/ssh.ts'
 import { collect, type CollectPlan } from '../core/collect.ts'
 import { PROFILE_NAME_RE, buildProfile, effectiveProfile, loadProfiles, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
@@ -54,6 +55,9 @@ export const DEFAULT_SETTINGS: ToolkitSettings = {
   notifyFactChanges: true
 }
 
+/** How long a submit waits for Orca to say where the caller is (it runs alongside the upload). */
+const ORIGIN_TIMEOUT_MS = 10_000
+
 export interface SubmitRequest {
   profile?: string
   /** Script text from the local machine, or `remotePath` of a script already on the cluster. */
@@ -70,6 +74,8 @@ export interface SubmitRequest {
   tee?: boolean
   /** Watch the job for the caller; false to skip. */
   watch?: false | (Partial<Pick<Watch, 'terminalId' | 'sessionId' | 'push' | 'cwd' | 'note'>> & { chat?: boolean })
+  /** Where the caller runs, to record the Orca project the job came from (default: the watch's fields). */
+  caller?: Caller
 }
 
 export interface SubmitResult {
@@ -86,6 +92,10 @@ export interface SubmitResult {
   tee: { injected: boolean; reason?: string; warning?: string }
   liveLog: string | null
   watch: (Watch & { delivery?: string }) | null
+  /** The Orca project and workspace recorded for the job, when the caller was found in one and it was saved. */
+  orca: OrcaOrigin | null
+  /** The job is in PBS, but its Orca project could not be saved (the dashboard will not file it under one). */
+  orcaWarning?: string
 }
 
 export interface HostAdapter {
@@ -112,6 +122,8 @@ export interface HostAdapter {
   describeSession?(sessionId: string): Promise<SessionInfo | null>
   /** Whether chat delivery can work here, and why not; for `opbs doctor` and watch replies. */
   chatStatus?(): { ok: boolean; message: string; /** A send has gone through, so the running Orca (not only its CLI) supports it. */ verified?: boolean; /** A check of the launcher is still running; `ok` is the previous result. */ checking?: boolean }
+  /** The Orca workspace and project a caller is in, or null when it is in none Orca knows. */
+  orcaOrigin?(caller: Caller, signal: AbortSignal): Promise<OrcaOrigin | null>
   log(message: string): void
 }
 
@@ -230,6 +242,14 @@ export class Toolkit {
   private locks = new Set<string>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private inflight = new Map<string, Promise<Snapshot>>()
+  /**
+   * Submits in progress, by the profile name they write their watch and origin under. A rename
+   * updates them, so a submit that began before it records under the new name; a profile that
+   * takes the old name later is not affected.
+   */
+  private submitting = new Set<{ profile: string }>()
+  /** Old names of renames still deleting their stored password: not available to a new profile yet. */
+  private renamingFrom = new Set<string>()
   private lastCluster = new Map<string, number>()
   private lastAccount = new Map<string, number>()
   private pending: Pending[] = []
@@ -376,6 +396,7 @@ export class Toolkit {
 
   async saveProfile(input: ProfileInput, password?: string): Promise<Profile> {
     const existing = loadProfiles().profiles.find((p) => p.name === input.name)
+    if (!existing && this.renamingFrom.has(input.name)) throw new RpcError('busy', `profile "${input.name}" is being renamed; try again in a moment`, 409)
     const p = buildProfile(input, existing)
     const identityChanged = !!existing && loginIdentity(existing) !== loginIdentity(p)
     // Stop the old connection first, so an in-flight login with the old settings cannot finish.
@@ -405,6 +426,7 @@ export class Toolkit {
     const p = f.profiles.find((x) => x.name === from)
     if (!p) throw new RpcError('no_profile', `no profile named "${from}"`, 404)
     if (f.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
+    if (this.renamingFrom.has(to)) throw new RpcError('busy', `profile "${to}" is being renamed; try again in a moment`, 409)
     // Stop polling and the connection under the old name first.
     clearTimeout(this.timers.get(from))
     this.timers.delete(from)
@@ -413,10 +435,22 @@ export class Toolkit {
     // The secret is bound to the account (user@host:port), not the name: move it as it is.
     const secret = await this.host.getPassword(from)
     if (secret) await this.host.setPassword(to, secret)
-    p.name = to
-    if (f.defaultProfile === from) f.defaultProfile = to
-    saveProfiles(f)
-    if (secret) await this.host.deletePassword(from)
+    // Read the list again: it may have changed while the secret moved.
+    const g = loadProfiles()
+    const q = g.profiles.find((x) => x.name === from)
+    if (!q) throw new RpcError('no_profile', `profile "${from}" was removed while it was being renamed`, 404)
+    if (g.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
+    q.name = to
+    if (g.defaultProfile === from) g.defaultProfile = to
+    // Everything keyed by the name moves with the profile list, before anything else is awaited:
+    // a profile created under the old name, or a submit, never sees the move half done.
+    try {
+      saveProfiles(g)
+    } catch (err) {
+      // Nothing moved: the profile keeps its name and password; drop the copy made for the new name.
+      if (secret) await this.host.deletePassword(to).catch(() => {})
+      throw err
+    }
     try {
       if (existsSync(paths.monitorDir(from)) && !existsSync(paths.monitorDir(to))) {
         ensureDir(dirname(paths.monitorDir(to)))
@@ -426,6 +460,12 @@ export class Toolkit {
       }
     } catch (err) {
       this.host.log(`rename ${from} -> ${to}: could not move its snapshot (${(err as Error).message}); the next poll makes a new one`)
+    }
+    for (const t of this.submitting) if (t.profile === from) t.profile = to
+    try {
+      renameOrigins(from, to)
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its job origins (${(err as Error).message})`)
     }
     const w = loadWatches()
     let moved = 0
@@ -443,10 +483,22 @@ export class Toolkit {
       m.delete(from)
       if (v !== undefined) m.set(to, v)
     }
+    // Last, the old name's copy of the secret. Until it is gone no profile may take that name,
+    // so the deletion can never reach a new profile's own password.
+    if (secret) {
+      this.renamingFrom.add(from)
+      try {
+        await this.host.deletePassword(from)
+      } catch (err) {
+        this.host.log(`rename ${from} -> ${to}: could not delete the old name's stored password (${(err as Error).message})`)
+      } finally {
+        this.renamingFrom.delete(from)
+      }
+    }
     this.schedule(to, 2_000)
     this.updateStatusBar()
     this.host.changed(null)
-    return p
+    return q
   }
 
   async deleteProfile(name: string): Promise<void> {
@@ -626,6 +678,11 @@ export class Toolkit {
     const snap = await collect(p, (script, o) => conn.runScript(script, o), plan, prev)
     if (plan.cluster) this.lastCluster.set(name, now)
     if (plan.account) this.lastAccount.set(name, now)
+    try {
+      applyOrigins(name, snap.jobs, loginIdentity(p), { zone: p.timezone ?? 'UTC', startedAt: snap.collectedAt, staleServers: snap.staleServers })
+    } catch (err) {
+      this.host.log(`job origins ${name}: ${(err as Error).message}`)
+    }
     writeLatest(snap)
     try {
       recordHistory(snap, s.historyMode, plan.cluster)
@@ -764,68 +821,136 @@ export class Toolkit {
 
   async submit(b: SubmitRequest): Promise<SubmitResult> {
     const p = this.profile(b.profile)
+    const ticket = { profile: p.name }
+    this.submitting.add(ticket)
+    try {
+      return await this.submitAs(p, ticket, b)
+    } finally {
+      this.submitting.delete(ticket)
+    }
+  }
+
+  private async submitAs(p: Profile, ticket: { profile: string }, b: SubmitRequest): Promise<SubmitResult> {
     // Who asked, read now while it is certainly the caller (before the slow remote work).
     const who = b.watch === false ? null : await this.resolveCaller(b.watch)
     const conn = this.pool.get(p)
-    const scratch = scratchFor(p)
-    let script = b.script
-    let workdir = b.workdir
-    let baseName = (b.name || 'job.pbs').replace(/[^A-Za-z0-9._-]/g, '_')
-    if (b.remotePath) {
-      if (!b.remotePath.startsWith('/')) throw new RpcError('invalid', `--remote needs an absolute path on the cluster, got "${b.remotePath}"`)
-      const r = await conn.exec(`cat -- ${shq(b.remotePath)}`, { timeoutMs: 60_000 })
-      if (r.code !== 0) throw new RpcError('not_found', `cannot read ${b.remotePath} on ${p.host}: ${r.stderr.trim()}`)
-      script = r.stdout
-      workdir ??= b.remotePath.includes('/') ? b.remotePath.slice(0, b.remotePath.lastIndexOf('/')) || '/' : undefined
-      baseName = b.remotePath.split('/').pop() || baseName
-    }
-    if (!script?.trim()) throw new RpcError('invalid', 'empty script')
-    let makeDir = false
-    if (b.in) {
-      try {
-        workdir = resolveIn(p, b.in)
-      } catch (err) {
-        throw new RpcError('invalid', (err as Error).message)
+    // Ask Orca where the caller is while the script uploads, so the answer is ready after qsub.
+    // If the submit fails before that, the lookup is cancelled (finally, below).
+    const origin = this.lookupOrigin(b)
+    let originUsed = false
+    try {
+      const scratch = scratchFor(p)
+      let script = b.script
+      let workdir = b.workdir
+      let baseName = (b.name || 'job.pbs').replace(/[^A-Za-z0-9._-]/g, '_')
+      if (b.remotePath) {
+        if (!b.remotePath.startsWith('/')) throw new RpcError('invalid', `--remote needs an absolute path on the cluster, got "${b.remotePath}"`)
+        const r = await conn.exec(`cat -- ${shq(b.remotePath)}`, { timeoutMs: 60_000 })
+        if (r.code !== 0) throw new RpcError('not_found', `cannot read ${b.remotePath} on ${p.host}: ${r.stderr.trim()}`)
+        script = r.stdout
+        workdir ??= b.remotePath.includes('/') ? b.remotePath.slice(0, b.remotePath.lastIndexOf('/')) || '/' : undefined
+        baseName = b.remotePath.split('/').pop() || baseName
       }
-      makeDir = true
+      if (!script?.trim()) throw new RpcError('invalid', 'empty script')
+      let makeDir = false
+      if (b.in) {
+        try {
+          workdir = resolveIn(p, b.in)
+        } catch (err) {
+          throw new RpcError('invalid', (err as Error).message)
+        }
+        makeDir = true
+      }
+      workdir ??= scratch ?? undefined
+      if (workdir && !folderAllowed(p, workdir)) {
+        const list = (p.folders ?? []).map((f) => `${f.alias} (${f.path})`).join(', ')
+        throw new RpcError('folder_not_allowed', `${workdir} is not inside a work folder of profile ${p.name}. Use --in <alias>[/subdir] with one of: ${list}. (Add the folder to the profile, or turn off "Only run jobs in these folders".)`)
+      }
+      let tee: SubmitResult['tee'] = { injected: false, reason: 'disabled (--no-tee)' }
+      // A shell chosen on the qsub command line wins over the script's own.
+      const sIdx = (b.qsubArgs ?? []).indexOf('-S')
+      const cliShell = sIdx >= 0 ? b.qsubArgs![sIdx + 1] : undefined
+      if (b.tee !== false) {
+        const loginShell = p.discovered?.loginShell
+        const t = injectTee(script, liveLogDir(p), { shell: cliShell, loginShellIsBash: loginShell ? /\/bash$/.test(loginShell) : false })
+        script = t.script
+        tee = t.injected ? { injected: true, ...(t.warning ? { warning: t.warning } : {}) } : { injected: false, reason: t.reason }
+      }
+      const args = [...(b.qsubArgs ?? [])]
+      const project = chargeCode(args, b.project, script, p)
+      // One file per submission (time + random), written to a temporary name and renamed, so
+      // two submits of the same script can never read each other's or a half-written file.
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '')
+      const scriptsDir = `${scratch ?? '$HOME'}/.opbs/scripts`
+      const remoteScript = `${scriptsDir}/${stamp}-${randomBytes(4).toString('hex')}-${baseName}`
+      const dirQ = remoteQ(scriptsDir)
+      const fileQ = remoteQ(remoteScript)
+      const tmpQ = remoteQ(`${remoteScript}.part`)
+      const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 60_000 })
+      if (up.code !== 0) throw new RpcError('upload_failed', `could not write ${remoteScript}: ${up.stderr.trim()}`)
+      const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ''}cd -- ${remoteQ(workdir)} && ` : ''}${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qsub`)} ${args.map(shq).join(' ')} ${fileQ}`
+      const r = await conn.exec(qsub, { timeoutMs: 120_000 })
+      const jobId = r.stdout.trim().split('\n').pop()?.trim() ?? ''
+      if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
+        return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null }
+      }
+      const added = who && b.watch !== false ? addWatch({ jobId, profile: ticket.profile, ...who, cwd: b.watch?.cwd, note: b.watch?.note, push: typeof b.watch?.push === 'boolean' ? b.watch.push : undefined }) : null
+      const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null
+      originUsed = true
+      const { orca, warning } = await this.recordOrigin(p, ticket, jobId, origin.result)
+      this.schedule(ticket.profile, 10_000)
+      return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch, orca, ...(warning ? { orcaWarning: warning } : {}) }
+    } finally {
+      if (!originUsed) origin.abort()
     }
-    workdir ??= scratch ?? undefined
-    if (workdir && !folderAllowed(p, workdir)) {
-      const list = (p.folders ?? []).map((f) => `${f.alias} (${f.path})`).join(', ')
-      throw new RpcError('folder_not_allowed', `${workdir} is not inside a work folder of profile ${p.name}. Use --in <alias>[/subdir] with one of: ${list}. (Add the folder to the profile, or turn off "Only run jobs in these folders".)`)
+  }
+
+  /**
+   * Note which Orca project a submitted job came from: the origin as stored, or none with a
+   * warning saying why it could not be. Never fails the submit: the job is in PBS already, and
+   * a job without an origin only misses the dashboard's project filter.
+   */
+  private async recordOrigin(p: Profile, ticket: { profile: string }, jobId: string, lookup: Promise<OrcaOrigin | null>): Promise<{ orca: OrcaOrigin | null; warning?: string }> {
+    const o = await lookup
+    if (!o) return { orca: null }
+    // Read the name now: the profile may have been renamed while qsub or the lookup ran.
+    const name = ticket.profile
+    try {
+      recordOrigin(name, jobId, { ...o, account: loginIdentity(p) }, (readLatest(name)?.jobs ?? []).map((j) => j.id))
+    } catch (err) {
+      const why = `could not save that it came from Orca project ${o.project}: ${(err as Error).message}`
+      this.host.log(`submit ${jobId}: ${why}`)
+      return { orca: null, warning: why }
     }
-    let tee: SubmitResult['tee'] = { injected: false, reason: 'disabled (--no-tee)' }
-    // A shell chosen on the qsub command line wins over the script's own.
-    const sIdx = (b.qsubArgs ?? []).indexOf('-S')
-    const cliShell = sIdx >= 0 ? b.qsubArgs![sIdx + 1] : undefined
-    if (b.tee !== false) {
-      const loginShell = p.discovered?.loginShell
-      const t = injectTee(script, liveLogDir(p), { shell: cliShell, loginShellIsBash: loginShell ? /\/bash$/.test(loginShell) : false })
-      script = t.script
-      tee = t.injected ? { injected: true, ...(t.warning ? { warning: t.warning } : {}) } : { injected: false, reason: t.reason }
+    return { orca: o }
+  }
+
+  /**
+   * Which Orca project the caller is in, within ORIGIN_TIMEOUT_MS; null when unknown. `result`
+   * never rejects. At the deadline, or when `abort()` is called (the submit failed and nobody
+   * will read the answer), the lookup is cancelled, with the Orca calls it still has open.
+   */
+  private lookupOrigin(b: SubmitRequest): { result: Promise<OrcaOrigin | null>; abort: () => void } {
+    if (!this.host.orcaOrigin) return { result: Promise.resolve(null), abort: () => {} }
+    const w = b.watch === false ? undefined : b.watch
+    const caller: Caller = { workspaceId: b.caller?.workspaceId, terminalId: b.caller?.terminalId ?? w?.terminalId, cwd: b.caller?.cwd ?? w?.cwd }
+    const ac = new AbortController()
+    const found = this.host.orcaOrigin(caller, ac.signal).catch((err: Error) => {
+      if (!ac.signal.aborted) this.host.log(`submit: could not tell which Orca project the caller is in: ${err.message}`)
+      return null
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>((res) => {
+      timer = setTimeout(() => (ac.abort(), res(null)), ORIGIN_TIMEOUT_MS)
+    })
+    const result = Promise.race([found, late]).finally(() => clearTimeout(timer))
+    return {
+      result,
+      abort: () => {
+        clearTimeout(timer)
+        ac.abort()
+      }
     }
-    const args = [...(b.qsubArgs ?? [])]
-    const project = chargeCode(args, b.project, script, p)
-    // One file per submission (time + random), written to a temporary name and renamed, so
-    // two submits of the same script can never read each other's or a half-written file.
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '')
-    const scriptsDir = `${scratch ?? '$HOME'}/.opbs/scripts`
-    const remoteScript = `${scriptsDir}/${stamp}-${randomBytes(4).toString('hex')}-${baseName}`
-    const dirQ = remoteQ(scriptsDir)
-    const fileQ = remoteQ(remoteScript)
-    const tmpQ = remoteQ(`${remoteScript}.part`)
-    const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 60_000 })
-    if (up.code !== 0) throw new RpcError('upload_failed', `could not write ${remoteScript}: ${up.stderr.trim()}`)
-    const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ''}cd -- ${remoteQ(workdir)} && ` : ''}${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qsub`)} ${args.map(shq).join(' ')} ${fileQ}`
-    const r = await conn.exec(qsub, { timeoutMs: 120_000 })
-    const jobId = r.stdout.trim().split('\n').pop()?.trim() ?? ''
-    if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
-      return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null }
-    }
-    const added = who && b.watch !== false ? addWatch({ jobId, profile: p.name, ...who, cwd: b.watch?.cwd, note: b.watch?.note, push: typeof b.watch?.push === 'boolean' ? b.watch.push : undefined }) : null
-    const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null
-    this.schedule(p.name, 10_000)
-    return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch }
   }
 
   // ------------------------------------------------------------ events

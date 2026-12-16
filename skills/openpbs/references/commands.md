@@ -50,7 +50,8 @@ preamble (bash scripts only; `--no-tee` to skip), runs `qsub` in the work direct
 folder), and watches the job for the caller. Charge code: a `-P` after `--`, else
 `--project`, else the script's `#PBS -P`, else the profile's default; none of them → error.
 `--no-push`: watch, but desktop notification only. Output: job id, folder, script path,
-live log path. Exit 1 if `qsub` refused (its message is shown).
+live log path, and the Orca project the job is filed under in the dashboard (the workspace you
+run in; submit from inside your workspace so it is found). Exit 1 if `qsub` refused (its message is shown).
 
 **`opbs status [--refresh] [--all] [--json]`** (alias `jobs`) — my jobs: live ones plus
 those finished within PBS's history window (10 most recent; `--all` for every one).

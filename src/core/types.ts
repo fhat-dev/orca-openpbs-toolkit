@@ -141,6 +141,22 @@ export interface ArrayInfo {
   expired: number
 }
 
+/**
+ * The Orca project (repository or folder) and workspace a job was submitted from, recorded by
+ * `opbs submit` on this computer. Not a PBS attribute: `Job.project` is the PBS charge code.
+ */
+export interface OrcaOrigin {
+  /** Orca's project id (`project.list`); null for a workspace Orca records under no project. */
+  projectId: string | null
+  /** The project's name as Orca shows it (the workspace name when there is no project). */
+  project: string
+  workspaceId: string
+  workspace: string
+  branch?: string | null
+  /** When the submit happened. */
+  at: Millis
+}
+
 export interface Job {
   id: string
   name: string
@@ -171,6 +187,8 @@ export interface Job {
   subjobs: Subjob[]
   gpuUsage: GpuUsage[]
   fromHistory: boolean
+  /** Where in Orca it was submitted from, when `opbs submit` on this computer sent it. */
+  orca?: OrcaOrigin | null
 }
 
 export type NodeStatus = 'free' | 'busy' | 'exclusive' | 'down' | 'offline' | 'other'
@@ -335,6 +353,8 @@ export interface Snapshot {
   jobs: Job[]
   /** False when some PBS server did not answer: its jobs are carried over, absence proves nothing. */
   jobsComplete?: boolean
+  /** The PBS servers that did not answer this poll: their jobs are copies from an earlier one. */
+  staleServers?: string[]
   info: ClusterInfo
   /** Only collected every `accountEveryMinutes`; carried over between polls. */
   projects?: Project[]

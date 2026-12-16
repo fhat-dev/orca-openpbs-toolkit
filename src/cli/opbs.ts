@@ -148,6 +148,7 @@ function jobDetail(j: Job, p: Profile): string {
     `used       walltime ${formatWalltime(j.used.walltimeS)}, cput ${formatWalltime(j.used.cputS)}, mem ${j.used.memKb ? Math.round(j.used.memKb / 1048576) + ' GB' : '-'}`,
     `times      queued ${j.qtime ? new Date(j.qtime).toLocaleString() : '-'}, started ${j.stime ? new Date(j.stime).toLocaleString() : '-'}, ended ${j.obittime ? new Date(j.obittime).toLocaleString() : '-'}`
   ]
+  if (j.orca) lines.push(`orca       project ${j.orca.project}, workspace ${j.orca.workspace}`)
   if (j.nodes.length) lines.push(`nodes      ${j.nodes.join(', ')}`)
   if (isFinished(j.state)) lines.push(`outcome    ${describeExit(j.exitStatus)} (scheduler outcome; check the log for the program's own result)`)
   if (j.comment) lines.push(`comment    ${j.comment}`)
@@ -380,7 +381,8 @@ async function cmdSubmit(a: Args): Promise<void> {
     qsubArgs: a.rest,
     project: str(a, 'project'),
     tee: !bool(a, 'no-tee'),
-    watch: bool(a, 'no-watch') ? (false as const) : { ...callerIdentity(), push: bool(a, 'no-push') ? false : undefined }
+    watch: bool(a, 'no-watch') ? (false as const) : { ...callerIdentity(), push: bool(a, 'no-push') ? false : undefined },
+    caller: { workspaceId: process.env.OPENPBS_ORCA_WORKSPACE || undefined, terminalId: callerIdentity().terminalId, cwd: process.cwd() }
   }
   const r = await call<SubmitResult>('submit', req)
   print(r, bool(a, 'json'), () => {
@@ -388,6 +390,7 @@ async function cmdSubmit(a: Args): Promise<void> {
     return [
       `submitted ${r.jobId} on ${p.name}${r.project ? ` (project ${r.project})` : ''}`,
       `runs in    ${r.workdir ?? '(home)'}${r.folder ? `   (folder ${r.folder})` : ''}`,
+      `from       ${r.orca ? `Orca project ${r.orca.project}${r.orca.workspace !== r.orca.project ? ` (workspace ${r.orca.workspace})` : ''}` : r.orcaWarning ? `warning: ${r.orcaWarning}` : 'no Orca project found for this directory'}`,
       `script     ${r.remoteScript}`,
       r.tee.injected ? `live log   ${r.liveLog}   → opbs log ${r.jobId} -f` : `live log   not added: ${r.tee.reason}`,
       r.watch ? `watching   yes — ${deliveryNote(r.watch)}` : 'watching   no'
