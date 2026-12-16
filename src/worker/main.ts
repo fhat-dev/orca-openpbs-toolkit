@@ -13,11 +13,11 @@ import type { ProfileInput } from '../core/profiles.ts'
 import '../panel/protocol.ts'
 import { bundledSkillDir, findPluginRoot, updateInstalledSkills } from '../core/skill.ts'
 import { checkChatCli, describeSession, findOrcaCli, sendToChat } from './chat.ts'
+import { passwordFileWarning, passwordStore } from './passwords.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
 /** Orca refuses a frame request's reply above 1 MiB; base64 adds a third, so 512 KiB of log is safe. */
 const FRAME_BYTES = 512 * 1024
-const secretKey = (profile: string) => `password:${profile}`
 
 let toolkit: Toolkit | null = null
 
@@ -59,6 +59,15 @@ exec node "$CLI" "$@"
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const host = orca.host
+  const passwords = passwordStore(
+    {
+      keyring: async () => (await host.call('secrets.protection', {})).status === 'os-keyring',
+      get: async (k) => (await orca.secrets.get(k)) ?? null,
+      set: async (k, v) => void (await orca.secrets.set(k, v)),
+      delete: async (k) => void (await orca.secrets.delete(k))
+    },
+    (m) => orca.log(m)
+  )
   const binDir = installShims((m) => orca.log(m))
   // Chat-view agents are reached through Orca's CLI (see chat.ts). Looked up again while
   // missing or after it failed to start; checked so `opbs doctor` tells the truth.
@@ -92,13 +101,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   const adapter: HostAdapter = {
-    getPassword: async (p) => (await orca.secrets.get(secretKey(p))) ?? null,
+    getPassword: (p) => passwords.get(p),
     setPassword: async (p, pw) => {
-      const { status } = await host.call('secrets.protection', {})
-      if (status !== 'os-keyring') throw new Error('this machine has no OS key store Orca can use, so the password cannot be stored safely')
-      await orca.secrets.set(secretKey(p), pw)
+      if ((await passwords.set(p, pw)) === 'file') orca.log(`password for ${p}: ${passwordFileWarning()}`)
     },
-    deletePassword: async (p) => orca.secrets.delete(secretKey(p)),
+    deletePassword: (p) => passwords.delete(p),
+    passwordInFile: (p) => passwords.inFile(p),
+    passwordKeyring: () => passwords.keyring(),
     getLocks: async () => {
       const v = await orca.storage.get(LOCKS_KEY)
       return Array.isArray(v) ? v.map(String) : []

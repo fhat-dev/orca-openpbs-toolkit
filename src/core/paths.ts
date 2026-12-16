@@ -17,6 +17,8 @@ export const paths = {
   watches: () => join(toolkitHome(), 'watches.json'),
   events: () => join(toolkitHome(), 'events.jsonl'),
   pending: () => join(toolkitHome(), 'pending-pushes.json'),
+  /** Passwords, only where Orca has no usable key store (see worker/passwords.ts). */
+  passwords: () => join(toolkitHome(), 'passwords.json'),
   monitorDir: (profile: string) => join(toolkitHome(), 'monitor', safeName(profile)),
   latest: (profile: string) => join(toolkitHome(), 'monitor', safeName(profile), 'latest.json'),
   historyDir: (profile: string) => join(toolkitHome(), 'monitor', safeName(profile), 'history'),

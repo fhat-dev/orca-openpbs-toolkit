@@ -565,6 +565,7 @@ function ProfileCard({ p, s }: { p: PanelState['profiles'][number]; s: PanelStat
         </Row>
         <Text muted size="sm">{`${p.user}@${p.host}${p.port && p.port !== 22 ? `:${p.port}` : ''}${p.jumps?.length ? ` via ${jumpText(p.jumps)}` : ''}`}</Text>
         {message ? <Text size="sm" tone={p.status.state === 'locked' ? 'danger' : 'warning'}>{message}</Text> : null}
+        {p.passwordWarning ? <Text size="sm" tone="warning">{p.passwordWarning}</Text> : null}
         <KeyValue
           label={`${p.name} details`}
           items={[
@@ -737,9 +738,16 @@ function ProfileForm({ s }: { s: PanelState }) {
               <Input label="Key file" labelHidden placeholder="~/.ssh/id_ed25519" value={read(fKeyPath)} onChange={(v) => set(fKeyPath, v)} />
             </Field>
           ) : (
-            <Field label={hadPassword ? 'New password (leave empty to keep)' : 'Password'} description="Kept in Orca's encrypted secrets (OS keychain). Tried once per connect; if the cluster rejects it, the profile stops until you enter it again, so a wrong password cannot lock your account.">
-              <Input label="Password" labelHidden type="password" value={read(fPassword)} onChange={(v) => set(fPassword, v)} />
-            </Field>
+            <Stack gap="sm">
+              {s.passwordFileWarning ? (
+                <Callout tone="warning" title="Password stored unencrypted" icon="warning">
+                  {s.passwordFileWarning}
+                </Callout>
+              ) : null}
+              <Field label={hadPassword ? 'New password (leave empty to keep)' : 'Password'} description={`${s.passwordFileWarning ? 'Kept in a file only your account can read (see above).' : "Kept in Orca's encrypted secrets (OS keychain)."} Tried once per connect; if the cluster rejects it, the profile stops until you enter it again, so a wrong password cannot lock your account.`}>
+                <Input label="Password" labelHidden type="password" value={read(fPassword)} onChange={(v) => set(fPassword, v)} />
+              </Field>
+            </Stack>
           )}
         </Stack>
       </Card>
