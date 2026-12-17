@@ -444,7 +444,7 @@ async function cmdSubmit(a: Args): Promise<void> {
       `from       ${r.orca ? `Orca project ${r.orca.project}${r.orca.workspace !== r.orca.project ? ` (workspace ${r.orca.workspace})` : ''}` : r.orcaWarning ? `warning: ${r.orcaWarning}` : 'no Orca project found for this directory'}`,
       `script     ${r.remoteScript}`,
       r.tee.injected ? `live log   ${r.liveLog}   → opbs log ${r.jobId} -f` : `live log   not added: ${r.tee.reason}`,
-      r.watch ? `watching   yes — ${deliveryNote(r.watch)}` : 'watching   no'
+      r.watch ? `watching   yes — ${deliveryNote(r.watch)}` : r.profileRemoved ? `watching   no — profile ${p.name} was removed while qsub ran; the job runs, but nothing here follows it (qstat/qdel it on the cluster)` : 'watching   no'
     ].join('\n')
   })
   if (!r.ok) process.exitCode = 1

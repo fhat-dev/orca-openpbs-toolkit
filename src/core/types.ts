@@ -55,6 +55,12 @@ export type AuthMethod = 'key' | 'password'
 export interface Profile {
   /** Unique, kebab-case: `hpc-main`. */
   name: string
+  /**
+   * Random, set when the profile is made and kept through edits and renames. A stored password
+   * carries it, so a later profile that reuses the name never gets an earlier one's password.
+   * Absent on profiles made before it existed (their passwords carry none either).
+   */
+  uid?: string
   host: string
   port?: number
   user: string

@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import type { Job, JobEvent, JobEventKind, Watch } from './types.ts'
 import { isFinished } from './pbs/parse.ts'
 import { describeExit, formatWalltime } from './pbs/units.ts'
-import { appendJsonl, paths, readJson, readJsonl, writeJsonAtomic } from './paths.ts'
+import { existsSync, readFileSync } from 'node:fs'
+import { appendJsonl, paths, readJson, readJsonl, writeJsonAtomic, writeTextAtomic } from './paths.ts'
 
 export interface WatchesFile {
   version: 1
@@ -365,6 +366,39 @@ export function recordEvents(events: JobEvent[]): void {
     const { job: _job, ...slim } = e
     appendJsonl(paths.events(), slim)
   }
+}
+
+/**
+ * Rewrite the event log's lines for one profile: `to` renames them, null drops them (a removed
+ * profile, so a later profile of that name, maybe another account, never reports them, e.g. to
+ * `opbs wait`). Lines that do not parse are kept as they are.
+ */
+function rewriteEvents(profile: string, to: string | null): void {
+  const file = paths.events()
+  if (!existsSync(file)) return
+  const lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim())
+  let changed = false
+  const out: string[] = []
+  for (const l of lines) {
+    let e: { profile?: string } | null = null
+    try {
+      e = JSON.parse(l) as { profile?: string }
+    } catch {
+      /* kept as it is */
+    }
+    if (!e || e.profile !== profile) out.push(l)
+    else if (to !== null) out.push(JSON.stringify({ ...e, profile: to }))
+    changed ||= e?.profile === profile
+  }
+  if (changed) writeTextAtomic(file, out.length ? out.join('\n') + '\n' : '')
+}
+
+export function forgetEvents(profile: string): void {
+  rewriteEvents(profile, null)
+}
+
+export function renameEvents(from: string, to: string): void {
+  rewriteEvents(from, to)
 }
 
 export function readEvents(sinceMs = 0, profile?: string): JobEvent[] {

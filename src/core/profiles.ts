@@ -1,6 +1,7 @@
 // HPC profiles: one login on one cluster. Non-secret; the password lives in Orca's secrets.
 import type { AuthMethod, Profile, ProfilesFile, WorkFolder } from './types.ts'
 import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { paths, readJson, writeJsonAtomic } from './paths.ts'
 import { PROFILE_NAME_RE } from './profileio.ts'
 
@@ -135,6 +136,7 @@ export function buildProfile(input: ProfileInput, existing?: Profile): Profile {
   return JSON.parse(
     JSON.stringify({
       name: input.name,
+      uid: existing ? existing.uid : randomUUID(),
       host,
       port,
       user,

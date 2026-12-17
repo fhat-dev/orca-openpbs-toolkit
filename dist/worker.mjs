@@ -20152,7 +20152,7 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync11, readFileSync as readFileSync8, writeFileSync as writeFileSync5 } from "node:fs";
+import { chmodSync as chmodSync2, existsSync as existsSync12, readFileSync as readFileSync9, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname5, join as join8 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20205,6 +20205,12 @@ function writeJsonAtomic(file, value, mode2 = 384) {
     chmodSync(file, mode2);
   } catch {
   }
+}
+function writeTextAtomic(file, text, mode2 = 384) {
+  ensureDir(dirname(file));
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  writeFileSync(tmp, text, { mode: mode2, flag: "wx" });
+  renameSync(tmp, file);
 }
 function appendJsonl(file, value) {
   ensureDir(dirname(file));
@@ -20931,6 +20937,7 @@ function parseFolderUsage(alias, path, raw, quotas = []) {
 }
 
 // src/core/events.ts
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
 function loadWatches() {
   const f = readJson(paths.watches(), { version: 1, watches: [] });
   if (!Array.isArray(f.watches)) f.watches = [];
@@ -21204,6 +21211,30 @@ function recordEvents(events) {
     appendJsonl(paths.events(), slim);
   }
 }
+function rewriteEvents(profile, to) {
+  const file = paths.events();
+  if (!existsSync2(file)) return;
+  const lines = readFileSync2(file, "utf8").split("\n").filter((l) => l.trim());
+  let changed = false;
+  const out = [];
+  for (const l of lines) {
+    let e = null;
+    try {
+      e = JSON.parse(l);
+    } catch {
+    }
+    if (!e || e.profile !== profile) out.push(l);
+    else if (to !== null) out.push(JSON.stringify({ ...e, profile: to }));
+    changed ||= e?.profile === profile;
+  }
+  if (changed) writeTextAtomic(file, out.length ? out.join("\n") + "\n" : "");
+}
+function forgetEvents(profile) {
+  rewriteEvents(profile, null);
+}
+function renameEvents(from, to) {
+  rewriteEvents(from, to);
+}
 function readEvents(sinceMs = 0, profile) {
   return readJsonl(paths.events()).filter((e) => e.at >= sinceMs && (!profile || e.profile === profile));
 }
@@ -21342,6 +21373,12 @@ function renameOrigins(from, to) {
   delete f.jobs[from];
   writeJsonAtomic(paths.origins(), f);
 }
+function forgetOrigins(profile) {
+  const f = loadOrigins();
+  if (!f.jobs[profile]) return;
+  delete f.jobs[profile];
+  writeJsonAtomic(paths.origins(), f);
+}
 var isBound = (o, zone) => o.ctime !== void 0 && (zone === void 0 || o.ctimeZone === void 0 || o.ctimeZone === zone);
 function originFits(j, o, account, zone) {
   if (o.account && account && o.account !== account) return false;
@@ -21378,12 +21415,12 @@ function applyOrigins(profile, jobs, account, poll, now = Date.now()) {
 // src/core/ssh.ts
 var import_ssh2 = __toESM(require_lib2(), 1);
 import { createHash } from "node:crypto";
-import { existsSync as existsSync3, readFileSync as readFileSync2 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync3 } from "node:fs";
 import { connect as netConnect } from "node:net";
 
 // src/core/route.ts
 import { execFile } from "node:child_process";
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 import { homedir as homedir2, userInfo } from "node:os";
 import { join as join2 } from "node:path";
 var DEFAULT_KEYS = ["id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk", "id_xmss", "id_dsa"];
@@ -21417,7 +21454,7 @@ function formatJumps(jumps) {
   return (jumps ?? []).map((j) => `${j.user ? `${j.user}@` : ""}${j.host}${j.port ? `:${j.port}` : ""}`).join(",");
 }
 function existingKeys(files2) {
-  return [...new Set(files2.map(expandHome))].filter((f) => existsSync2(f));
+  return [...new Set(files2.map(expandHome))].filter((f) => existsSync3(f));
 }
 async function resolveJump(j, defaultUser, lookup, depth, notes) {
   if (depth > 8) throw new Error("ProxyJump chain is longer than 8 hops (a loop in ~/.ssh/config?)");
@@ -21529,7 +21566,7 @@ function classify(err) {
 }
 function probeAgent(path) {
   return new Promise((resolve) => {
-    if (process.platform !== "win32" && !existsSync3(path)) return resolve(false);
+    if (process.platform !== "win32" && !existsSync4(path)) return resolve(false);
     const sock = netConnect(path);
     const done = (ok) => {
       sock.destroy();
@@ -21548,7 +21585,7 @@ async function keyMethods(user, identityFiles) {
   for (const file of identityFiles) {
     let key;
     try {
-      key = readFileSync2(file);
+      key = readFileSync3(file);
     } catch {
       continue;
     }
@@ -22112,7 +22149,8 @@ function parseServerRules(raw, server, me) {
 }
 
 // src/core/profiles.ts
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync4 } from "node:fs";
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/core/profileio.ts
 var PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -22193,7 +22231,7 @@ function loadProfiles() {
 function loadProfilesStrict() {
   let text;
   try {
-    text = readFileSync3(paths.profiles(), "utf8");
+    text = readFileSync4(paths.profiles(), "utf8");
   } catch (err) {
     if (err.code === "ENOENT") return { version: 1, profiles: [] };
     throw new Error(`cannot read ${paths.profiles()}: ${err.message}`);
@@ -22262,6 +22300,7 @@ function buildProfile(input, existing) {
   return JSON.parse(
     JSON.stringify({
       name: input.name,
+      uid: existing ? existing.uid : randomUUID2(),
       host,
       port,
       user,
@@ -22857,7 +22896,7 @@ function parseLogRead(stdout, offsetMode = false) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 
 // src/worker/passwords.ts
-import { existsSync as existsSync4, readFileSync as readFileSync4, statSync } from "node:fs";
+import { existsSync as existsSync5, readFileSync as readFileSync5, statSync } from "node:fs";
 function passwordFileWarning(file = paths.passwords()) {
   return `Orca has no usable key store on this machine, so this password is kept unencrypted in ${file}, readable only by your account. Anyone with root (administrator) access to this machine can read it.`;
 }
@@ -22876,7 +22915,7 @@ function load() {
   if (cached?.key === key) return { version: 1, passwords: Object.assign(/* @__PURE__ */ Object.create(null), cached.file.passwords) };
   let f;
   try {
-    f = JSON.parse(readFileSync4(file, "utf8"));
+    f = JSON.parse(readFileSync5(file, "utf8"));
   } catch (err) {
     throw new PasswordFileUnreadable(`${file} cannot be read (${err.message}); fix or remove it. It is not overwritten, so no stored password is lost`);
   }
@@ -22918,7 +22957,7 @@ var filePasswords = {
   },
   /** Throws PasswordFileUnreadable rather than replace an unreadable file. */
   delete(profile) {
-    if (!existsSync4(paths.passwords())) return;
+    if (!existsSync5(paths.passwords())) return;
     const f = load();
     if (!Object.hasOwn(f.passwords, profile)) return;
     delete f.passwords[profile];
@@ -22981,11 +23020,11 @@ function passwordStore(secrets, log = () => {
 }
 
 // src/worker/service.ts
-import { existsSync as existsSync8, renameSync as renameSync3 } from "node:fs";
-import { dirname as dirname3 } from "node:path";
+import { existsSync as existsSync9, renameSync as renameSync3, rmSync as rmSync5 } from "node:fs";
+import { basename as basename2, dirname as dirname3 } from "node:path";
 
 // src/core/store.ts
-import { existsSync as existsSync5, readdirSync, rmSync } from "node:fs";
+import { existsSync as existsSync6, readdirSync, rmSync } from "node:fs";
 import { join as join3 } from "node:path";
 
 // src/core/orcakeys.ts
@@ -23084,14 +23123,14 @@ function recordHistory(s, mode2, clusterCollected) {
 }
 function readSummary(profile, sinceMs) {
   const dir = paths.historyDir(profile);
-  if (!existsSync5(dir)) return [];
+  if (!existsSync6(dir)) return [];
   const first = day(sinceMs);
   return readdirSync(dir).filter((f) => f.startsWith("summary-") && f.slice(8, 18) >= first).sort().flatMap((f) => readJsonl(join3(dir, f))).filter((r) => r.at >= sinceMs);
 }
 function pruneHistory(profile, days, now = Date.now()) {
   if (!days || days <= 0) return 0;
   const dir = paths.historyDir(profile);
-  if (!existsSync5(dir)) return 0;
+  if (!existsSync6(dir)) return 0;
   const cutoff = day(now - days * 864e5);
   let n = 0;
   for (const f of readdirSync(dir)) {
@@ -23233,7 +23272,7 @@ async function startBroker(handlers, log = () => {
 }
 
 // src/core/facts.ts
-import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync5, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync7, readdirSync as readdirSync2, readFileSync as readFileSync6, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join4 } from "node:path";
 
 // src/core/factlabels.ts
@@ -23429,14 +23468,14 @@ function unackedChanges(profile) {
 }
 function readNotes(profile) {
   try {
-    return readFileSync5(factsFiles(profile).notes, "utf8");
+    return readFileSync6(factsFiles(profile).notes, "utf8");
   } catch {
     return "";
   }
 }
 function ensureNotes(profile, host) {
   const file = factsFiles(profile).notes;
-  if (existsSync6(file)) return;
+  if (existsSync7(file)) return;
   ensureDir(factsFiles(profile).dir);
   writeFileSync2(
     file,
@@ -23798,7 +23837,7 @@ function renderAdvice(a) {
 
 // src/core/skill.ts
 import { createHash as createHash2 } from "node:crypto";
-import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync6, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { cpSync, existsSync as existsSync8, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync7, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { basename, dirname as dirname2, join as join5, relative, sep } from "node:path";
 var SKILL_NAME = "openpbs";
@@ -23825,21 +23864,21 @@ function files(dir) {
   walk(dir);
   return out.sort();
 }
-var sha = (file) => createHash2("sha256").update(readFileSync6(file)).digest("hex");
+var sha = (file) => createHash2("sha256").update(readFileSync7(file)).digest("hex");
 var hashes = (dir) => Object.fromEntries(files(dir).map((f) => [f, sha(join5(dir, f))]));
 function skillVersion(dir) {
   try {
-    return /^version:\s*(\S+)/m.exec(readFileSync6(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
+    return /^version:\s*(\S+)/m.exec(readFileSync7(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
   } catch {
     return null;
   }
 }
 function skillStatus(bundled, t) {
-  const base = { agent: t.agent, label: t.label, dir: t.dir, agentPresent: existsSync7(t.root), bundled: skillVersion(bundled) };
-  if (!existsSync7(t.dir)) return { ...base, state: "not-installed", installed: null };
+  const base = { agent: t.agent, label: t.label, dir: t.dir, agentPresent: existsSync8(t.root), bundled: skillVersion(bundled) };
+  if (!existsSync8(t.dir)) return { ...base, state: "not-installed", installed: null };
   let m = null;
   try {
-    m = JSON.parse(readFileSync6(join5(t.dir, MANIFEST), "utf8"));
+    m = JSON.parse(readFileSync7(join5(t.dir, MANIFEST), "utf8"));
   } catch {
     return { ...base, state: "foreign", installed: skillVersion(t.dir) };
   }
@@ -23854,7 +23893,7 @@ function skillStatus(bundled, t) {
 var SkillError = class extends Error {
 };
 function installSkill(bundled, t, o = {}) {
-  if (!existsSync7(join5(bundled, "SKILL.md"))) throw new SkillError(`the plugin's skill is missing (${bundled})`);
+  if (!existsSync8(join5(bundled, "SKILL.md"))) throw new SkillError(`the plugin's skill is missing (${bundled})`);
   const st = skillStatus(bundled, t);
   if (st.state === "current") return st;
   if ((st.state === "modified" || st.state === "foreign") && !o.force) {
@@ -23869,7 +23908,7 @@ function installSkill(bundled, t, o = {}) {
   cpSync(bundled, tmp, { recursive: true, filter: (src) => src === bundled || !basename(src).startsWith(".") });
   const manifest = { version: skillVersion(tmp), files: hashes(tmp), installedAt: now };
   writeFileSync3(join5(tmp, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");
-  if (existsSync7(t.dir)) {
+  if (existsSync8(t.dir)) {
     const aside = st.state === "outdated" ? `${t.dir}.old-${process.pid}-${now}` : `${t.dir}.bak-${new Date(now).toISOString().replace(/[:.]/g, "-")}`;
     renameSync2(t.dir, aside);
     renameSync2(tmp, t.dir);
@@ -23883,7 +23922,7 @@ function updateInstalledSkills(bundled, targets = skillTargets()) {
 function findPluginRoot(fromDir) {
   let d = fromDir;
   for (let i = 0; i < 5; i++) {
-    if (existsSync7(join5(d, "orca-plugin.json"))) return d;
+    if (existsSync8(join5(d, "orca-plugin.json"))) return d;
     const up = dirname2(d);
     if (up === d) break;
     d = up;
@@ -23897,7 +23936,7 @@ function chooseTargets(agent, targets = skillTargets()) {
     return [t];
   }
   if (agent === "all") return targets;
-  const present = targets.filter((t) => existsSync7(t.root));
+  const present = targets.filter((t) => existsSync8(t.root));
   if (!present.length) throw new SkillError(`neither ${targets.map((t) => t.root).join(" nor ")} exists; pass --agent claude|codex to install anyway`);
   return present;
 }
@@ -23965,6 +24004,8 @@ var Toolkit = class {
   renamingFrom = /* @__PURE__ */ new Set();
   /** New names of renames in progress: reserved from the first await, so no profile takes them meanwhile. */
   renamingTo = /* @__PURE__ */ new Set();
+  /** Names being removed: no profile may take one until its data and password are gone. */
+  removing = /* @__PURE__ */ new Set();
   lastCluster = /* @__PURE__ */ new Map();
   lastAccount = /* @__PURE__ */ new Map();
   pending = [];
@@ -24067,16 +24108,18 @@ var Toolkit = class {
     return p.auth === "key" || !!await this.passwordFor(p);
   }
   /**
-   * The stored password, but only for the account it was entered for. A secret is bound to
-   * `user@host:port`; after an edit that changes any of them it no longer matches, so the old
-   * password can never be sent to a new server (whose key would be trusted on first use).
+   * The stored password, but only for the account and the profile it was entered for. A secret
+   * is bound to `user@host:port`; after an edit that changes any of them it no longer matches, so
+   * the old password can never be sent to a new server (whose key would be trusted on first use).
+   * It also carries the profile's uid: a later profile that reuses the name (even for the same
+   * account, before the old secret is deleted) never gets it.
    */
   async passwordFor(p) {
     const raw = await this.host.getPassword(p.name);
     if (!raw) return null;
     try {
       const v = JSON.parse(raw);
-      return v.v === 1 && v.identity === loginIdentity(p) && v.password ? v.password : null;
+      return v.v === 1 && v.identity === loginIdentity(p) && (v.uid ?? null) === (p.uid ?? null) && v.password ? v.password : null;
     } catch {
       return null;
     }
@@ -24086,11 +24129,23 @@ var Toolkit = class {
     return p.auth !== "key" && this.host.passwordInFile?.(p.name) ? { passwordWarning: passwordFileWarning() } : {};
   }
   async storePassword(p, password) {
-    await this.host.setPassword(p.name, JSON.stringify({ v: 1, identity: loginIdentity(p), password }));
+    await this.host.setPassword(p.name, JSON.stringify({ v: 1, identity: loginIdentity(p), ...p.uid ? { uid: p.uid } : {}, password }));
+  }
+  /** The profile `uid` names, under `name` now, or null once it was removed (or the name reused). */
+  current(name, uid) {
+    const p = loadProfiles().profiles.find((x) => x.name === name);
+    return p && p.uid === uid ? p : null;
+  }
+  /** A name a rename or a removal holds; null when it is free. */
+  nameBusy(name) {
+    if (this.removing.has(name)) return `profile "${name}" is being removed; try again in a moment`;
+    if (this.renamingFrom.has(name) || this.renamingTo.has(name)) return `profile "${name}" is being renamed; try again in a moment`;
+    return null;
   }
   async saveProfile(input, password) {
     const existing = loadProfiles().profiles.find((p2) => p2.name === input.name);
-    if (!existing && (this.renamingFrom.has(input.name) || this.renamingTo.has(input.name))) throw new RpcError("busy", `profile "${input.name}" is being renamed; try again in a moment`, 409);
+    const busy = existing ? null : this.nameBusy(input.name);
+    if (busy) throw new RpcError("busy", busy, 409);
     const p = buildProfile(input, existing);
     const identityChanged = !!existing && loginIdentity(existing) !== loginIdentity(p);
     clearTimeout(this.timers.get(p.name));
@@ -24134,7 +24189,7 @@ var Toolkit = class {
       throw new RpcError("invalid", `nothing imported: ${err.message}`);
     }
     const taken = takenNames(list, f.profiles);
-    for (const one of list) if (!taken.includes(one.name) && (this.renamingFrom.has(one.name) || this.renamingTo.has(one.name))) taken.push(one.name);
+    for (const one of list) if (!taken.includes(one.name) && this.nameBusy(one.name)) taken.push(one.name);
     if (taken.length) throw new RpcError("exists", takenMessage(taken));
     const saved = list.map((one) => buildProfile(one));
     f.profiles.push(...saved);
@@ -24161,8 +24216,17 @@ var Toolkit = class {
     const p = f.profiles.find((x) => x.name === from);
     if (!p) throw new RpcError("no_profile", `no profile named "${from}"`, 404);
     if (f.profiles.some((x) => x.name === to)) throw new RpcError("exists", `a profile named "${to}" already exists`);
-    if (this.renamingFrom.has(to) || this.renamingTo.has(to)) throw new RpcError("busy", `profile "${to}" is being renamed; try again in a moment`, 409);
+    const busy = this.nameBusy(from) ?? this.nameBusy(to);
+    if (busy) throw new RpcError("busy", busy, 409);
     this.renamingTo.add(to);
+    this.renamingFrom.add(from);
+    try {
+      return await this.renameReserved(p, from, to);
+    } finally {
+      this.renamingFrom.delete(from);
+    }
+  }
+  async renameReserved(p, from, to) {
     let secret = null;
     let q;
     try {
@@ -24175,7 +24239,7 @@ var Toolkit = class {
       if (secret) await this.host.setPassword(to, secret);
       const g = loadProfiles();
       q = g.profiles.find((x) => x.name === from);
-      if (!q) throw new RpcError("no_profile", `profile "${from}" was removed while it was being renamed`, 404);
+      if (!q || q.uid !== p.uid) throw new RpcError("no_profile", `profile "${from}" was removed while it was being renamed`, 404);
       if (g.profiles.some((x) => x.name === to)) throw new RpcError("exists", `a profile named "${to}" already exists`);
       q.name = to;
       if (g.defaultProfile === from) g.defaultProfile = to;
@@ -24189,7 +24253,7 @@ var Toolkit = class {
       this.renamingTo.delete(to);
     }
     try {
-      if (existsSync8(paths.monitorDir(from)) && !existsSync8(paths.monitorDir(to))) {
+      if (existsSync9(paths.monitorDir(from)) && !existsSync9(paths.monitorDir(to))) {
         ensureDir(dirname3(paths.monitorDir(to)));
         renameSync3(paths.monitorDir(from), paths.monitorDir(to));
         const latest = readLatest(to);
@@ -24197,6 +24261,19 @@ var Toolkit = class {
       }
     } catch (err) {
       this.host.log(`rename ${from} -> ${to}: could not move its snapshot (${err.message}); the next poll makes a new one`);
+    }
+    try {
+      if (existsSync9(paths.factsDir(from)) && !existsSync9(paths.factsDir(to))) {
+        ensureDir(dirname3(paths.factsDir(to)));
+        renameSync3(paths.factsDir(from), paths.factsDir(to));
+      }
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its cluster facts (${err.message})`);
+    }
+    try {
+      renameEvents(from, to);
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its job events (${err.message})`);
     }
     for (const t of this.submitting) if (t.profile === from) t.profile = to;
     try {
@@ -24220,13 +24297,10 @@ var Toolkit = class {
       if (v !== void 0) m.set(to, v);
     }
     if (secret) {
-      this.renamingFrom.add(from);
       try {
         await this.host.deletePassword(from);
       } catch (err) {
         this.host.log(`rename ${from} -> ${to}: could not delete the old name's stored password (${err.message})`);
-      } finally {
-        this.renamingFrom.delete(from);
       }
     }
     this.schedule(to, 2e3);
@@ -24234,19 +24308,68 @@ var Toolkit = class {
     this.host.changed(null);
     return q;
   }
+  /**
+   * Remove a profile and everything kept under its name: watches, snapshot and history, cluster
+   * facts, job events, job origins, counters and the stored password. The name stays reserved
+   * until all of that is gone, so a profile made later under it (maybe for another account)
+   * starts clean and never reports the old one's jobs.
+   */
   async deleteProfile(name) {
-    removeProfile(name);
-    const w = loadWatches();
-    const before = w.watches.length;
-    w.watches = w.watches.filter((x) => x.profile !== name);
-    const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`));
-    for (const k of marks) delete w.marks[k];
-    if (w.watches.length !== before || marks.length) saveWatches(w);
-    this.pool.drop(name);
-    clearTimeout(this.timers.get(name));
-    this.timers.delete(name);
-    await this.host.deletePassword(name);
-    this.host.changed(null);
+    if (!PROFILE_NAME_RE.test(name) || !loadProfiles().profiles.some((p) => p.name === name)) throw new RpcError("no_profile", `no profile named "${name}"`, 404);
+    const busy = this.nameBusy(name);
+    if (busy) throw new RpcError("busy", busy, 409);
+    this.removing.add(name);
+    let failed = [];
+    try {
+      removeProfile(name);
+      clearTimeout(this.timers.get(name));
+      this.timers.delete(name);
+      const w = loadWatches();
+      const before = w.watches.length;
+      w.watches = w.watches.filter((x) => x.profile !== name);
+      const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`));
+      for (const k of marks) delete w.marks[k];
+      if (w.watches.length !== before || marks.length) saveWatches(w);
+      await this.inflight.get(name)?.catch(() => {
+      });
+      this.pool.drop(name);
+      failed = this.forgetData(name);
+      try {
+        await this.host.deletePassword(name);
+      } catch (err) {
+        failed.push("stored password");
+        this.host.log(`remove ${name}: could not delete its stored password (${err.message})`);
+      }
+    } finally {
+      this.removing.delete(name);
+      this.updateStatusBar();
+      this.host.changed(null);
+    }
+    if (failed.length) throw new RpcError("partial", `removed ${name}, but could not delete its ${failed.join(", ")}; see the plugin log`, 500);
+  }
+  /** Delete what is kept on this computer under a profile's name (not the profile or its secret); returns what failed. */
+  forgetData(name) {
+    if (!PROFILE_NAME_RE.test(name)) throw new RpcError("invalid", `not a profile name: "${name}"`);
+    const failed = [];
+    const step = (what, fn) => {
+      try {
+        fn();
+      } catch (err) {
+        failed.push(what);
+        this.host.log(`remove ${name}: could not delete its ${what} (${err.message})`);
+      }
+    };
+    const child = (dir) => {
+      if (basename2(dir) !== name || dirname3(dir) === dir) throw new Error(`refusing to delete ${dir}`);
+      rmSync5(dir, { recursive: true, force: true });
+    };
+    step("snapshot and history", () => child(paths.monitorDir(name)));
+    step("cluster facts", () => child(paths.factsDir(name)));
+    step("job events", () => forgetEvents(name));
+    step("job origins", () => forgetOrigins(name));
+    this.lastCluster.delete(name);
+    this.lastAccount.delete(name);
+    return failed;
   }
   async setDefaultProfile(name) {
     const f = loadProfiles();
@@ -24362,6 +24485,7 @@ var Toolkit = class {
   refresh(name, force = {}) {
     const running = this.inflight.get(name);
     if (running) return running;
+    if (this.renamingFrom.has(name) || this.removing.has(name)) return Promise.reject(new RpcError("busy", this.nameBusy(name), 409));
     const task = this.doRefresh(name, force).finally(() => this.inflight.delete(name));
     this.inflight.set(name, task);
     return task;
@@ -24583,6 +24707,10 @@ var Toolkit = class {
       const jobId = r.stdout.trim().split("\n").pop()?.trim() ?? "";
       if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
         return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null };
+      }
+      if (!this.current(ticket.profile, p.uid)) {
+        this.host.log(`submit ${jobId}: profile ${ticket.profile} was removed meanwhile; the job is not watched`);
+        return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch: null, orca: null, profileRemoved: true };
       }
       const added = who && b.watch !== false ? addWatch({ jobId, profile: ticket.profile, ...who, cwd: b.watch?.cwd, note: b.watch?.note, push: typeof b.watch?.push === "boolean" ? b.watch.push : void 0 }) : null;
       const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null;
@@ -25118,6 +25246,7 @@ var Toolkit = class {
       watch: async (b) => {
         const p = this.profile(b.profile);
         const who = await this.resolveCaller(b);
+        if (!this.current(p.name, p.uid)) throw new RpcError("no_profile", `profile "${p.name}" was removed or renamed meanwhile; nothing is watched`, 404);
         const w = addWatch({ jobId: String(b.jobId), profile: p.name, ...who, cwd: b.cwd, note: b.note, push: typeof b.push === "boolean" ? b.push : void 0, on: b.on });
         this.schedule(p.name, 5e3);
         return { ...w, delivery: this.deliveryNote(w) };
@@ -25192,7 +25321,7 @@ function notificationTitle(e) {
 
 // src/worker/dashboard.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync9, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync7, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync10, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync6, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname4, isAbsolute, join as join6 } from "node:path";
 
 // src/core/projectfile.ts
@@ -25238,7 +25367,7 @@ async function excludeFromGit(root) {
   const file = isAbsolute(reported) ? reported : join6(root, reported);
   let current = "";
   try {
-    current = readFileSync7(file, "utf8");
+    current = readFileSync8(file, "utf8");
   } catch {
   }
   const next = withExcludeLine(current);
@@ -25253,7 +25382,7 @@ async function openDashboard(host) {
   const w = focusedWorkspace(ctx, await host.listWorkspaces());
   if (!w) throw new Error(`could not tell which workspace is focused (${ctx.displayName ?? ctx.workspaceId}); click into the project and try again`);
   if (!isLocalWorkspace(w) || !isAbsolute(w.path)) throw new Error(`${w.name} is not a folder on this computer; the dashboard needs a local one`);
-  if (!existsSync9(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
+  if (!existsSync10(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
   const dir = join6(w.path, DASHBOARD_DIR);
   const path = join6(w.path, DASHBOARD_FILE);
   let created = false;
@@ -25279,8 +25408,8 @@ async function openDashboard(host) {
   try {
     await host.openEditor(w.id, DASHBOARD_FILE);
   } catch (err) {
-    if (created) rmSync5(path, { force: true });
-    if (madeDir) rmSync5(dir, { recursive: true, force: true });
+    if (created) rmSync6(path, { force: true });
+    if (madeDir) rmSync6(dir, { recursive: true, force: true });
     throw err;
   }
   return { path, created };
@@ -25294,10 +25423,10 @@ function dashboardProject(ctx, rows) {
 
 // src/worker/chat.ts
 import { execFile as execFile3 } from "node:child_process";
-import { accessSync, constants, existsSync as existsSync10 } from "node:fs";
+import { accessSync, constants, existsSync as existsSync11 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { join as join7 } from "node:path";
-function findOrcaCli(env = process.env, platform = process.platform, exists = existsSync10, home = homedir4()) {
+function findOrcaCli(env = process.env, platform = process.platform, exists = existsSync11, home = homedir4()) {
   const names = platform === "win32" ? ["orca.exe", "orca.cmd"] : ["orca"];
   const dirs = [];
   if (env.ORCA_CLI_BIN_DIR) dirs.push(env.ORCA_CLI_BIN_DIR);
@@ -25416,7 +25545,7 @@ function installShims(log) {
   try {
     const here = dirname5(fileURLToPath(import.meta.url));
     const cli = join8(here, "opbs.mjs");
-    if (!existsSync11(cli)) return null;
+    if (!existsSync12(cli)) return null;
     const bin2 = join8(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtime2 = process.execPath;
@@ -25433,7 +25562,7 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text, mode2) => {
-      if (existsSync11(file) && readFileSync8(file, "utf8") === text) return;
+      if (existsSync12(file) && readFileSync9(file, "utf8") === text) return;
       writeFileSync5(file, text);
       try {
         chmodSync2(file, mode2);

@@ -1,7 +1,7 @@
 // The toolkit's long-running half: SSH pool, poll loop, events, delivery to agents, and the
 // broker the CLI/MCP call. Talks to Orca only through `HostAdapter`, so tests can fake it.
 import type { ConnStatus, JobEvent, OrcaOrigin, Profile, Snapshot, Watch } from '../core/types.ts'
-import { applyOrigins, recordOrigin, renameOrigins, type Caller } from '../core/origins.ts'
+import { applyOrigins, forgetOrigins, recordOrigin, renameOrigins, type Caller } from '../core/origins.ts'
 import { SshPool, SshError, forgetHostKey, loginIdentity } from '../core/ssh.ts'
 import { collect, type CollectPlan } from '../core/collect.ts'
 import { PROFILE_NAME_RE, buildProfile, effectiveProfile, loadProfiles, loadProfilesStrict, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
@@ -18,9 +18,9 @@ function remoteQ(path: string): string {
 }
 import { folderAllowed, folderFor, resolveIn, scratchFor, suggestedFolders } from '../core/profiles.ts'
 import { ensureDir, paths, readJson, writeJsonAtomic } from '../core/paths.ts'
-import { existsSync, renameSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { addWatch, agentEventText, detectEvents, recoveredText, type Recovered, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, sameJob, saveWatches } from '../core/events.ts'
+import { existsSync, renameSync, rmSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
+import { addWatch, agentEventText, detectEvents, forgetEvents, renameEvents, recoveredText, type Recovered, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, sameJob, saveWatches } from '../core/events.ts'
 import { pruneHistory, readLatest, readSummary, recordHistory, writeLatest, type HistoryMode } from '../core/store.ts'
 import { RpcError, startBroker, type Handler } from '../core/broker.ts'
 import { isFinished } from '../core/pbs/parse.ts'
@@ -97,6 +97,8 @@ export interface SubmitResult {
   orca: OrcaOrigin | null
   /** The job is in PBS, but its Orca project could not be saved (the dashboard will not file it under one). */
   orcaWarning?: string
+  /** The profile was removed while qsub ran: the job is in PBS, but nothing here watches or files it. */
+  profileRemoved?: boolean
 }
 
 export interface HostAdapter {
@@ -253,6 +255,8 @@ export class Toolkit {
   private renamingFrom = new Set<string>()
   /** New names of renames in progress: reserved from the first await, so no profile takes them meanwhile. */
   private renamingTo = new Set<string>()
+  /** Names being removed: no profile may take one until its data and password are gone. */
+  private removing = new Set<string>()
   private lastCluster = new Map<string, number>()
   private lastAccount = new Map<string, number>()
   private pending: Pending[] = []
@@ -373,16 +377,18 @@ export class Toolkit {
   }
 
   /**
-   * The stored password, but only for the account it was entered for. A secret is bound to
-   * `user@host:port`; after an edit that changes any of them it no longer matches, so the old
-   * password can never be sent to a new server (whose key would be trusted on first use).
+   * The stored password, but only for the account and the profile it was entered for. A secret
+   * is bound to `user@host:port`; after an edit that changes any of them it no longer matches, so
+   * the old password can never be sent to a new server (whose key would be trusted on first use).
+   * It also carries the profile's uid: a later profile that reuses the name (even for the same
+   * account, before the old secret is deleted) never gets it.
    */
   async passwordFor(p: Profile): Promise<string | null> {
     const raw = await this.host.getPassword(p.name)
     if (!raw) return null
     try {
-      const v = JSON.parse(raw) as { v?: number; identity?: string; password?: string }
-      return v.v === 1 && v.identity === loginIdentity(p) && v.password ? v.password : null
+      const v = JSON.parse(raw) as { v?: number; identity?: string; uid?: string; password?: string }
+      return v.v === 1 && v.identity === loginIdentity(p) && (v.uid ?? null) === (p.uid ?? null) && v.password ? v.password : null
     } catch {
       return null // an unbound secret from an older build: ask again rather than guess
     }
@@ -394,12 +400,26 @@ export class Toolkit {
   }
 
   private async storePassword(p: Profile, password: string): Promise<void> {
-    await this.host.setPassword(p.name, JSON.stringify({ v: 1, identity: loginIdentity(p), password }))
+    await this.host.setPassword(p.name, JSON.stringify({ v: 1, identity: loginIdentity(p), ...(p.uid ? { uid: p.uid } : {}), password }))
+  }
+
+  /** The profile `uid` names, under `name` now, or null once it was removed (or the name reused). */
+  private current(name: string, uid: string | undefined): Profile | null {
+    const p = loadProfiles().profiles.find((x) => x.name === name)
+    return p && p.uid === uid ? p : null
+  }
+
+  /** A name a rename or a removal holds; null when it is free. */
+  private nameBusy(name: string): string | null {
+    if (this.removing.has(name)) return `profile "${name}" is being removed; try again in a moment`
+    if (this.renamingFrom.has(name) || this.renamingTo.has(name)) return `profile "${name}" is being renamed; try again in a moment`
+    return null
   }
 
   async saveProfile(input: ProfileInput, password?: string): Promise<Profile> {
     const existing = loadProfiles().profiles.find((p) => p.name === input.name)
-    if (!existing && (this.renamingFrom.has(input.name) || this.renamingTo.has(input.name))) throw new RpcError('busy', `profile "${input.name}" is being renamed; try again in a moment`, 409)
+    const busy = existing ? null : this.nameBusy(input.name)
+    if (busy) throw new RpcError('busy', busy, 409)
     const p = buildProfile(input, existing)
     const identityChanged = !!existing && loginIdentity(existing) !== loginIdentity(p)
     // Stop the old connection first, so an in-flight login with the old settings cannot finish.
@@ -449,7 +469,7 @@ export class Toolkit {
       throw new RpcError('invalid', `nothing imported: ${(err as Error).message}`)
     }
     const taken = takenNames(list, f.profiles)
-    for (const one of list) if (!taken.includes(one.name) && (this.renamingFrom.has(one.name) || this.renamingTo.has(one.name))) taken.push(one.name)
+    for (const one of list) if (!taken.includes(one.name) && this.nameBusy(one.name)) taken.push(one.name)
     if (taken.length) throw new RpcError('exists', takenMessage(taken))
     const saved = list.map((one) => buildProfile(one as ProfileInput))
     f.profiles.push(...saved)
@@ -477,9 +497,21 @@ export class Toolkit {
     const p = f.profiles.find((x) => x.name === from)
     if (!p) throw new RpcError('no_profile', `no profile named "${from}"`, 404)
     if (f.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
-    if (this.renamingFrom.has(to) || this.renamingTo.has(to)) throw new RpcError('busy', `profile "${to}" is being renamed; try again in a moment`, 409)
-    // Reserve the new name before anything is awaited: saveProfile refuses it until the rename ends.
+    const busy = this.nameBusy(from) ?? this.nameBusy(to)
+    if (busy) throw new RpcError('busy', busy, 409)
+    // Reserve both names before anything is awaited: the new one until the profile list has
+    // moved, the old one until everything under it (snapshot, origins, secret) has. Meanwhile no
+    // profile can be made, imported or removed under either.
     this.renamingTo.add(to)
+    this.renamingFrom.add(from)
+    try {
+      return await this.renameReserved(p, from, to)
+    } finally {
+      this.renamingFrom.delete(from)
+    }
+  }
+
+  private async renameReserved(p: Profile, from: string, to: string): Promise<Profile> {
     let secret: string | null = null
     let q: Profile | undefined
     try {
@@ -495,7 +527,7 @@ export class Toolkit {
       // Read the list again: it may have changed while the secret moved.
       const g = loadProfiles()
       q = g.profiles.find((x) => x.name === from)
-      if (!q) throw new RpcError('no_profile', `profile "${from}" was removed while it was being renamed`, 404)
+      if (!q || q.uid !== p.uid) throw new RpcError('no_profile', `profile "${from}" was removed while it was being renamed`, 404)
       if (g.profiles.some((x) => x.name === to)) throw new RpcError('exists', `a profile named "${to}" already exists`)
       q.name = to
       if (g.defaultProfile === from) g.defaultProfile = to
@@ -521,6 +553,19 @@ export class Toolkit {
     } catch (err) {
       this.host.log(`rename ${from} -> ${to}: could not move its snapshot (${(err as Error).message}); the next poll makes a new one`)
     }
+    try {
+      if (existsSync(paths.factsDir(from)) && !existsSync(paths.factsDir(to))) {
+        ensureDir(dirname(paths.factsDir(to)))
+        renameSync(paths.factsDir(from), paths.factsDir(to))
+      }
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its cluster facts (${(err as Error).message})`)
+    }
+    try {
+      renameEvents(from, to)
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its job events (${(err as Error).message})`)
+    }
     for (const t of this.submitting) if (t.profile === from) t.profile = to
     try {
       renameOrigins(from, to)
@@ -543,16 +588,13 @@ export class Toolkit {
       m.delete(from)
       if (v !== undefined) m.set(to, v)
     }
-    // Last, the old name's copy of the secret. Until it is gone no profile may take that name,
-    // so the deletion can never reach a new profile's own password.
+    // Last, the old name's copy of the secret. Until it is gone no profile may take that name
+    // (the caller holds it), so the deletion can never reach a new profile's own password.
     if (secret) {
-      this.renamingFrom.add(from)
       try {
         await this.host.deletePassword(from)
       } catch (err) {
         this.host.log(`rename ${from} -> ${to}: could not delete the old name's stored password (${(err as Error).message})`)
-      } finally {
-        this.renamingFrom.delete(from)
       }
     }
     this.schedule(to, 2_000)
@@ -561,20 +603,72 @@ export class Toolkit {
     return q
   }
 
+  /**
+   * Remove a profile and everything kept under its name: watches, snapshot and history, cluster
+   * facts, job events, job origins, counters and the stored password. The name stays reserved
+   * until all of that is gone, so a profile made later under it (maybe for another account)
+   * starts clean and never reports the old one's jobs.
+   */
   async deleteProfile(name: string): Promise<void> {
-    removeProfile(name)
-    // Its watches can never be polled again: drop them and their counters.
-    const w = loadWatches()
-    const before = w.watches.length
-    w.watches = w.watches.filter((x) => x.profile !== name)
-    const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`))
-    for (const k of marks) delete w.marks![k]
-    if (w.watches.length !== before || marks.length) saveWatches(w)
-    this.pool.drop(name)
-    clearTimeout(this.timers.get(name))
-    this.timers.delete(name)
-    await this.host.deletePassword(name)
-    this.host.changed(null)
+    // Only a profile that exists: the name also picks the folders deleted below.
+    if (!PROFILE_NAME_RE.test(name) || !loadProfiles().profiles.some((p) => p.name === name)) throw new RpcError('no_profile', `no profile named "${name}"`, 404)
+    const busy = this.nameBusy(name)
+    if (busy) throw new RpcError('busy', busy, 409)
+    this.removing.add(name)
+    let failed: string[] = []
+    try {
+      removeProfile(name)
+      clearTimeout(this.timers.get(name))
+      this.timers.delete(name)
+      // Its watches can never be polled again: drop them and their counters.
+      const w = loadWatches()
+      const before = w.watches.length
+      w.watches = w.watches.filter((x) => x.profile !== name)
+      const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`))
+      for (const k of marks) delete w.marks![k]
+      if (w.watches.length !== before || marks.length) saveWatches(w)
+      // A poll already running finishes first, so nothing it writes outlives the removal.
+      await this.inflight.get(name)?.catch(() => {})
+      this.pool.drop(name)
+      failed = this.forgetData(name)
+      try {
+        await this.host.deletePassword(name)
+      } catch (err) {
+        failed.push('stored password')
+        this.host.log(`remove ${name}: could not delete its stored password (${(err as Error).message})`)
+      }
+    } finally {
+      this.removing.delete(name)
+      this.updateStatusBar()
+      this.host.changed(null)
+    }
+    if (failed.length) throw new RpcError('partial', `removed ${name}, but could not delete its ${failed.join(', ')}; see the plugin log`, 500)
+  }
+
+  /** Delete what is kept on this computer under a profile's name (not the profile or its secret); returns what failed. */
+  private forgetData(name: string): string[] {
+    if (!PROFILE_NAME_RE.test(name)) throw new RpcError('invalid', `not a profile name: "${name}"`)
+    const failed: string[] = []
+    const step = (what: string, fn: () => void) => {
+      try {
+        fn()
+      } catch (err) {
+        failed.push(what)
+        this.host.log(`remove ${name}: could not delete its ${what} (${(err as Error).message})`)
+      }
+    }
+    // Each folder is exactly <root>/<name>, never a root or anything above it.
+    const child = (dir: string) => {
+      if (basename(dir) !== name || dirname(dir) === dir) throw new Error(`refusing to delete ${dir}`)
+      rmSync(dir, { recursive: true, force: true })
+    }
+    step('snapshot and history', () => child(paths.monitorDir(name)))
+    step('cluster facts', () => child(paths.factsDir(name)))
+    step('job events', () => forgetEvents(name))
+    step('job origins', () => forgetOrigins(name))
+    this.lastCluster.delete(name)
+    this.lastAccount.delete(name)
+    return failed
   }
 
   async setDefaultProfile(name: string): Promise<void> {
@@ -710,6 +804,8 @@ export class Toolkit {
   refresh(name: string, force: Partial<CollectPlan> = {}): Promise<Snapshot> {
     const running = this.inflight.get(name)
     if (running) return running
+    // Renamed or removed meanwhile: a poll started now would write under a name being retired.
+    if (this.renamingFrom.has(name) || this.removing.has(name)) return Promise.reject(new RpcError('busy', this.nameBusy(name)!, 409))
     const task = this.doRefresh(name, force).finally(() => this.inflight.delete(name))
     this.inflight.set(name, task)
     return task
@@ -953,6 +1049,12 @@ export class Toolkit {
       const jobId = r.stdout.trim().split('\n').pop()?.trim() ?? ''
       if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
         return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null }
+      }
+      // Removed while qsub ran (a later profile may hold the name now): leave no watch or origin
+      // behind for it to inherit.
+      if (!this.current(ticket.profile, p.uid)) {
+        this.host.log(`submit ${jobId}: profile ${ticket.profile} was removed meanwhile; the job is not watched`)
+        return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch: null, orca: null, profileRemoved: true }
       }
       const added = who && b.watch !== false ? addWatch({ jobId, profile: ticket.profile, ...who, cwd: b.watch?.cwd, note: b.watch?.note, push: typeof b.watch?.push === 'boolean' ? b.watch.push : undefined }) : null
       const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null
@@ -1534,6 +1636,8 @@ export class Toolkit {
       watch: async (b) => {
         const p = this.profile(b.profile)
         const who = await this.resolveCaller(b)
+        // Asking Orca who the caller is takes a moment: the profile may be gone (or renamed) since.
+        if (!this.current(p.name, p.uid)) throw new RpcError('no_profile', `profile "${p.name}" was removed or renamed meanwhile; nothing is watched`, 404)
         const w = addWatch({ jobId: String(b.jobId), profile: p.name, ...who, cwd: b.cwd, note: b.note, push: typeof b.push === 'boolean' ? b.push : undefined, on: b.on })
         this.schedule(p.name, 5_000)
         return { ...w, delivery: this.deliveryNote(w) }

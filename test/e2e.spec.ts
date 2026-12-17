@@ -496,8 +496,12 @@ test('rename: the new name is reserved from the start, and a rename that fails l
   let renaming = tk.renameProfile('rx', 'ry')
   await new Promise((r) => setTimeout(r, 20))
   await assert.rejects(tk.saveProfile({ ...profile, name: 'ry' }, 'other'), /being renamed/)
-  // The profile is removed meanwhile: the rename fails, and its copy under the new name goes.
-  await tk.deleteProfile('rx')
+  // Removing it meanwhile is refused (the old name is held too) ...
+  await assert.rejects(tk.deleteProfile('rx'), /being renamed/)
+  // ... but another process may still drop it from the list: the rename fails, and its copy
+  // under the new name goes.
+  const f0 = loadProfiles()
+  saveProfiles({ ...f0, profiles: f0.profiles.filter((x) => x.name !== 'rx') })
   release()
   await assert.rejects(renaming, /removed while it was being renamed/)
   assert.ok(!secrets.has('ry'), 'no copy of the password left under the new name')

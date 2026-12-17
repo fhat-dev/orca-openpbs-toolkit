@@ -56,6 +56,14 @@ export function writeJsonAtomic(file: string, value: unknown, mode = 0o600): voi
   }
 }
 
+/** Write-then-rename for text. */
+export function writeTextAtomic(file: string, text: string, mode = 0o600): void {
+  ensureDir(dirname(file))
+  const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
+  writeFileSync(tmp, text, { mode, flag: 'wx' })
+  renameSync(tmp, file)
+}
+
 export function appendJsonl(file: string, value: unknown): void {
   ensureDir(dirname(file))
   appendFileSync(file, JSON.stringify(value) + '\n', { mode: 0o600 })

@@ -274,6 +274,14 @@ export function renameOrigins(from: string, to: string): void {
   writeJsonAtomic(paths.origins(), f)
 }
 
+/** Forget a removed profile's origins, so a later profile of that name starts with none. */
+export function forgetOrigins(profile: string): void {
+  const f = loadOrigins()
+  if (!f.jobs[profile]) return
+  delete f.jobs[profile]
+  writeJsonAtomic(paths.origins(), f)
+}
+
 const isBound = (o: OriginRecord, zone?: string) => o.ctime !== undefined && (zone === undefined || o.ctimeZone === undefined || o.ctimeZone === zone)
 
 /**

@@ -107,6 +107,10 @@ job about its walltime.
   unencrypted in `~/.openpbs-toolkit/passwords.json` (mode 0600, readable only by your account;
   anyone with root on that machine can read it). The panel, `opbs profile` and `opbs doctor`
   warn wherever this applies.
+- A stored password is only used by the profile it was entered for, and only while its user,
+  host and port stay the same. Removing a profile deletes its password and everything kept for
+  it (snapshot, history, cluster facts, job events, job origins), so a profile added later under
+  the same name starts clean.
 - Logins that need a second factor (a one-time code after the key or password) are not
   supported yet.
 

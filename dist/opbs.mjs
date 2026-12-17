@@ -861,7 +861,7 @@ ${(r.stderr || r.stdout).trim()}`;
       `from       ${r.orca ? `Orca project ${r.orca.project}${r.orca.workspace !== r.orca.project ? ` (workspace ${r.orca.workspace})` : ""}` : r.orcaWarning ? `warning: ${r.orcaWarning}` : "no Orca project found for this directory"}`,
       `script     ${r.remoteScript}`,
       r.tee.injected ? `live log   ${r.liveLog}   \u2192 opbs log ${r.jobId} -f` : `live log   not added: ${r.tee.reason}`,
-      r.watch ? `watching   yes \u2014 ${deliveryNote(r.watch)}` : "watching   no"
+      r.watch ? `watching   yes \u2014 ${deliveryNote(r.watch)}` : r.profileRemoved ? `watching   no \u2014 profile ${p.name} was removed while qsub ran; the job runs, but nothing here follows it (qstat/qdel it on the cluster)` : "watching   no"
     ].join("\n");
   });
   if (!r.ok) process.exitCode = 1;
