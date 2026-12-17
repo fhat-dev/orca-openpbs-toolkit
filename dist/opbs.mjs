@@ -206,6 +206,9 @@ function getProfile(name) {
   const want = name || process.env.OPBS_PROFILE || f.defaultProfile || (f.profiles.length === 1 ? f.profiles[0].name : void 0);
   return f.profiles.find((p) => p.name === want) ?? null;
 }
+function connectionPin(p) {
+  return JSON.stringify([p.uid ?? null, p.user, p.host.toLowerCase(), p.port ?? null, p.auth ?? "password", p.keyPath ?? null, p.jumps ?? null, p.sshConfig !== false]);
+}
 
 // src/core/route.ts
 function parseJumpSpec(spec) {
@@ -703,11 +706,11 @@ async function cmdProfile(a) {
     };
     const needPassword = auth === "password" && (!existing || existing.auth === "key" || bool(a, "password-stdin"));
     const password = needPassword ? await readPassword(a) : void 0;
-    const saved = await call("profile.save", { profile, password });
+    const saved = await call("profile.save", { profile, password, expectUid: existing ? existing.uid ?? "" : null });
     process.stdout.write(`saved profile ${saved.name} (${saved.user}@${saved.host})
 `);
     if (password) await warnPasswordFileFor(saved.name);
-    const t = await call("profile.test", { name: saved.name });
+    const t = await call("profile.test", { name: saved.name, uid: saved.uid ?? null });
     process.stdout.write(t.ok ? `connection ok: ${t.message}
 ` : `connection failed: ${t.message}
 `);
@@ -717,12 +720,14 @@ async function cmdProfile(a) {
   if (sub === "import") return cmdProfileImport(a);
   const name = a._[2] ?? str(a, "name", "profile");
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`);
-  const pin = { name, uid: getProfile(name)?.uid ?? null };
+  const local = getProfile(name);
+  if (!local) die(`no profile named "${name}" (have: ${loadProfiles().profiles.map((x) => x.name).join(", ") || "none"})`, 5);
+  const pin = { name, uid: local.uid ?? null };
   if (sub === "set-password") {
-    const stored = await call("profile.password", { ...pin, password: await readPassword(a) });
+    const stored = await call("profile.password", { ...pin, conn: connectionPin(local), password: await readPassword(a) });
     if (stored?.passwordWarning) process.stderr.write(`warning: ${stored.passwordWarning}
 `);
-    const t = await call("profile.test", pin);
+    const t = await call("profile.test", { ...pin, conn: connectionPin(local) });
     process.stdout.write(t.ok ? `password stored; ${t.message}
 ` : `password stored, but: ${t.message}
 `);
@@ -737,7 +742,7 @@ async function cmdProfile(a) {
   } else if (sub === "rename") {
     const to = a._[3] ?? str(a, "to");
     if (!to) throw new UsageError("opbs profile rename <name> <new-name>");
-    await call("profile.rename", { from: name, to });
+    await call("profile.rename", { from: name, to, uid: pin.uid });
     process.stdout.write(`renamed ${name} to ${to} (password, snapshot and watches moved)
 `);
   } else if (sub === "default") {
@@ -991,7 +996,7 @@ async function cmdWait(a) {
   let since = watch ? watch.createdAt - 6e4 : started - 7 * 864e5;
   const outcome = () => {
     const now = getProfile(p.name);
-    if (!now || (p.uid ? now.uid !== p.uid : !!now.uid && !now.uidMigrated)) die(`profile ${p.name} was removed while waiting for ${id}; its outcome is not known here`, 5);
+    if (!now || (now.uid ?? null) !== (p.uid ?? null)) die(`profile ${p.name} was removed while waiting for ${id}; its outcome is not known here`, 5);
     const s = readLatest(p.name);
     const j = s && findJob(s.jobs, id);
     if (j && isFinished(j.state)) {

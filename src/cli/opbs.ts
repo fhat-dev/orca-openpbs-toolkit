@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { BrokerUnavailable, RpcError, call } from '../core/broker.ts'
-import { getProfile, loadProfiles } from '../core/profiles.ts'
+import { connectionPin, getProfile, loadProfiles } from '../core/profiles.ts'
 import { describeImport, exportProfiles, parseProfileExport, takenMessage, takenNames, type ExportedProfile, type ImportResult } from '../core/profileio.ts'
 import { formatJumps, parseJumpList } from '../core/route.ts'
 import { findJob, loadWatches, readEvents, sameJob, summarizeSubjobs } from '../core/events.ts'
@@ -284,10 +284,13 @@ async function cmdProfile(a: Args): Promise<void> {
     }
     const needPassword = auth === 'password' && (!existing || existing.auth === 'key' || bool(a, 'password-stdin'))
     const password = needPassword ? await readPassword(a) : undefined
-    const saved = await call<Profile>('profile.save', { profile, password })
+    // The profile this edits (or none, for a new one), as read before any prompt: if it is
+    // removed or replaced meanwhile, the worker refuses instead of saving over the new one.
+    // ('' for a profile read before the worker gave it a uid: refused, run the command again.)
+    const saved = await call<Profile>('profile.save', { profile, password, expectUid: existing ? (existing.uid ?? '') : null })
     process.stdout.write(`saved profile ${saved.name} (${saved.user}@${saved.host})\n`)
     if (password) await warnPasswordFileFor(saved.name)
-    const t = await call<{ ok: boolean; message: string }>('profile.test', { name: saved.name })
+    const t = await call<{ ok: boolean; message: string }>('profile.test', { name: saved.name, uid: saved.uid ?? null })
     process.stdout.write(t.ok ? `connection ok: ${t.message}\n` : `connection failed: ${t.message}\n`)
     return
   }
@@ -297,11 +300,14 @@ async function cmdProfile(a: Args): Promise<void> {
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`)
   // Which profile this means, fixed now: if it is removed and the name reused while a prompt is
   // open, the worker refuses instead of acting on (or sending a password to) the new one.
-  const pin = { name, uid: getProfile(name)?.uid ?? null }
+  const local = getProfile(name)
+  if (!local) die(`no profile named "${name}" (have: ${loadProfiles().profiles.map((x) => x.name).join(', ') || 'none'})`, 5)
+  const pin = { name, uid: local.uid ?? null }
   if (sub === 'set-password') {
-    const stored = await call<{ passwordWarning?: string } | null>('profile.password', { ...pin, password: await readPassword(a) })
+    // Also where the login goes: a host or route edited while the prompt is open refuses it.
+    const stored = await call<{ passwordWarning?: string } | null>('profile.password', { ...pin, conn: connectionPin(local), password: await readPassword(a) })
     if (stored?.passwordWarning) process.stderr.write(`warning: ${stored.passwordWarning}\n`)
-    const t = await call<{ ok: boolean; message: string }>('profile.test', pin)
+    const t = await call<{ ok: boolean; message: string }>('profile.test', { ...pin, conn: connectionPin(local) })
     process.stdout.write(t.ok ? `password stored; ${t.message}\n` : `password stored, but: ${t.message}\n`)
   } else if (sub === 'test') {
     const t = await call<{ ok: boolean; message: string }>('profile.test', pin)
@@ -313,7 +319,7 @@ async function cmdProfile(a: Args): Promise<void> {
   } else if (sub === 'rename') {
     const to = a._[3] ?? str(a, 'to')
     if (!to) throw new UsageError('opbs profile rename <name> <new-name>')
-    await call('profile.rename', { from: name, to })
+    await call('profile.rename', { from: name, to, uid: pin.uid })
     process.stdout.write(`renamed ${name} to ${to} (password, snapshot and watches moved)\n`)
   } else if (sub === 'default') {
     await call('profile.default', pin)
@@ -586,7 +592,7 @@ async function cmdWait(a: Args): Promise<void> {
     // Removed (and the name maybe reused for another account) since the wait began: whatever
     // is stored under the name now is not this job's.
     const now = getProfile(p.name)
-    if (!now || (p.uid ? now.uid !== p.uid : !!now.uid && !now.uidMigrated)) die(`profile ${p.name} was removed while waiting for ${id}; its outcome is not known here`, 5)
+    if (!now || (now.uid ?? null) !== (p.uid ?? null)) die(`profile ${p.name} was removed while waiting for ${id}; its outcome is not known here`, 5)
     const s = readLatest(p.name)
     const j = s && findJob(s.jobs, id)
     if (j && isFinished(j.state)) {

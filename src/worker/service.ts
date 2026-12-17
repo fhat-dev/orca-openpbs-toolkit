@@ -4,7 +4,7 @@ import type { ConnStatus, JobEvent, OrcaOrigin, Profile, Snapshot, Watch } from 
 import { applyOrigins, forgetOrigins, recordOrigin, renameOrigins, type Caller } from '../core/origins.ts'
 import { SshPool, SshError, forgetHostKey, loginIdentity } from '../core/ssh.ts'
 import { collect, type CollectPlan } from '../core/collect.ts'
-import { PROFILE_NAME_RE, buildProfile, effectiveProfile, loadProfiles, loadProfilesStrict, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
+import { PROFILE_NAME_RE, buildProfile, connectionPin, effectiveProfile, loadProfiles, loadProfilesStrict, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
 import { describeDiscovered, discover } from '../core/discover.ts'
 import { injectTee, liveLogDir, liveLogPath, logReadScript, parseLogRead, type LogRead } from '../core/livelog.ts'
 import { shq } from '../core/collect.ts'
@@ -299,7 +299,11 @@ export class Toolkit {
   async start(): Promise<void> {
     this.locks = new Set(await this.host.getLocks())
     await this.reloadSettings()
-    await this.migrateUids().catch((err) => this.host.log(`uid migration: ${(err as Error).message}`))
+    try {
+      this.assignUids()
+    } catch (err) {
+      this.host.log(`uids: ${(err as Error).message}`)
+    }
     const b = await startBroker(this.brokerHandlers(), (m) => this.host.log(m))
     this.brokerStop = b.stop
     this.brokerPort = b.info.port
@@ -377,26 +381,17 @@ export class Toolkit {
   }
 
   /**
-   * Give profiles made before uids one, moving their stored password along (rebound to the new
-   * uid first, then the list saved; a failure in between only means asking for it again).
+   * Give profiles made before uids one. Their stored password is not moved: it is bound to no
+   * uid, so it no longer matches and is asked for once more (moving it would mean reading and
+   * rewriting secrets at startup, where a locked key store could lose or downgrade them).
    */
-  async migrateUids(): Promise<void> {
-    const old = loadProfiles().profiles.filter((p) => !p.uid)
-    if (!old.length) return
-    const uids = new Map<string, string>()
-    for (const p of old) {
-      const uid = randomUUID()
-      uids.set(p.name, uid)
-      const pw = p.auth === 'key' ? null : await this.passwordFor(p)
-      if (pw) await this.storePassword({ ...p, uid }, pw)
-    }
+  assignUids(): void {
     const f = loadProfiles()
-    for (const p of f.profiles) {
-      const uid = !p.uid ? uids.get(p.name) : undefined
-      if (uid) Object.assign(p, { uid, uidMigrated: true })
-    }
+    const old = f.profiles.filter((p) => !p.uid)
+    if (!old.length) return
+    for (const p of old) p.uid = randomUUID()
     saveProfiles(f)
-    this.host.log(`gave ${uids.size} older profile(s) a uid: ${[...uids.keys()].join(', ')}`)
+    this.host.log(`gave ${old.length} older profile(s) a uid: ${old.map((p) => p.name).join(', ')}; a password profile among them asks for its password again`)
   }
 
   /** Can this profile log in without asking anyone? */
@@ -439,15 +434,21 @@ export class Toolkit {
 
   /**
    * The caller picked the profile earlier (a prompt, a long wait, a panel card): it must still be
-   * that one, not a later profile of the same name. `uid` null means it had none (made before
-   * uids); a profile that has one since is still the same profile only if it was migrated, which
-   * keeps nothing else (see migrateUids), so null matches a profile whose uid came from migration.
+   * that one, not a later profile of the same name. `uid` null: it saw a profile without one,
+   * which only matches while that profile still has none.
    */
   expectUid(name: string, uid: unknown): void {
     const p = loadProfiles().profiles.find((x) => x.name === name)
     if (!p) throw new RpcError('no_profile', `no profile named "${name}"`, 404)
-    const ok = uid === null ? !p.uid || p.uidMigrated === true : typeof uid === 'string' && p.uid === uid
+    const ok = uid === null ? !p.uid : typeof uid === 'string' && p.uid === uid
     if (!ok) throw new RpcError('replaced', `profile "${name}" was removed (and the name reused) since this command started`, 410)
+  }
+
+  /** The caller asked for a password for this login: refuse if where it goes changed since. */
+  expectConnection(name: string, pin: unknown): void {
+    const p = loadProfiles().profiles.find((x) => x.name === name)
+    if (!p) throw new RpcError('no_profile', `no profile named "${name}"`, 404)
+    if (connectionPin(p) !== pin) throw new RpcError('changed', `profile "${name}" changed (login, host, port or route) since this command started; nothing was stored, run it again`, 409)
   }
 
   /** A name a rename or a removal holds; null when it is free. */
@@ -458,10 +459,20 @@ export class Toolkit {
     return null
   }
 
-  async saveProfile(input: ProfileInput, password?: string): Promise<Profile> {
+  /**
+   * `expect`: what the caller saw when it opened the form or ran the command. A uid: that profile
+   * must still be the one under the name; null: the name must be free (a new profile). Absent:
+   * no check (older callers).
+   */
+  async saveProfile(input: ProfileInput, password?: string, expect?: string | null): Promise<Profile> {
     // One change to a name at a time: no removal, rename or import of it while this one awaits.
     const busy = this.nameBusy(input.name)
     if (busy) throw new RpcError('busy', busy, 409)
+    if (expect !== undefined) {
+      const now = loadProfiles().profiles.find((p) => p.name === input.name)
+      if (expect === null && now) throw new RpcError('exists', `a profile named "${input.name}" already exists`)
+      if (typeof expect === 'string' && now?.uid !== expect) throw new RpcError('replaced', `profile "${input.name}" was removed (or replaced) since this form or command was opened; nothing was saved`, 410)
+    }
     this.saving.add(input.name)
     try {
       return await this.saveHeld(input, password)
@@ -734,9 +745,12 @@ export class Toolkit {
       if (w.watches.length !== before || marks.length) saveWatches(w)
     })
     step('queued chat events', () => {
-      const before = this.pending.length
-      this.pending = this.pending.filter((i) => i.profile !== name)
-      if (this.pending.length !== before) this.savePending(true)
+      // The queue in memory changes only once the file does: a failed write is tried again by
+      // the next cleanup of this name, and a restart cannot bring the old entries back.
+      const kept = this.pending.filter((i) => i.profile !== name)
+      if (kept.length === this.pending.length) return
+      writeJsonAtomic(paths.pending(), kept)
+      this.pending = kept
     })
     // Each folder is exactly <root>/<name>, never a root or anything above it.
     const child = (dir: string) => {
@@ -1269,11 +1283,10 @@ export class Toolkit {
     }
   }
 
-  private savePending(strict = false): void {
+  private savePending(): void {
     try {
       writeJsonAtomic(paths.pending(), this.pending)
     } catch (err) {
-      if (strict) throw err
       this.host.log(`pending pushes: ${(err as Error).message}`)
     }
   }
@@ -1694,7 +1707,7 @@ export class Toolkit {
           )
         }
       },
-      'profile.save': async (b) => this.saveProfile(b.profile as ProfileInput, b.password),
+      'profile.save': async (b) => this.saveProfile(b.profile as ProfileInput, b.password, b.expectUid === null || typeof b.expectUid === 'string' ? b.expectUid : undefined),
       'profile.import': async (b) => ({ results: await this.importProfiles(b.profiles) }),
       'profile.remove': async (b) => this.deleteProfile(String(b.name)),
       'profile.rename': async (b) => this.renameProfile(String(b.from), String(b.to)),
@@ -1774,9 +1787,13 @@ export class Toolkit {
     // A CLI that picked a profile says which one (`uid`): if that profile was removed and the
     // name taken by another meanwhile (a long `opbs wait` or `opbs log -f`), refuse.
     for (const [k, fn] of Object.entries(h)) {
+      // The field each handler is addressed by, the one it acts on: `from` for a rename, `name`
+      // for the other profile.* requests, `profile` for the rest (where `name` may be a file).
+      const field = k === 'profile.rename' ? 'from' : k.startsWith('profile.') ? 'name' : 'profile'
       h[k] = async (b) => {
-        const name = typeof b?.profile === 'string' ? b.profile : typeof b?.name === 'string' ? b.name : null
+        const name = typeof b?.[field] === 'string' ? (b[field] as string) : null
         if (name !== null && b && 'uid' in b) this.expectUid(name, b.uid)
+        if (name !== null && b && 'conn' in b) this.expectConnection(name, b.conn)
         return fn(b)
       }
     }

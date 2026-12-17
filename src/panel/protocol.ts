@@ -13,9 +13,9 @@ declare module 'orca' {
     // `uid` on a profile request: the profile the panel showed (null: one made before uids). If it
     // was removed and the name reused since, the worker refuses.
     'state.get': { output: PanelState }
-    'profile.save': { input: { profile: ProfileInput; password?: string }; output: PanelState }
+    'profile.save': { input: { profile: ProfileInput; password?: string; /** The profile the form edits (null: a new one, the name must be free). */ expectUid?: string | null }; output: PanelState }
     'profile.remove': { input: { name: string; uid?: string | null }; output: PanelState }
-    'profile.rename': { input: { from: string; to: string }; output: PanelState }
+    'profile.rename': { input: { from: string; to: string; uid?: string | null }; output: PanelState }
     'profile.default': { input: { name: string; uid?: string | null }; output: PanelState }
     'profile.password': { input: { name: string; uid?: string | null; password: string }; output: PanelState }
     'profile.test': { input: { name: string; uid?: string | null }; output: { ok: boolean; message: string } }

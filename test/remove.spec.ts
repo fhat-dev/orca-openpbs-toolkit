@@ -8,7 +8,7 @@ import { join } from 'node:path'
 const root = mkdtempSync(join(tmpdir(), 'opbs-rm-'))
 process.env.OPENPBS_TOOLKIT_HOME = join(root, 'home')
 after(() => rmSync(root, { recursive: true, force: true }))
-const { loadProfiles, saveProfiles } = await import('../src/core/profiles.ts')
+const { loadProfiles, saveProfiles, connectionPin } = await import('../src/core/profiles.ts')
 const { paths } = await import('../src/core/paths.ts')
 const { readLatest, writeLatest } = await import('../src/core/store.ts')
 const { recordEvents, readEvents, loadWatches, saveWatches, renamedText } = await import('../src/core/events.ts')
@@ -339,22 +339,86 @@ test('a password entered for a profile that was replaced meanwhile is refused, n
   }
 })
 
-test('profiles made before uids get one at start, with their password; a CLI that saw none still matches', async () => {
+test('profiles made before uids get one at start; their old password is asked for again, never moved', async () => {
   const { tk, secrets } = toolkit()
   try {
     const f = loadProfiles()
     f.profiles.push({ name: 'mig', ...acct })
     saveProfiles(f)
     secrets.set('mig', JSON.stringify({ v: 1, identity: 'alice@login.example.org:22', password: 'pw' }))
-    await tk.migrateUids()
+    tk.assignUids()
     const p = loadProfiles().profiles.find((x) => x.name === 'mig')!
     assert.ok(p.uid)
-    assert.equal(p.uidMigrated, true)
-    assert.equal(await tk.passwordFor(p), 'pw', 'its password moved with it')
-    tk.expectUid('mig', null)
+    assert.equal(await tk.passwordFor(p), null, 'the unbound password no longer matches')
     tk.expectUid('mig', p.uid)
-    assert.throws(() => tk.expectUid('mig', 'another'), /was removed/)
+    assert.throws(() => tk.expectUid('mig', null), /was removed/, 'a CLI that saw it without a uid is refused')
+    await tk.setPassword('mig', 'again')
+    assert.equal(await tk.passwordFor(loadProfiles().profiles.find((x) => x.name === 'mig')!), 'again')
   } finally {
+    tk.stop()
+  }
+})
+
+test('a password prompt is refused if the login it was for changed meanwhile (same profile, new host)', async () => {
+  const { tk, secrets } = toolkit()
+  try {
+    const p = await tk.saveProfile({ name: 'moving', ...acct })
+    const pin = connectionPin(p)
+    await tk.saveProfile({ name: 'moving', host: 'elsewhere.example.org' })
+    const h = tk.brokerHandlers()
+    await assert.rejects(h['profile.password']!({ name: 'moving', uid: p.uid, conn: pin, password: 'typed' }), /changed \(login, host, port or route\)/)
+    assert.equal(secrets.has('moving'), false)
+    const now = loadProfiles().profiles.find((x) => x.name === 'moving')!
+    await h['profile.password']!({ name: 'moving', uid: now.uid, conn: connectionPin(now), password: 'ok' })
+    assert.equal(await tk.passwordFor(now), 'ok')
+    // An unset port (whatever ~/.ssh/config says) and an explicit 22 are different logins.
+    const before = connectionPin(now)
+    await tk.saveProfile({ name: 'moving', port: 22 })
+    await assert.rejects(h['profile.password']!({ name: 'moving', uid: now.uid, conn: before, password: 'x' }), /changed/)
+    await assert.rejects(h['profile.test']!({ name: 'moving', uid: now.uid, conn: before }), /changed/, 'the test after it too')
+    // The pin is checked against the profile the request acts on (`name` here), not another field.
+    await assert.rejects(h['profile.password']!({ name: 'moving', profile: 'other', uid: 'not-moving', password: 'x' }), /was removed/)
+  } finally {
+    tk.stop()
+  }
+})
+
+test('saves and renames say which profile they mean: a new name must be free, an edit must hit the same profile', async () => {
+  const { tk } = toolkit()
+  try {
+    const old = await tk.saveProfile({ name: 'form', ...acct })
+    await assert.rejects(tk.saveProfile({ name: 'form', ...acct }, undefined, null), /already exists/, 'adding over an existing profile')
+    await tk.deleteProfile('form')
+    await tk.importProfiles([{ name: 'form', host: 'other.example.org', user: 'mallory' }])
+    await assert.rejects(tk.saveProfile({ name: 'form', projects: [{ code: 'x' }] }, undefined, old.uid), /removed \(or replaced\)/)
+    const h = tk.brokerHandlers()
+    await assert.rejects(h['profile.save']!({ profile: { name: 'form', projects: [] }, expectUid: old.uid }), /removed \(or replaced\)/)
+    await assert.rejects(h['profile.rename']!({ from: 'form', to: 'form-moved', uid: old.uid }), /was removed/)
+    assert.equal(loadProfiles().profiles.find((x) => x.name === 'form')?.host, 'other.example.org', 'the replacement is untouched')
+    const now = loadProfiles().profiles.find((x) => x.name === 'form')!
+    await h['profile.rename']!({ from: 'form', to: 'form-moved', uid: now.uid })
+  } finally {
+    tk.stop()
+  }
+})
+
+test('a queued-chat-event cleanup that could not be written is tried again when the name is reused', async () => {
+  const { tk } = toolkit()
+  const priv = tk as unknown as { pending: { profile?: string; sessionId: string; text: string; route: string; queuedAt: number }[] }
+  const pf = paths.pending()
+  try {
+    await tk.saveProfile({ name: 'qq', ...acct })
+    priv.pending.push({ route: 'unresolved', profile: 'qq', sessionId: 's9', text: 'x', queuedAt: Date.now() })
+    rmSync(pf, { force: true })
+    mkdirSync(pf) // the queue file cannot be written
+    await assert.rejects(tk.deleteProfile('qq'), /could not delete its queued chat events/)
+    assert.ok(priv.pending.some((i) => i.profile === 'qq'), 'kept in memory until the file is written')
+    rmSync(pf, { recursive: true, force: true })
+    await tk.saveProfile({ name: 'qq', ...acct })
+    assert.equal(priv.pending.some((i) => i.profile === 'qq'), false)
+    assert.equal(JSON.parse(readFileSync(pf, 'utf8')).length, priv.pending.length)
+  } finally {
+    rmSync(pf, { recursive: true, force: true })
     tk.stop()
   }
 })
@@ -379,4 +443,11 @@ test('rename rewrites only the generated parts of an event text, never a PBS com
   assert.equal(renamedText(t, 'q', 'r'), '[opbs] 5.pbs1 (a (b) c) on r finished. PBS comment: "run with --profile q please". Details: opbs job 5.pbs1 --profile r; output: opbs log 5.pbs1 --profile r')
   assert.equal(renamedText('[opbs] array 9[].pbs1 on q ended. Output: opbs log 9[].pbs1 --profile q', 'q', 'r'), '[opbs] array 9[].pbs1 on r ended. Output: opbs log 9[].pbs1 --profile r')
   assert.equal(renamedText('[opbs] 6.pbs1 on q-2 finished. Details: opbs job 6.pbs1 --profile q-2', 'q', 'r'), '[opbs] 6.pbs1 on q-2 finished. Details: opbs job 6.pbs1 --profile q-2')
+  // A comment that looks like a heading or a hint is left alone; only the real ones change.
+  const tricky = '[opbs] 7.pbs1 (n) on q finished: exit 0. PBS comment: "x) on q, see Details: opbs job 1 --profile q". Details: opbs job 7.pbs1 --profile q; output: opbs log 7.pbs1 --profile q'
+  assert.equal(renamedText(tricky, 'q', 'r'), '[opbs] 7.pbs1 (n) on r finished: exit 0. PBS comment: "x) on q, see Details: opbs job 1 --profile q". Details: opbs job 7.pbs1 --profile r; output: opbs log 7.pbs1 --profile r')
+  assert.equal(renamedText('[opbs] 9.pbs1 (a (b (c))) on q finished. Details: opbs job 9.pbs1 --profile q; output: opbs log 9.pbs1 --profile q', 'q', 'r'), '[opbs] 9.pbs1 (a (b (c))) on r finished. Details: opbs job 9.pbs1 --profile r; output: opbs log 9.pbs1 --profile r')
+  assert.equal(renamedText('[opbs] 1.pbs1 (stage (x) on q backup) on q finished. Details: opbs job 1.pbs1 --profile q; output: opbs log 1.pbs1 --profile q', 'q', 'r'), '[opbs] 1.pbs1 (stage (x) on q backup) on r finished. Details: opbs job 1.pbs1 --profile r; output: opbs log 1.pbs1 --profile r')
+  const held = '[opbs] 8.pbs1 on q is held: "Details: --profile q". Details: opbs job 8.pbs1 --profile q; output: opbs log 8.pbs1 --profile q'
+  assert.equal(renamedText(held, 'q', 'r'), '[opbs] 8.pbs1 on r is held: "Details: --profile q". Details: opbs job 8.pbs1 --profile r; output: opbs log 8.pbs1 --profile r')
 })

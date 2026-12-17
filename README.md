@@ -112,7 +112,8 @@ job about its walltime.
   it (watches, queued chat events, snapshot, history, cluster facts, job events, job origins).
   A profile that later takes the name, by add, import or rename, starts clean even if that
   removal was cut short, and a command still running for the old profile (`opbs wait`,
-  `opbs log -f`) stops instead of reading the new one's jobs.
+  `opbs log -f`) stops instead of reading the new one's jobs. Password profiles made with
+  version 0.1.1 or earlier ask for their password once more after this update.
 - Logins that need a second factor (a one-time code after the key or password) are not
   supported yet.
 

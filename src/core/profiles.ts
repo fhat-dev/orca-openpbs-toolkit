@@ -159,6 +159,16 @@ export function buildProfile(input: ProfileInput, existing?: Profile): Profile {
   ) as Profile
 }
 
+/**
+ * Where a login goes and how, plus which profile it is: a command that asked for a password
+ * sends this back, and the worker refuses if anything in it changed meanwhile (a host edit keeps
+ * the uid, so the uid alone is not enough).
+ */
+export function connectionPin(p: Profile): string {
+  // An unset port is not port 22: ~/.ssh/config may give the host another one.
+  return JSON.stringify([p.uid ?? null, p.user, p.host.toLowerCase(), p.port ?? null, p.auth ?? 'password', p.keyPath ?? null, p.jumps ?? null, p.sshConfig !== false])
+}
+
 export function validZone(zone: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone })

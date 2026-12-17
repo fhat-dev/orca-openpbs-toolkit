@@ -69,6 +69,8 @@ const fNewPath = atom('')
 const fEnabled = atom(true)
 const fSshConfig = atom(true)
 const editing = atom<string | null>(null)
+/** The uid of the profile the form opened (null: none, or one made before uids). */
+const editingUid = atom<string | null>(null)
 /** The jump fields as loaded, so an edit that leaves them alone keeps per-hop settings. */
 const loadedJump = atom({ text: '', key: '' })
 
@@ -485,6 +487,7 @@ function EventsTab({ s }: { s: PanelState }) {
 
 function fillForm(p?: Profile): void {
   set(editing, p?.name ?? null)
+  set(editingUid, p?.uid ?? null)
   set(fName, p?.name ?? '')
   set(fHost, p ? `${p.host}${p.port && p.port !== 22 ? `:${p.port}` : ''}` : '')
   set(fUser, p?.user ?? '')
@@ -565,8 +568,14 @@ function saveForm(s: PanelState): void {
   const hadPassword = !!s.profiles.find((p) => p.name === (ed ?? profile.name))?.hasPassword
   void act('Saving…', async () => {
     // A new name first: the password, snapshot and watches move with it, then the edit applies.
-    if (ed && profile.name !== ed) await plugin.request('profile.rename', { from: ed, to: profile.name })
-    const st = await plugin.request('profile.save', clean({ profile: profile as never, password: password || undefined }))
+    // Pinned to the profile the form opened: if it was removed or replaced meanwhile, nothing is
+    // renamed or saved over the other one. A new profile needs its name to be free.
+    const uid = ed ? read(editingUid) : null
+    // Opened before the worker gave the profile a uid: nothing to pin to, so ask for a reopen
+    // rather than rename and then fail the save.
+    if (ed && !uid) throw new Error(`${ed} was opened before it had an id; close the form and edit it again`)
+    if (ed && profile.name !== ed) await plugin.request('profile.rename', { from: ed, to: profile.name, uid })
+    const st = await plugin.request('profile.save', clean({ profile: profile as never, password: password || undefined, expectUid: ed ? (uid ?? '') : null }))
     set(fPassword, '')
     set(profileSel, profile.name)
     set(formOpen, false)
@@ -575,7 +584,7 @@ function saveForm(s: PanelState): void {
       return st
     }
     set(busy, 'Connecting…')
-    const t = await plugin.request('profile.test', { name: profile.name })
+    const t = await plugin.request('profile.test', { name: profile.name, uid: st.profiles.find((x) => x.name === profile.name)?.uid ?? null })
     set(notice, t.ok ? `Saved. ${t.message}` : `Saved, but: ${t.message}`)
     return await plugin.request('state.get')
   })

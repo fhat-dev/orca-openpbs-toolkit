@@ -215,8 +215,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   // ---------------------------------------------------------------- panel requests
   orca.panels.handle('state.get', async () => tk.panelState())
-  orca.panels.handle('profile.save', async ({ profile, password }) => {
-    await tk.saveProfile(profile as ProfileInput, password || undefined)
+  orca.panels.handle('profile.save', async ({ profile, password, expectUid }) => {
+    await tk.saveProfile(profile as ProfileInput, password || undefined, expectUid)
     return tk.panelState()
   })
   orca.panels.handle('profile.remove', async ({ name, uid }) => {
@@ -224,7 +224,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await tk.deleteProfile(name)
     return tk.panelState()
   })
-  orca.panels.handle('profile.rename', async ({ from, to }) => {
+  orca.panels.handle('profile.rename', async ({ from, to, uid }) => {
+    if (uid !== undefined) tk.expectUid(from, uid)
     await tk.renameProfile(from, to)
     return tk.panelState()
   })

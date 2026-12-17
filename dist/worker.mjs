@@ -21240,11 +21240,10 @@ function rewriteEvents(profile, to) {
   if (changed) writeTextAtomic(file, out.length ? out.join("\n") + "\n" : "");
 }
 function renamedText(t, from, to) {
-  const name = new RegExp(`^(\\[opbs\\] (?:array )?\\S+(?: \\(.*\\))? on )${from}(?![a-z0-9-])`);
-  let out = t.replace(name, `$1${to}`);
-  const at2 = Math.max(out.lastIndexOf(" Details: "), out.lastIndexOf(" Output: "));
-  if (at2 >= 0) out = out.slice(0, at2) + out.slice(at2).replace(new RegExp(`--profile ${from}(?![a-z0-9-])`, "g"), `--profile ${to}`);
-  return out;
+  const head = new RegExp(`^(\\[opbs\\] (?:array )?\\S+(?: \\(.*?\\))? on )${from}(?=:| started| finished| is held| is near| has used| ended)`);
+  const details = new RegExp(`( Details: opbs job \\S+ --profile )${from}(; output: opbs log \\S+ --profile )${from}$`);
+  const output = new RegExp(`( Output: opbs log \\S+ --profile )${from}$`);
+  return t.replace(head, `$1${to}`).replace(details, `$1${to}$2${to}`).replace(output, `$1${to}`);
 }
 function renamedEvent(e, from, to) {
   const fix = (t) => typeof t === "string" ? renamedText(t, from, to) : t;
@@ -22343,6 +22342,9 @@ function buildProfile(input, existing) {
       discovered: sameCluster ? existing?.discovered : void 0
     })
   );
+}
+function connectionPin(p) {
+  return JSON.stringify([p.uid ?? null, p.user, p.host.toLowerCase(), p.port ?? null, p.auth ?? "password", p.keyPath ?? null, p.jumps ?? null, p.sshConfig !== false]);
 }
 function validZone(zone) {
   try {
@@ -24064,7 +24066,11 @@ var Toolkit = class {
   async start() {
     this.locks = new Set(await this.host.getLocks());
     await this.reloadSettings();
-    await this.migrateUids().catch((err) => this.host.log(`uid migration: ${err.message}`));
+    try {
+      this.assignUids();
+    } catch (err) {
+      this.host.log(`uids: ${err.message}`);
+    }
     const b = await startBroker(this.brokerHandlers(), (m) => this.host.log(m));
     this.brokerStop = b.stop;
     this.brokerPort = b.info.port;
@@ -24129,26 +24135,17 @@ var Toolkit = class {
     return effectiveProfile(this.stored(name));
   }
   /**
-   * Give profiles made before uids one, moving their stored password along (rebound to the new
-   * uid first, then the list saved; a failure in between only means asking for it again).
+   * Give profiles made before uids one. Their stored password is not moved: it is bound to no
+   * uid, so it no longer matches and is asked for once more (moving it would mean reading and
+   * rewriting secrets at startup, where a locked key store could lose or downgrade them).
    */
-  async migrateUids() {
-    const old = loadProfiles().profiles.filter((p) => !p.uid);
-    if (!old.length) return;
-    const uids = /* @__PURE__ */ new Map();
-    for (const p of old) {
-      const uid = randomUUID3();
-      uids.set(p.name, uid);
-      const pw = p.auth === "key" ? null : await this.passwordFor(p);
-      if (pw) await this.storePassword({ ...p, uid }, pw);
-    }
+  assignUids() {
     const f = loadProfiles();
-    for (const p of f.profiles) {
-      const uid = !p.uid ? uids.get(p.name) : void 0;
-      if (uid) Object.assign(p, { uid, uidMigrated: true });
-    }
+    const old = f.profiles.filter((p) => !p.uid);
+    if (!old.length) return;
+    for (const p of old) p.uid = randomUUID3();
     saveProfiles(f);
-    this.host.log(`gave ${uids.size} older profile(s) a uid: ${[...uids.keys()].join(", ")}`);
+    this.host.log(`gave ${old.length} older profile(s) a uid: ${old.map((p) => p.name).join(", ")}; a password profile among them asks for its password again`);
   }
   /** Can this profile log in without asking anyone? */
   async canLogin(p) {
@@ -24185,15 +24182,20 @@ var Toolkit = class {
   }
   /**
    * The caller picked the profile earlier (a prompt, a long wait, a panel card): it must still be
-   * that one, not a later profile of the same name. `uid` null means it had none (made before
-   * uids); a profile that has one since is still the same profile only if it was migrated, which
-   * keeps nothing else (see migrateUids), so null matches a profile whose uid came from migration.
+   * that one, not a later profile of the same name. `uid` null: it saw a profile without one,
+   * which only matches while that profile still has none.
    */
   expectUid(name, uid) {
     const p = loadProfiles().profiles.find((x) => x.name === name);
     if (!p) throw new RpcError("no_profile", `no profile named "${name}"`, 404);
-    const ok = uid === null ? !p.uid || p.uidMigrated === true : typeof uid === "string" && p.uid === uid;
+    const ok = uid === null ? !p.uid : typeof uid === "string" && p.uid === uid;
     if (!ok) throw new RpcError("replaced", `profile "${name}" was removed (and the name reused) since this command started`, 410);
+  }
+  /** The caller asked for a password for this login: refuse if where it goes changed since. */
+  expectConnection(name, pin) {
+    const p = loadProfiles().profiles.find((x) => x.name === name);
+    if (!p) throw new RpcError("no_profile", `no profile named "${name}"`, 404);
+    if (connectionPin(p) !== pin) throw new RpcError("changed", `profile "${name}" changed (login, host, port or route) since this command started; nothing was stored, run it again`, 409);
   }
   /** A name a rename or a removal holds; null when it is free. */
   nameBusy(name) {
@@ -24202,9 +24204,19 @@ var Toolkit = class {
     if (this.renamingFrom.has(name) || this.renamingTo.has(name)) return `profile "${name}" is being renamed; try again in a moment`;
     return null;
   }
-  async saveProfile(input, password) {
+  /**
+   * `expect`: what the caller saw when it opened the form or ran the command. A uid: that profile
+   * must still be the one under the name; null: the name must be free (a new profile). Absent:
+   * no check (older callers).
+   */
+  async saveProfile(input, password, expect) {
     const busy = this.nameBusy(input.name);
     if (busy) throw new RpcError("busy", busy, 409);
+    if (expect !== void 0) {
+      const now = loadProfiles().profiles.find((p) => p.name === input.name);
+      if (expect === null && now) throw new RpcError("exists", `a profile named "${input.name}" already exists`);
+      if (typeof expect === "string" && now?.uid !== expect) throw new RpcError("replaced", `profile "${input.name}" was removed (or replaced) since this form or command was opened; nothing was saved`, 410);
+    }
     this.saving.add(input.name);
     try {
       return await this.saveHeld(input, password);
@@ -24446,9 +24458,10 @@ var Toolkit = class {
       if (w.watches.length !== before || marks.length) saveWatches(w);
     });
     step("queued chat events", () => {
-      const before = this.pending.length;
-      this.pending = this.pending.filter((i) => i.profile !== name);
-      if (this.pending.length !== before) this.savePending(true);
+      const kept = this.pending.filter((i) => i.profile !== name);
+      if (kept.length === this.pending.length) return;
+      writeJsonAtomic(paths.pending(), kept);
+      this.pending = kept;
     });
     const child = (dir) => {
       if (basename2(dir) !== name || dirname3(dir) === dir) throw new Error(`refusing to delete ${dir}`);
@@ -24926,11 +24939,10 @@ var Toolkit = class {
       this.host.log(`recover ${e.jobId}: ${err.message}`);
     }
   }
-  savePending(strict = false) {
+  savePending() {
     try {
       writeJsonAtomic(paths.pending(), this.pending);
     } catch (err) {
-      if (strict) throw err;
       this.host.log(`pending pushes: ${err.message}`);
     }
   }
@@ -25311,7 +25323,7 @@ var Toolkit = class {
           )
         };
       },
-      "profile.save": async (b) => this.saveProfile(b.profile, b.password),
+      "profile.save": async (b) => this.saveProfile(b.profile, b.password, b.expectUid === null || typeof b.expectUid === "string" ? b.expectUid : void 0),
       "profile.import": async (b) => ({ results: await this.importProfiles(b.profiles) }),
       "profile.remove": async (b) => this.deleteProfile(String(b.name)),
       "profile.rename": async (b) => this.renameProfile(String(b.from), String(b.to)),
@@ -25388,9 +25400,11 @@ var Toolkit = class {
       advise: async (b) => this.adviseFor(b.profile, b.request ?? {}, typeof b.script === "string" ? b.script : void 0, !!b.refresh)
     };
     for (const [k, fn] of Object.entries(h)) {
+      const field = k === "profile.rename" ? "from" : k.startsWith("profile.") ? "name" : "profile";
       h[k] = async (b) => {
-        const name = typeof b?.profile === "string" ? b.profile : typeof b?.name === "string" ? b.name : null;
+        const name = typeof b?.[field] === "string" ? b[field] : null;
         if (name !== null && b && "uid" in b) this.expectUid(name, b.uid);
+        if (name !== null && b && "conn" in b) this.expectConnection(name, b.conn);
         return fn(b);
       };
     }
@@ -25825,8 +25839,8 @@ async function activate(orca) {
     return results.map((r, i) => `${names[i]}: ${r.status === "fulfilled" ? `${r.value.jobs.length} jobs` : r.reason.message}`).join("\n") || "No profiles yet.";
   });
   orca.panels.handle("state.get", async () => tk.panelState());
-  orca.panels.handle("profile.save", async ({ profile, password }) => {
-    await tk.saveProfile(profile, password || void 0);
+  orca.panels.handle("profile.save", async ({ profile, password, expectUid }) => {
+    await tk.saveProfile(profile, password || void 0, expectUid);
     return tk.panelState();
   });
   orca.panels.handle("profile.remove", async ({ name, uid }) => {
@@ -25834,7 +25848,8 @@ async function activate(orca) {
     await tk.deleteProfile(name);
     return tk.panelState();
   });
-  orca.panels.handle("profile.rename", async ({ from, to }) => {
+  orca.panels.handle("profile.rename", async ({ from, to, uid }) => {
+    if (uid !== void 0) tk.expectUid(from, uid);
     await tk.renameProfile(from, to);
     return tk.panelState();
   });

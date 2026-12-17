@@ -395,15 +395,17 @@ function rewriteEvents(profile: string, to: string | null): void {
 }
 
 /**
- * Generated text under a profile's new name: the leading "[opbs] <job> on NAME" and the command
- * hints after the last "Details:" / "Output:". Anything in between (a PBS comment) is kept.
+ * Generated text under a profile's new name: the leading "[opbs] [array ]<job>[ (name)] on NAME"
+ * and the command hints the toolkit always ends an event with. Nothing else is touched, so a PBS
+ * comment that happens to mention the name stays as PBS wrote it.
  */
 export function renamedText(t: string, from: string, to: string): string {
-  const name = new RegExp(`^(\\[opbs\\] (?:array )?\\S+(?: \\(.*\\))? on )${from}(?![a-z0-9-])`)
-  let out = t.replace(name, `$1${to}`)
-  const at = Math.max(out.lastIndexOf(' Details: '), out.lastIndexOf(' Output: '))
-  if (at >= 0) out = out.slice(0, at) + out.slice(at).replace(new RegExp(`--profile ${from}(?![a-z0-9-])`, 'g'), `--profile ${to}`)
-  return out
+  // The job name may hold any text: the heading's NAME is the first one followed by the words
+  // the toolkit always puts after it.
+  const head = new RegExp(`^(\\[opbs\\] (?:array )?\\S+(?: \\(.*?\\))? on )${from}(?=:| started| finished| is held| is near| has used| ended)`)
+  const details = new RegExp(`( Details: opbs job \\S+ --profile )${from}(; output: opbs log \\S+ --profile )${from}$`)
+  const output = new RegExp(`( Output: opbs log \\S+ --profile )${from}$`)
+  return t.replace(head, `$1${to}`).replace(details, `$1${to}$2${to}`).replace(output, `$1${to}`)
 }
 
 function renamedEvent(e: { profile?: string; text?: unknown; agentText?: unknown }, from: string, to: string): object {

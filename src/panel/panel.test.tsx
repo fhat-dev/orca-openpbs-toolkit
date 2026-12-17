@@ -26,6 +26,7 @@ const job = (id: string, state: string, extra: Record<string, unknown> = {}) => 
 function sampleState(profiles = 1): PanelState {
   const p = {
     name: 'hpc',
+    uid: 'uid-hpc',
     host: 'login.hpc.example.org',
     user: 'alice',
     auth: 'password' as const,

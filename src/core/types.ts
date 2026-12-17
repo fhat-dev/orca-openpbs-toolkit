@@ -58,11 +58,10 @@ export interface Profile {
   /**
    * Random, set when the profile is made and kept through edits and renames. A stored password
    * carries it, so a later profile that reuses the name never gets an earlier one's password.
-   * Absent on profiles made before it existed (their passwords carry none either).
+   * Profiles made before it existed get one when the worker starts (their password is asked
+   * for again).
    */
   uid?: string
-  /** The uid was given to a profile made before uids (so a CLI that saw it without one still matches). */
-  uidMigrated?: boolean
   host: string
   port?: number
   user: string
