@@ -121,7 +121,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     changed: (profile) => orca.panels.post('state.changed', { profile }),
     sendToChat: async (sessionId, text) => {
       const cli = chatCli()
-      if (!cli) return { status: 'failed', message: "Orca's CLI was not found (set ORCA_CLI_BIN_DIR)" }
+      if (!cli) return { status: 'failed', message: "Orca's CLI was not found: looked beside Orca, in its install folders and, on Linux, for orca-ide on PATH (set ORCA_CLI_BIN_DIR to its folder)" }
       const { launchFailed, ...r } = await sendToChat(cli, sessionId, text)
       if (cli !== orcaCli) return r // the launcher changed during the send: its result says nothing about the current one
       if (launchFailed) {

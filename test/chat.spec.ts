@@ -487,6 +487,26 @@ test('cli: findOrcaCli prefers ORCA_CLI_BIN_DIR, then the install location, else
   assert.match(findOrcaCli({ LOCALAPPDATA: 'C:/L' }, 'win32', win, 'C:/U') ?? '', /orca\.exe$/)
 })
 
+test('cli: on Linux, the CLI beside the running Orca, then orca-ide on PATH; a bare orca only when it leads into Orca (issue #3)', () => {
+  const linux = (have: string[], links: Record<string, string> = {}, env: NodeJS.ProcessEnv = {}, exe = '/usr/bin/node') =>
+    findOrcaCli(env, 'linux', (p) => have.includes(p), '/home/u', exe, (p) => links[p] ?? p)
+  // Headless Electron serve: the worker runs inside Orca's own executable.
+  const orcaExe = '/home/u/.local/opt/orca-electron-1.4.312/opt/Orca/orca'
+  assert.equal(linux(['/home/u/.local/opt/orca-electron-1.4.312/opt/Orca/resources/bin/orca-ide'], {}, {}, orcaExe), '/home/u/.local/opt/orca-electron-1.4.312/opt/Orca/resources/bin/orca-ide')
+  // orca-ide on PATH (the shim Orca installs into ~/.local/bin).
+  assert.equal(linux(['/home/u/.local/bin/orca-ide'], {}, { PATH: '/usr/bin:/home/u/.local/bin' }), '/home/u/.local/bin/orca-ide')
+  // A bare orca that links into an Orca install counts ...
+  const shim = { '/home/u/.local/bin/orca': '/home/u/.local/opt/orca-electron-1.4.312/opt/Orca/resources/bin/orca-ide' }
+  assert.equal(linux(['/home/u/.local/bin/orca'], shim, { PATH: '/home/u/.local/bin' }), '/home/u/.local/bin/orca')
+  // ... GNOME's screen reader at /usr/bin/orca never does.
+  assert.equal(linux(['/usr/bin/orca'], {}, { PATH: '/usr/bin:/bin' }), null)
+  // Relative PATH entries are ignored; ORCA_CLI_BIN_DIR still wins.
+  assert.equal(linux(['bin/orca-ide'], {}, { PATH: 'bin' }), null)
+  assert.equal(linux(['/env/orca-ide', '/home/u/.local/bin/orca-ide'], {}, { ORCA_CLI_BIN_DIR: '/env', PATH: '/home/u/.local/bin' }), '/env/orca-ide')
+  // macOS: beside Orca.app's executable.
+  assert.equal(findOrcaCli({}, 'darwin', (p) => p === '/X/Orca.app/Contents/Resources/bin/orca', '/Users/u', '/X/Orca.app/Contents/MacOS/Orca', (p) => p), '/X/Orca.app/Contents/Resources/bin/orca')
+})
+
 test('cli: arguments pin this machine, pass the text as a flag value, and validate the session id', () => {
   assert.deepEqual(chatSendArgs('abc-1', '--now hi'), ['agent', 'send', '--environment', 'local', '--id', 'orca_session_id:abc-1', '--text', '--now hi', '--json'])
   assert.deepEqual(sessionShowArgs('abc-1'), ['agent', 'show', '--environment', 'local', '--id', 'orca_session_id:abc-1', '--json'])

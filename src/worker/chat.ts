@@ -9,9 +9,9 @@
 // once Orca offers them.
 
 import { execFile } from 'node:child_process'
-import { accessSync, constants, existsSync } from 'node:fs'
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import path from 'node:path'
 
 /**
  * - `sent`: Orca accepted the message.
@@ -25,23 +25,55 @@ export type ChatSendResult = { status: 'sent' } | { status: 'failed' | 'gone' | 
 /** What Orca says an Orca session is. `gone`: Orca does not know it. */
 export type SessionInfo = { kind: 'chat' | 'terminal' | 'gone'; paneKey?: string; /** Every pane Orca lists for the session (it can have more than one). */ paneKeys?: string[] }
 
-/** Where Orca's CLI is: `ORCA_CLI_BIN_DIR`, then the usual install places, else null. */
+/** A path's target with links followed, or the path itself when that fails. */
+function realOrSame(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
+/** An executable inside an Orca install's resources/bin (Orca.app's Resources/bin on macOS). */
+const IN_ORCA_INSTALL = /[\\/][Rr]esources[\\/]bin[\\/]orca(-ide)?(\.exe|\.cmd)?$/
+
+/**
+ * Where Orca's CLI is, else null. In order: `ORCA_CLI_BIN_DIR`; the bin folder of the Orca running
+ * this worker; the usual install places; then, off macOS and Windows, `PATH`. On Linux the CLI is
+ * `orca-ide`, and a bare `orca` there may be GNOME's screen reader, so an `orca` found on `PATH`
+ * counts only when it leads into an Orca install (like the `~/.local/bin/orca` link Orca writes).
+ */
 export function findOrcaCli(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   exists: (p: string) => boolean = existsSync,
-  home: string = homedir()
+  home: string = homedir(),
+  execPath: string = process.execPath,
+  resolve: (p: string) => string = realOrSame
 ): string | null {
+  const win = platform === 'win32'
+  const mac = platform === 'darwin'
+  const j = win ? path.win32.join : path.posix.join
   // A native executable first: a .cmd needs cmd.exe, which re-parses its arguments.
-  const names = platform === 'win32' ? ['orca.exe', 'orca.cmd'] : ['orca']
+  const names = win ? ['orca.exe', 'orca.cmd'] : mac ? ['orca'] : ['orca-ide', 'orca']
   const dirs: string[] = []
   if (env.ORCA_CLI_BIN_DIR) dirs.push(env.ORCA_CLI_BIN_DIR)
-  if (platform === 'darwin') dirs.push('/Applications/Orca.app/Contents/Resources/bin', join(home, 'Applications/Orca.app/Contents/Resources/bin'))
-  else if (platform === 'win32') {
-    if (env.LOCALAPPDATA) dirs.push(join(env.LOCALAPPDATA, 'Programs', 'Orca', 'resources', 'bin'))
-    if (env.ProgramFiles) dirs.push(join(env.ProgramFiles, 'Orca', 'resources', 'bin'))
-  } else dirs.push('/opt/Orca/resources/bin', '/usr/lib/orca/resources/bin', join(home, '.local/share/orca/bin'))
-  for (const d of dirs) for (const n of names) if (exists(join(d, n))) return join(d, n)
+  // The Orca whose worker this is (its Electron executable): the CLI ships beside it.
+  const exe = resolve(execPath)
+  const exeDir = win ? path.win32.dirname(exe) : path.posix.dirname(exe)
+  dirs.push(mac ? j(exeDir, '..', 'Resources', 'bin') : j(exeDir, 'resources', 'bin'))
+  if (mac) dirs.push('/Applications/Orca.app/Contents/Resources/bin', j(home, 'Applications/Orca.app/Contents/Resources/bin'))
+  else if (win) {
+    if (env.LOCALAPPDATA) dirs.push(j(env.LOCALAPPDATA, 'Programs', 'Orca', 'resources', 'bin'))
+    if (env.ProgramFiles) dirs.push(j(env.ProgramFiles, 'Orca', 'resources', 'bin'))
+  } else dirs.push('/opt/Orca/resources/bin', '/usr/lib/orca/resources/bin', j(home, '.local/share/orca/bin'))
+  for (const d of dirs) for (const n of names) if (exists(j(d, n))) return j(d, n)
+  if (win || mac) return null
+  for (const d of (env.PATH ?? '').split(':').filter((x) => x.startsWith('/'))) {
+    if (exists(j(d, 'orca-ide'))) return j(d, 'orca-ide')
+    const bare = j(d, 'orca')
+    if (exists(bare) && IN_ORCA_INSTALL.test(resolve(bare))) return bare
+  }
   return null
 }
 
@@ -178,7 +210,7 @@ export async function describeSession(cli: string, sessionId: string, timeoutMs 
 
 /** Can this launcher post to chats? It must be executable and know `agent send`. */
 export async function checkChatCli(cli: string | null): Promise<{ ok: boolean; message: string }> {
-  if (!cli) return { ok: false, message: "Orca's CLI was not found (set ORCA_CLI_BIN_DIR)" }
+  if (!cli) return { ok: false, message: "Orca's CLI was not found: looked beside Orca, in its install folders and, on Linux, for orca-ide on PATH (set ORCA_CLI_BIN_DIR to its folder)" }
   try {
     accessSync(cli, process.platform === 'win32' ? constants.F_OK : constants.X_OK)
   } catch {

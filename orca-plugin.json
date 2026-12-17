@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "openpbs-toolkit",
   "name": "OpenPBS Toolkit",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "PBS Pro / OpenPBS clusters for agents in Orca: saved cluster profiles with unattended SSH (keys or a stored password), job monitor, live job logs, and job-finished events posted to chat-view agents and desktop notifications.",
   "author": { "name": "miaopas" },
   "repository": "https://github.com/fhat-dev/orca-openpbs-toolkit",

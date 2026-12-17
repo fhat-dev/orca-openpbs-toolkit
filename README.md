@@ -132,8 +132,9 @@ on this machine (`--environment local`): `orca agent show --id orca_session_id:<
 agent registers a watch (is it in the chat view?), and
 `orca agent send --id orca_session_id:<id> --text <event>` to post an event to a chat-view
 agent. It uses only the session id the agent's `opbs submit`/`opbs watch` recorded, and sends
-nothing but job events. The CLI is found through `ORCA_CLI_BIN_DIR` or Orca's install folder;
-`opbs doctor` says whether it works.
+nothing but job events. The CLI is found through `ORCA_CLI_BIN_DIR`, beside the running Orca,
+in Orca's install folder, or on Linux as `orca-ide` on `PATH` (a bare `orca` there only when it
+links into Orca, never GNOME's screen reader); `opbs doctor` says whether it works.
 
 Events sent to agents carry only ids, states and numbers: job names and PBS comments come from
 the cluster and could read as instructions, so they stay in `opbs job` and the desktop
