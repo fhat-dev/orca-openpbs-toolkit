@@ -20196,6 +20196,16 @@ function readJson(file, fallback) {
     return fallback;
   }
 }
+function readJsonStrict(file, fallback) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return fallback;
+    throw err;
+  }
+  return JSON.parse(text);
+}
 function writeJsonAtomic(file, value, mode2 = 384) {
   ensureDir(dirname(file));
   const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
@@ -20938,8 +20948,8 @@ function parseFolderUsage(alias, path, raw, quotas = []) {
 
 // src/core/events.ts
 import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-function loadWatches() {
-  const f = readJson(paths.watches(), { version: 1, watches: [] });
+function loadWatches(strict = false) {
+  const f = (strict ? readJsonStrict : readJson)(paths.watches(), { version: 1, watches: [] });
   if (!Array.isArray(f.watches)) f.watches = [];
   return f;
 }
@@ -21224,10 +21234,21 @@ function rewriteEvents(profile, to) {
     } catch {
     }
     if (!e || e.profile !== profile) out.push(l);
-    else if (to !== null) out.push(JSON.stringify({ ...e, profile: to }));
+    else if (to !== null) out.push(JSON.stringify(renamedEvent(e, profile, to)));
     changed ||= e?.profile === profile;
   }
   if (changed) writeTextAtomic(file, out.length ? out.join("\n") + "\n" : "");
+}
+function renamedText(t, from, to) {
+  const name = new RegExp(`^(\\[opbs\\] (?:array )?\\S+(?: \\(.*\\))? on )${from}(?![a-z0-9-])`);
+  let out = t.replace(name, `$1${to}`);
+  const at2 = Math.max(out.lastIndexOf(" Details: "), out.lastIndexOf(" Output: "));
+  if (at2 >= 0) out = out.slice(0, at2) + out.slice(at2).replace(new RegExp(`--profile ${from}(?![a-z0-9-])`, "g"), `--profile ${to}`);
+  return out;
+}
+function renamedEvent(e, from, to) {
+  const fix = (t) => typeof t === "string" ? renamedText(t, from, to) : t;
+  return { ...e, profile: to, ...e.text !== void 0 ? { text: fix(e.text) } : {}, ...e.agentText !== void 0 ? { agentText: fix(e.agentText) } : {} };
 }
 function forgetEvents(profile) {
   rewriteEvents(profile, null);
@@ -21373,8 +21394,9 @@ function renameOrigins(from, to) {
   delete f.jobs[from];
   writeJsonAtomic(paths.origins(), f);
 }
-function forgetOrigins(profile) {
-  const f = loadOrigins();
+function forgetOrigins(profile, strict = false) {
+  const f = strict ? readJsonStrict(paths.origins(), { version: 1, jobs: {} }) : loadOrigins();
+  if (!f || typeof f.jobs !== "object" || !f.jobs) throw new Error(`${paths.origins()} has no job list`);
   if (!f.jobs[profile]) return;
   delete f.jobs[profile];
   writeJsonAtomic(paths.origins(), f);
@@ -22011,7 +22033,7 @@ var Connection = class {
   }
 };
 function connectionKey(p) {
-  return JSON.stringify([p.host, p.port ?? 22, p.user, p.auth ?? "password", p.keyPath ?? null, p.jumps ?? null, p.sshConfig !== false]);
+  return JSON.stringify([p.uid ?? null, p.host, p.port ?? 22, p.user, p.auth ?? "password", p.keyPath ?? null, p.jumps ?? null, p.sshConfig !== false]);
 }
 var SshPool = class {
   conns = /* @__PURE__ */ new Map();
@@ -22893,7 +22915,7 @@ function parseLogRead(stdout, offsetMode = false) {
 }
 
 // src/worker/service.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
 
 // src/worker/passwords.ts
 import { existsSync as existsSync5, readFileSync as readFileSync5, statSync } from "node:fs";
@@ -23969,7 +23991,7 @@ function validPending(x) {
   if (typeof i.text !== "string" || !i.text || typeof i.queuedAt !== "number" || !Number.isFinite(i.queuedAt)) return null;
   if (!(i.route === "chat" || i.route === "unresolved") || typeof i.sessionId !== "string" || !i.sessionId) return null;
   if (!(i.attempts === void 0 || typeof i.attempts === "number") || !(i.nextAt === void 0 || typeof i.nextAt === "number")) return null;
-  return { route: i.route, sessionId: i.sessionId, text: i.text, queuedAt: i.queuedAt, ...i.forced === true ? { forced: true } : {}, ...typeof i.attempts === "number" ? { attempts: i.attempts } : {}, ...typeof i.nextAt === "number" ? { nextAt: i.nextAt } : {} };
+  return { route: i.route, sessionId: i.sessionId, text: i.text, queuedAt: i.queuedAt, ...typeof i.profile === "string" ? { profile: i.profile } : {}, ...i.forced === true ? { forced: true } : {}, ...typeof i.attempts === "number" ? { attempts: i.attempts } : {}, ...typeof i.nextAt === "number" ? { nextAt: i.nextAt } : {} };
 }
 var BATCH_CHARS = 1400;
 function packEvents(items) {
@@ -24006,6 +24028,8 @@ var Toolkit = class {
   renamingTo = /* @__PURE__ */ new Set();
   /** Names being removed: no profile may take one until its data and password are gone. */
   removing = /* @__PURE__ */ new Set();
+  /** Names a save or a password change is writing (it awaits the secret store meanwhile). */
+  saving = /* @__PURE__ */ new Set();
   lastCluster = /* @__PURE__ */ new Map();
   lastAccount = /* @__PURE__ */ new Map();
   pending = [];
@@ -24040,6 +24064,7 @@ var Toolkit = class {
   async start() {
     this.locks = new Set(await this.host.getLocks());
     await this.reloadSettings();
+    await this.migrateUids().catch((err) => this.host.log(`uid migration: ${err.message}`));
     const b = await startBroker(this.brokerHandlers(), (m) => this.host.log(m));
     this.brokerStop = b.stop;
     this.brokerPort = b.info.port;
@@ -24103,6 +24128,28 @@ var Toolkit = class {
   profile(name) {
     return effectiveProfile(this.stored(name));
   }
+  /**
+   * Give profiles made before uids one, moving their stored password along (rebound to the new
+   * uid first, then the list saved; a failure in between only means asking for it again).
+   */
+  async migrateUids() {
+    const old = loadProfiles().profiles.filter((p) => !p.uid);
+    if (!old.length) return;
+    const uids = /* @__PURE__ */ new Map();
+    for (const p of old) {
+      const uid = randomUUID3();
+      uids.set(p.name, uid);
+      const pw = p.auth === "key" ? null : await this.passwordFor(p);
+      if (pw) await this.storePassword({ ...p, uid }, pw);
+    }
+    const f = loadProfiles();
+    for (const p of f.profiles) {
+      const uid = !p.uid ? uids.get(p.name) : void 0;
+      if (uid) Object.assign(p, { uid, uidMigrated: true });
+    }
+    saveProfiles(f);
+    this.host.log(`gave ${uids.size} older profile(s) a uid: ${[...uids.keys()].join(", ")}`);
+  }
   /** Can this profile log in without asking anyone? */
   async canLogin(p) {
     return p.auth === "key" || !!await this.passwordFor(p);
@@ -24136,17 +24183,39 @@ var Toolkit = class {
     const p = loadProfiles().profiles.find((x) => x.name === name);
     return p && p.uid === uid ? p : null;
   }
+  /**
+   * The caller picked the profile earlier (a prompt, a long wait, a panel card): it must still be
+   * that one, not a later profile of the same name. `uid` null means it had none (made before
+   * uids); a profile that has one since is still the same profile only if it was migrated, which
+   * keeps nothing else (see migrateUids), so null matches a profile whose uid came from migration.
+   */
+  expectUid(name, uid) {
+    const p = loadProfiles().profiles.find((x) => x.name === name);
+    if (!p) throw new RpcError("no_profile", `no profile named "${name}"`, 404);
+    const ok = uid === null ? !p.uid || p.uidMigrated === true : typeof uid === "string" && p.uid === uid;
+    if (!ok) throw new RpcError("replaced", `profile "${name}" was removed (and the name reused) since this command started`, 410);
+  }
   /** A name a rename or a removal holds; null when it is free. */
   nameBusy(name) {
     if (this.removing.has(name)) return `profile "${name}" is being removed; try again in a moment`;
+    if (this.saving.has(name)) return `profile "${name}" is being saved; try again in a moment`;
     if (this.renamingFrom.has(name) || this.renamingTo.has(name)) return `profile "${name}" is being renamed; try again in a moment`;
     return null;
   }
   async saveProfile(input, password) {
-    const existing = loadProfiles().profiles.find((p2) => p2.name === input.name);
-    const busy = existing ? null : this.nameBusy(input.name);
+    const busy = this.nameBusy(input.name);
     if (busy) throw new RpcError("busy", busy, 409);
+    this.saving.add(input.name);
+    try {
+      return await this.saveHeld(input, password);
+    } finally {
+      this.saving.delete(input.name);
+    }
+  }
+  async saveHeld(input, password) {
+    const existing = loadProfiles().profiles.find((p2) => p2.name === input.name);
     const p = buildProfile(input, existing);
+    if (!existing) this.clearName(p.name);
     const identityChanged = !!existing && loginIdentity(existing) !== loginIdentity(p);
     clearTimeout(this.timers.get(p.name));
     this.pool.drop(p.name);
@@ -24192,6 +24261,7 @@ var Toolkit = class {
     for (const one of list) if (!taken.includes(one.name) && this.nameBusy(one.name)) taken.push(one.name);
     if (taken.length) throw new RpcError("exists", takenMessage(taken));
     const saved = list.map((one) => buildProfile(one));
+    for (const p of saved) this.clearName(p.name);
     f.profiles.push(...saved);
     f.defaultProfile ??= saved[0].name;
     saveProfiles(f);
@@ -24230,6 +24300,7 @@ var Toolkit = class {
     let secret = null;
     let q;
     try {
+      this.clearName(to);
       clearTimeout(this.timers.get(from));
       this.timers.delete(from);
       await this.inflight.get(from)?.catch(() => {
@@ -24276,6 +24347,9 @@ var Toolkit = class {
       this.host.log(`rename ${from} -> ${to}: could not move its job events (${err.message})`);
     }
     for (const t of this.submitting) if (t.profile === from) t.profile = to;
+    let queued = 0;
+    for (const i of this.pending) if (i.profile === from) i.profile = to, i.text = renamedText(i.text, from, to), queued++;
+    if (queued) this.savePending();
     try {
       renameOrigins(from, to);
     } catch (err) {
@@ -24296,6 +24370,7 @@ var Toolkit = class {
       m.delete(from);
       if (v !== void 0) m.set(to, v);
     }
+    this.lastCluster.delete(to);
     if (secret) {
       try {
         await this.host.deletePassword(from);
@@ -24324,12 +24399,6 @@ var Toolkit = class {
       removeProfile(name);
       clearTimeout(this.timers.get(name));
       this.timers.delete(name);
-      const w = loadWatches();
-      const before = w.watches.length;
-      w.watches = w.watches.filter((x) => x.profile !== name);
-      const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`));
-      for (const k of marks) delete w.marks[k];
-      if (w.watches.length !== before || marks.length) saveWatches(w);
       await this.inflight.get(name)?.catch(() => {
       });
       this.pool.drop(name);
@@ -24345,9 +24414,18 @@ var Toolkit = class {
       this.updateStatusBar();
       this.host.changed(null);
     }
-    if (failed.length) throw new RpcError("partial", `removed ${name}, but could not delete its ${failed.join(", ")}; see the plugin log`, 500);
+    if (failed.length) throw new RpcError("partial", `removed ${name}, but could not delete its ${failed.join(", ")} yet (see the plugin log); a profile added later under this name starts clean anyway`, 500);
   }
-  /** Delete what is kept on this computer under a profile's name (not the profile or its secret); returns what failed. */
+  /** For a name no profile holds yet: delete what is left under it, or refuse to reuse it. */
+  clearName(name) {
+    const failed = this.forgetData(name);
+    if (failed.length) throw new RpcError("leftovers", `"${name}" still has a removed profile's ${failed.join(", ")} that could not be deleted (see the plugin log); fix that or pick another name`, 500);
+  }
+  /**
+   * Delete what is kept on this computer under a profile's name (not the profile or its secret):
+   * watches and their counters, queued chat events, snapshot and history, cluster facts, job
+   * events, job origins. Returns what failed.
+   */
   forgetData(name) {
     if (!PROFILE_NAME_RE.test(name)) throw new RpcError("invalid", `not a profile name: "${name}"`);
     const failed = [];
@@ -24356,9 +24434,22 @@ var Toolkit = class {
         fn();
       } catch (err) {
         failed.push(what);
-        this.host.log(`remove ${name}: could not delete its ${what} (${err.message})`);
+        this.host.log(`forget ${name}: could not delete its ${what} (${err.message})`);
       }
     };
+    step("watches", () => {
+      const w = loadWatches(true);
+      const before = w.watches.length;
+      w.watches = w.watches.filter((x) => x.profile !== name);
+      const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`));
+      for (const k of marks) delete w.marks[k];
+      if (w.watches.length !== before || marks.length) saveWatches(w);
+    });
+    step("queued chat events", () => {
+      const before = this.pending.length;
+      this.pending = this.pending.filter((i) => i.profile !== name);
+      if (this.pending.length !== before) this.savePending(true);
+    });
     const child = (dir) => {
       if (basename2(dir) !== name || dirname3(dir) === dir) throw new Error(`refusing to delete ${dir}`);
       rmSync5(dir, { recursive: true, force: true });
@@ -24366,7 +24457,7 @@ var Toolkit = class {
     step("snapshot and history", () => child(paths.monitorDir(name)));
     step("cluster facts", () => child(paths.factsDir(name)));
     step("job events", () => forgetEvents(name));
-    step("job origins", () => forgetOrigins(name));
+    step("job origins", () => forgetOrigins(name, true));
     this.lastCluster.delete(name);
     this.lastAccount.delete(name);
     return failed;
@@ -24381,11 +24472,18 @@ var Toolkit = class {
   async setPassword(name, password) {
     if (!password) throw new RpcError("invalid", "empty password");
     const p = this.stored(name);
-    this.pool.drop(name);
-    await this.storePassword(p, password);
-    await this.setLocked(p, false);
-    this.schedule(name, 500);
-    this.host.changed(name);
+    const busy = this.nameBusy(p.name);
+    if (busy) throw new RpcError("busy", busy, 409);
+    this.saving.add(p.name);
+    try {
+      this.pool.drop(p.name);
+      await this.storePassword(p, password);
+      await this.setLocked(p, false);
+    } finally {
+      this.saving.delete(p.name);
+    }
+    this.schedule(p.name, 500);
+    this.host.changed(p.name);
   }
   isLocked(p) {
     return this.locks.has(loginIdentity(p));
@@ -24626,8 +24724,9 @@ var Toolkit = class {
     const command = `${shq(`${p.pbsBin ?? "/opt/pbs/bin"}/qdel`)} ${shq(target)}`;
     const r = await this.pool.get(p).exec(command, { timeoutMs: 6e4 });
     const ok = r.code === 0;
-    const watchRemoved = ok ? removeWatch(p.name, full) : false;
-    if (ok) this.schedule(p.name, 5e3);
+    const still = !!this.current(p.name, p.uid);
+    const watchRemoved = ok && still ? removeWatch(p.name, full) : false;
+    if (ok && still) this.schedule(p.name, 5e3);
     return { ok, jobId: full, command, stdout: r.stdout, stderr: r.stderr, watchRemoved };
   }
   // ------------------------------------------------------------ logs & submit
@@ -24652,6 +24751,7 @@ var Toolkit = class {
   }
   async submitAs(p, ticket, b) {
     const who = b.watch === false ? null : await this.resolveCaller(b.watch);
+    if (!this.current(ticket.profile, p.uid)) throw new RpcError("no_profile", `profile "${ticket.profile}" was removed meanwhile; nothing was submitted`, 404);
     const conn = this.pool.get(p);
     const origin = this.lookupOrigin(b);
     let originUsed = false;
@@ -24716,6 +24816,9 @@ var Toolkit = class {
       const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null;
       originUsed = true;
       const { orca, warning } = await this.recordOrigin(p, ticket, jobId, origin.result);
+      if (!this.current(ticket.profile, p.uid)) {
+        return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch: null, orca: null, profileRemoved: true };
+      }
       this.schedule(ticket.profile, 1e4);
       return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch, orca, ...warning ? { orcaWarning: warning } : {} };
     } finally {
@@ -24731,6 +24834,7 @@ var Toolkit = class {
     const o = await lookup;
     if (!o) return { orca: null };
     const name = ticket.profile;
+    if (!this.current(name, p.uid)) return { orca: null, warning: `profile ${name} was removed meanwhile, so its Orca project was not saved` };
     try {
       recordOrigin(name, jobId, { ...o, account: loginIdentity(p) }, (readLatest(name)?.jobs ?? []).map((j) => j.id));
     } catch (err) {
@@ -24822,10 +24926,11 @@ var Toolkit = class {
       this.host.log(`recover ${e.jobId}: ${err.message}`);
     }
   }
-  savePending() {
+  savePending(strict = false) {
     try {
       writeJsonAtomic(paths.pending(), this.pending);
     } catch (err) {
+      if (strict) throw err;
       this.host.log(`pending pushes: ${err.message}`);
     }
   }
@@ -24860,7 +24965,7 @@ var Toolkit = class {
         continue;
       }
       const queued = this.pending.find((i) => i.sessionId === route.sessionId);
-      this.pending.push({ route: queued?.route ?? route.route, sessionId: route.sessionId, ...w.push === true ? { forced: true } : {}, text: e.agentText ?? agentEventText(e), queuedAt: Date.now() });
+      this.pending.push({ route: queued?.route ?? route.route, profile: e.profile, sessionId: route.sessionId, ...w.push === true ? { forced: true } : {}, text: e.agentText ?? agentEventText(e), queuedAt: Date.now() });
     }
     this.savePending();
     void this.flushPushes();
@@ -25282,6 +25387,13 @@ var Toolkit = class {
       },
       advise: async (b) => this.adviseFor(b.profile, b.request ?? {}, typeof b.script === "string" ? b.script : void 0, !!b.refresh)
     };
+    for (const [k, fn] of Object.entries(h)) {
+      h[k] = async (b) => {
+        const name = typeof b?.profile === "string" ? b.profile : typeof b?.name === "string" ? b.name : null;
+        if (name !== null && b && "uid" in b) this.expectUid(name, b.uid);
+        return fn(b);
+      };
+    }
     return h;
   }
 };
@@ -25717,7 +25829,8 @@ async function activate(orca) {
     await tk.saveProfile(profile, password || void 0);
     return tk.panelState();
   });
-  orca.panels.handle("profile.remove", async ({ name }) => {
+  orca.panels.handle("profile.remove", async ({ name, uid }) => {
+    if (uid !== void 0) tk.expectUid(name, uid);
     await tk.deleteProfile(name);
     return tk.panelState();
   });
@@ -25725,15 +25838,20 @@ async function activate(orca) {
     await tk.renameProfile(from, to);
     return tk.panelState();
   });
-  orca.panels.handle("profile.default", async ({ name }) => {
+  orca.panels.handle("profile.default", async ({ name, uid }) => {
+    if (uid !== void 0) tk.expectUid(name, uid);
     await tk.setDefaultProfile(name);
     return tk.panelState();
   });
-  orca.panels.handle("profile.password", async ({ name, password }) => {
+  orca.panels.handle("profile.password", async ({ name, uid, password }) => {
+    if (uid !== void 0) tk.expectUid(name, uid);
     await tk.setPassword(name, password);
     return tk.panelState();
   });
-  orca.panels.handle("profile.test", async ({ name }) => tk.test(name));
+  orca.panels.handle("profile.test", async ({ name, uid }) => {
+    if (uid !== void 0) tk.expectUid(name, uid);
+    return tk.test(name);
+  });
   orca.panels.handle("profile.import", async ({ profiles }) => {
     const results = await tk.importProfiles(profiles);
     return { ...await tk.panelState(), results };

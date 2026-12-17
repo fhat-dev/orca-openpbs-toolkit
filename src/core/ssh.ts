@@ -618,9 +618,9 @@ export class Connection {
   }
 }
 
-/** What a login depends on: changing anything else (projects, discovered facts) keeps the connection. */
+/** What a login depends on: changing anything else (projects, discovered facts) keeps the connection. A later profile of the same name never shares one (uid). */
 function connectionKey(p: Profile): string {
-  return JSON.stringify([p.host, p.port ?? 22, p.user, p.auth ?? 'password', p.keyPath ?? null, p.jumps ?? null, p.sshConfig !== false])
+  return JSON.stringify([p.uid ?? null, p.host, p.port ?? 22, p.user, p.auth ?? 'password', p.keyPath ?? null, p.jumps ?? null, p.sshConfig !== false])
 }
 
 /** All profiles' connections. */

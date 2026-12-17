@@ -5,7 +5,7 @@ import type { Job, JobEvent, JobEventKind, Watch } from './types.ts'
 import { isFinished } from './pbs/parse.ts'
 import { describeExit, formatWalltime } from './pbs/units.ts'
 import { existsSync, readFileSync } from 'node:fs'
-import { appendJsonl, paths, readJson, readJsonl, writeJsonAtomic, writeTextAtomic } from './paths.ts'
+import { appendJsonl, paths, readJson, readJsonStrict, readJsonl, writeJsonAtomic, writeTextAtomic } from './paths.ts'
 
 export interface WatchesFile {
   version: 1
@@ -14,8 +14,9 @@ export interface WatchesFile {
   marks?: Record<string, { warned?: boolean; missing?: number; quarter?: number }>
 }
 
-export function loadWatches(): WatchesFile {
-  const f = readJson<WatchesFile>(paths.watches(), { version: 1, watches: [] })
+/** `strict`: an unreadable file throws instead of reading as empty (for cleanups that must not miss entries). */
+export function loadWatches(strict = false): WatchesFile {
+  const f = (strict ? readJsonStrict : readJson)<WatchesFile>(paths.watches(), { version: 1, watches: [] })
   if (!Array.isArray(f.watches)) f.watches = []
   return f
 }
@@ -387,10 +388,27 @@ function rewriteEvents(profile: string, to: string | null): void {
       /* kept as it is */
     }
     if (!e || e.profile !== profile) out.push(l)
-    else if (to !== null) out.push(JSON.stringify({ ...e, profile: to }))
+    else if (to !== null) out.push(JSON.stringify(renamedEvent(e, profile, to)))
     changed ||= e?.profile === profile
   }
   if (changed) writeTextAtomic(file, out.length ? out.join('\n') + '\n' : '')
+}
+
+/**
+ * Generated text under a profile's new name: the leading "[opbs] <job> on NAME" and the command
+ * hints after the last "Details:" / "Output:". Anything in between (a PBS comment) is kept.
+ */
+export function renamedText(t: string, from: string, to: string): string {
+  const name = new RegExp(`^(\\[opbs\\] (?:array )?\\S+(?: \\(.*\\))? on )${from}(?![a-z0-9-])`)
+  let out = t.replace(name, `$1${to}`)
+  const at = Math.max(out.lastIndexOf(' Details: '), out.lastIndexOf(' Output: '))
+  if (at >= 0) out = out.slice(0, at) + out.slice(at).replace(new RegExp(`--profile ${from}(?![a-z0-9-])`, 'g'), `--profile ${to}`)
+  return out
+}
+
+function renamedEvent(e: { profile?: string; text?: unknown; agentText?: unknown }, from: string, to: string): object {
+  const fix = (t: unknown) => (typeof t === 'string' ? renamedText(t, from, to) : t)
+  return { ...e, profile: to, ...(e.text !== undefined ? { text: fix(e.text) } : {}), ...(e.agentText !== undefined ? { agentText: fix(e.agentText) } : {}) }
 }
 
 export function forgetEvents(profile: string): void {

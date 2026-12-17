@@ -41,6 +41,16 @@ function readJson(file, fallback) {
     return fallback;
   }
 }
+function readJsonStrict(file, fallback) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return fallback;
+    throw err;
+  }
+  return JSON.parse(text);
+}
 function readJsonl(file) {
   if (!existsSync(file)) return [];
   const out = [];
@@ -243,8 +253,8 @@ var isFinished = (state) => FINISHED_STATES.has(state);
 var BYTES = { "": 1024, k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 1024 ** 4, p: 1024 ** 5 };
 
 // src/core/events.ts
-function loadWatches() {
-  const f = readJson(paths.watches(), { version: 1, watches: [] });
+function loadWatches(strict = false) {
+  const f = (strict ? readJsonStrict : readJson)(paths.watches(), { version: 1, watches: [] });
   if (!Array.isArray(f.watches)) f.watches = [];
   return f;
 }
@@ -584,7 +594,7 @@ function jobDetail(j, p) {
   return lines.join("\n");
 }
 async function snapshot(a, p) {
-  if (bool(a, "refresh")) await call("refresh", { profile: p.name, cluster: bool(a, "cluster") });
+  if (bool(a, "refresh")) await call("refresh", { profile: p.name, uid: p.uid ?? null, cluster: bool(a, "cluster") });
   return readLatest(p.name);
 }
 async function readPassword(a) {
@@ -707,20 +717,21 @@ async function cmdProfile(a) {
   if (sub === "import") return cmdProfileImport(a);
   const name = a._[2] ?? str(a, "name", "profile");
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`);
+  const pin = { name, uid: getProfile(name)?.uid ?? null };
   if (sub === "set-password") {
-    const stored = await call("profile.password", { name, password: await readPassword(a) });
+    const stored = await call("profile.password", { ...pin, password: await readPassword(a) });
     if (stored?.passwordWarning) process.stderr.write(`warning: ${stored.passwordWarning}
 `);
-    const t = await call("profile.test", { name });
+    const t = await call("profile.test", pin);
     process.stdout.write(t.ok ? `password stored; ${t.message}
 ` : `password stored, but: ${t.message}
 `);
   } else if (sub === "test") {
-    const t = await call("profile.test", { name });
+    const t = await call("profile.test", pin);
     print(t, json, () => t.ok ? `ok: ${t.message}` : `failed: ${t.message}`);
     if (!t.ok) process.exitCode = 1;
   } else if (sub === "remove") {
-    await call("profile.remove", { name });
+    await call("profile.remove", pin);
     process.stdout.write(`removed ${name} and its stored password
 `);
   } else if (sub === "rename") {
@@ -730,11 +741,11 @@ async function cmdProfile(a) {
     process.stdout.write(`renamed ${name} to ${to} (password, snapshot and watches moved)
 `);
   } else if (sub === "default") {
-    await call("profile.default", { name });
+    await call("profile.default", pin);
     process.stdout.write(`default profile: ${name}
 `);
   } else if (sub === "forget-host-key") {
-    await call("profile.forgetHostKey", { name });
+    await call("profile.forgetHostKey", pin);
     process.stdout.write(`forgot the pinned host key for ${name}; the next connection pins the new one
 `);
   } else throw new UsageError(`unknown: opbs profile ${sub}`);
@@ -801,7 +812,7 @@ async function cmdJob(a) {
   let s = await snapshot(a, p);
   let j = s && findJob(s.jobs, id);
   if (!j && !bool(a, "refresh")) {
-    await call("refresh", { profile: p.name });
+    await call("refresh", { profile: p.name, uid: p.uid ?? null });
     s = readLatest(p.name);
     j = s && findJob(s.jobs, id);
   }
@@ -839,6 +850,7 @@ async function cmdSubmit(a) {
   const remote = bool(a, "remote");
   const req = {
     profile: p.name,
+    uid: p.uid ?? null,
     script: remote ? void 0 : readFileSync3(target, "utf8"),
     remotePath: remote ? target : void 0,
     name: basename2(target),
@@ -873,7 +885,7 @@ async function cmdLog(a) {
   const lines = Number(str(a, "n", "lines") ?? 200);
   const follow = bool(a, "f", "follow");
   const stream = bool(a, "stderr") ? "err" : "out";
-  const first = await call("log.read", { profile: p.name, jobId: id, lines, stream });
+  const first = await call("log.read", { profile: p.name, uid: p.uid ?? null, jobId: id, lines, stream });
   if (bool(a, "json") && !follow) return print(first, true, () => "");
   if (first.source === "none") {
     process.stderr.write(`no log yet for ${first.jobId} (${first.state ? `state ${first.state}` : "job not in snapshot"}). Live logs exist only for jobs submitted with \`opbs submit\` (or scripts that tee themselves); PBS's own .OU/.ER appear when the job ends.
@@ -893,7 +905,7 @@ async function cmdLog(a) {
   let endedAt = 0;
   let quietSinceEnd = 0;
   for (; ; ) {
-    const r = await call("log.read", { profile: p.name, jobId: id, offset, stream });
+    const r = await call("log.read", { profile: p.name, uid: p.uid ?? null, jobId: id, offset, stream });
     if (r.source !== "none" && (r.source !== source || r.path !== path)) {
       if (source !== "none") process.stderr.write(`== now reading ${r.source === "live" ? "live log" : "PBS copy"}: ${r.path}
 `);
@@ -930,7 +942,7 @@ async function cmdCancel(a) {
   const out = [];
   for (const id of ids) {
     try {
-      const r = await call("cancel", { profile: p.name, jobId: id });
+      const r = await call("cancel", { profile: p.name, uid: p.uid ?? null, jobId: id });
       out.push(r);
       if (!bool(a, "json")) process.stdout.write(r.ok ? `cancelled ${r.jobId} on ${p.name}
 ` : `qdel failed for ${r.jobId}:
@@ -952,14 +964,14 @@ async function cmdWatch(a) {
   const id = a._[1];
   if (!id) throw new UsageError("opbs watch <job-id> [--no-push] [--note TEXT]");
   const p = resolveProfile(a);
-  const w = await call("watch", { profile: p.name, jobId: id, ...callerIdentity(), push: bool(a, "no-push") ? false : bool(a, "push") ? true : void 0, note: str(a, "note") });
+  const w = await call("watch", { profile: p.name, uid: p.uid ?? null, jobId: id, ...callerIdentity(), push: bool(a, "no-push") ? false : bool(a, "push") ? true : void 0, note: str(a, "note") });
   print(w, bool(a, "json"), () => `watching ${w.jobId} on ${p.name}: ${deliveryNote(w)}`);
 }
 async function cmdUnwatch(a) {
   const id = a._[1];
   if (!id) throw new UsageError("opbs unwatch <job-id>");
   const p = resolveProfile(a);
-  const r = await call("unwatch", { profile: p.name, jobId: id });
+  const r = await call("unwatch", { profile: p.name, uid: p.uid ?? null, jobId: id });
   process.stdout.write(r.removed ? `stopped watching ${id}
 ` : `${id} was not watched
 `);
@@ -978,6 +990,8 @@ async function cmdWait(a) {
   const watch = loadWatches().watches.filter((w) => w.profile === p.name && sameJob(w.jobId, id)).sort((x, y) => y.createdAt - x.createdAt)[0];
   let since = watch ? watch.createdAt - 6e4 : started - 7 * 864e5;
   const outcome = () => {
+    const now = getProfile(p.name);
+    if (!now || (p.uid ? now.uid !== p.uid : !!now.uid && !now.uidMigrated)) die(`profile ${p.name} was removed while waiting for ${id}; its outcome is not known here`, 5);
     const s = readLatest(p.name);
     const j = s && findJob(s.jobs, id);
     if (j && isFinished(j.state)) {
@@ -999,7 +1013,7 @@ async function cmdWait(a) {
   if (outcome()) return;
   let adopted;
   try {
-    const w = await call("watch.ensure", { profile: p.name, jobId: id, note: "opbs wait" }, 3e4);
+    const w = await call("watch.ensure", { profile: p.name, uid: p.uid ?? null, jobId: id, note: "opbs wait" }, 3e4);
     adopted = w.created === false;
     since = w.createdAt - 6e4;
   } catch (err) {
@@ -1074,11 +1088,11 @@ async function cmdFacts(a) {
   const files2 = factsFiles(p.name);
   if (bool(a, "path")) return print({ facts: files2.md, notes: files2.notes, dir: files2.dir }, json, () => files2.md);
   if (bool(a, "ack")) {
-    await call("facts.ack", { profile: p.name });
+    await call("facts.ack", { profile: p.name, uid: p.uid ?? null });
     return print({ ok: true }, json, () => `${p.name}: rule changes acknowledged`);
   }
   let view = null;
-  if (bool(a, "refresh") || !loadFacts(p.name)) view = await call("facts.get", { profile: p.name, refresh: bool(a, "refresh") }, 24e4);
+  if (bool(a, "refresh") || !loadFacts(p.name)) view = await call("facts.get", { profile: p.name, uid: p.uid ?? null, refresh: bool(a, "refresh") }, 24e4);
   const zone = p.timezone ?? p.discovered?.timezone ?? "UTC";
   if (bool(a, "changes")) {
     const since = Date.now() - parseDuration(str(a, "since"), 30 * 864e5);
@@ -1090,7 +1104,7 @@ async function cmdFacts(a) {
     );
   }
   if (json) {
-    view ??= await call("facts.get", { profile: p.name });
+    view ??= await call("facts.get", { profile: p.name, uid: p.uid ?? null });
     return print(view, true, () => "");
   }
   try {
@@ -1128,7 +1142,7 @@ async function cmdAdvise(a) {
     array: arr === void 0 ? void 0 : /^\d+$/.test(arr) ? Number(arr) : arraySize(arr) ?? void 0
   };
   if (!script && Object.values(request2).every((v) => v === void 0)) throw new UsageError("opbs advise [job.pbs] [--select 1:ncpus=16:ngpus=1] [--ncpus N] [--ngpus N] [--mem 64gb] [--walltime HH:MM:SS] [--queue Q] [--array N]");
-  const r = await call("advise", { profile: p.name, request: JSON.parse(JSON.stringify(request2)), script, refresh: bool(a, "refresh") }, 24e4);
+  const r = await call("advise", { profile: p.name, uid: p.uid ?? null, request: JSON.parse(JSON.stringify(request2)), script, refresh: bool(a, "refresh") }, 24e4);
   print(r, bool(a, "json"), () => `${r.text}
 Facts from ${fmtTime(r.factsAt, p.timezone ?? p.discovered?.timezone ?? "UTC")} (\`opbs facts\` for all queues and limits).`);
   if (!r.queue) process.exitCode = 1;
@@ -1168,13 +1182,13 @@ ${" ".repeat(13)}${s.dir}`;
 }
 async function cmdFolders(a) {
   const p = resolveProfile(a);
-  if (bool(a, "refresh")) await call("refresh", { profile: p.name, account: true });
+  if (bool(a, "refresh")) await call("refresh", { profile: p.name, uid: p.uid ?? null, account: true });
   const usage = readLatest(p.name)?.folders ?? [];
   const rows = (p.folders ?? []).map((f) => {
     const u = usage.find((x) => x.alias === f.alias);
     return { ...f, default: f.alias === (p.defaultFolder ?? p.folders?.[0]?.alias), resolved: f.path.replace(/\{user\}/g, p.user).replace(/^\$HOME/, p.discovered?.home ?? "$HOME"), usage: u ?? null };
   });
-  print({ profile: p.name, restricted: p.restrictFolders !== false && rows.length > 0, folders: rows }, bool(a, "json"), () => {
+  print({ profile: p.name, uid: p.uid ?? null, restricted: p.restrictFolders !== false && rows.length > 0, folders: rows }, bool(a, "json"), () => {
     if (!rows.length) return `${p.name}: no work folders yet (they are filled in on first connect; add some in the OpenPBS panel or with opbs profile update ${p.name} --folders alias=path,...)`;
     const body = table([
       ["", "ALIAS", "PATH", "USED / QUOTA", "FREE ON DISK"],
@@ -1203,14 +1217,14 @@ async function cmdExec(a) {
     if (buf.includes(0)) throw new UsageError("--stdin carries text only (this input has NUL bytes)");
     stdin = buf.toString("utf8");
   }
-  const r = await call("exec", { profile: p.name, command, in: str(a, "in"), stdin, timeoutMs: parseDuration(str(a, "timeout"), 12e4) });
+  const r = await call("exec", { profile: p.name, uid: p.uid ?? null, command, in: str(a, "in"), stdin, timeoutMs: parseDuration(str(a, "timeout"), 12e4) });
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   process.exitCode = r.code ?? 1;
 }
 async function cmdRefresh(a) {
   const p = resolveProfile(a);
-  const r = await call("refresh", { profile: p.name, cluster: bool(a, "cluster"), account: bool(a, "account") });
+  const r = await call("refresh", { profile: p.name, uid: p.uid ?? null, cluster: bool(a, "cluster"), account: bool(a, "account") });
   print(r, bool(a, "json"), () => `${p.name}: ${r.jobs} jobs${r.ok ? "" : `; errors: ${r.errors.join("; ")}`}`);
 }
 function eventDeliveryLine(id, h) {

@@ -42,6 +42,18 @@ export function readJson<T>(file: string, fallback: T): T {
   }
 }
 
+/** Like readJson, but only a missing file gives the fallback; one that cannot be read or parsed throws. */
+export function readJsonStrict<T>(file: string, fallback: T): T {
+  let text: string
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return fallback
+    throw err
+  }
+  return JSON.parse(text) as T
+}
+
 /** Write-then-rename so readers in other processes never see a half-written file. */
 export function writeJsonAtomic(file: string, value: unknown, mode = 0o600): void {
   ensureDir(dirname(file))

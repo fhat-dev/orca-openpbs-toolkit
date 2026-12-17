@@ -61,6 +61,8 @@ export interface Profile {
    * Absent on profiles made before it existed (their passwords carry none either).
    */
   uid?: string
+  /** The uid was given to a profile made before uids (so a CLI that saw it without one still matches). */
+  uidMigrated?: boolean
   host: string
   port?: number
   user: string

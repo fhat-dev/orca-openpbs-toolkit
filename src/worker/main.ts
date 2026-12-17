@@ -219,7 +219,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await tk.saveProfile(profile as ProfileInput, password || undefined)
     return tk.panelState()
   })
-  orca.panels.handle('profile.remove', async ({ name }) => {
+  orca.panels.handle('profile.remove', async ({ name, uid }) => {
+    if (uid !== undefined) tk.expectUid(name, uid)
     await tk.deleteProfile(name)
     return tk.panelState()
   })
@@ -227,15 +228,20 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await tk.renameProfile(from, to)
     return tk.panelState()
   })
-  orca.panels.handle('profile.default', async ({ name }) => {
+  orca.panels.handle('profile.default', async ({ name, uid }) => {
+    if (uid !== undefined) tk.expectUid(name, uid)
     await tk.setDefaultProfile(name)
     return tk.panelState()
   })
-  orca.panels.handle('profile.password', async ({ name, password }) => {
+  orca.panels.handle('profile.password', async ({ name, uid, password }) => {
+    if (uid !== undefined) tk.expectUid(name, uid)
     await tk.setPassword(name, password)
     return tk.panelState()
   })
-  orca.panels.handle('profile.test', async ({ name }) => tk.test(name))
+  orca.panels.handle('profile.test', async ({ name, uid }) => {
+    if (uid !== undefined) tk.expectUid(name, uid)
+    return tk.test(name)
+  })
   orca.panels.handle('profile.import', async ({ profiles }) => {
     const results = await tk.importProfiles(profiles)
     return { ...(await tk.panelState()), results }

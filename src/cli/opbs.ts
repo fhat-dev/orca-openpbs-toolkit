@@ -165,7 +165,7 @@ function jobDetail(j: Job, p: Profile): string {
 }
 
 async function snapshot(a: Args, p: Profile): Promise<Snapshot | null> {
-  if (bool(a, 'refresh')) await call('refresh', { profile: p.name, cluster: bool(a, 'cluster') })
+  if (bool(a, 'refresh')) await call('refresh', { profile: p.name, uid: p.uid ?? null, cluster: bool(a, 'cluster') })
   return readLatest(p.name)
 }
 
@@ -295,17 +295,20 @@ async function cmdProfile(a: Args): Promise<void> {
   if (sub === 'import') return cmdProfileImport(a)
   const name = a._[2] ?? str(a, 'name', 'profile')
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`)
+  // Which profile this means, fixed now: if it is removed and the name reused while a prompt is
+  // open, the worker refuses instead of acting on (or sending a password to) the new one.
+  const pin = { name, uid: getProfile(name)?.uid ?? null }
   if (sub === 'set-password') {
-    const stored = await call<{ passwordWarning?: string } | null>('profile.password', { name, password: await readPassword(a) })
+    const stored = await call<{ passwordWarning?: string } | null>('profile.password', { ...pin, password: await readPassword(a) })
     if (stored?.passwordWarning) process.stderr.write(`warning: ${stored.passwordWarning}\n`)
-    const t = await call<{ ok: boolean; message: string }>('profile.test', { name })
+    const t = await call<{ ok: boolean; message: string }>('profile.test', pin)
     process.stdout.write(t.ok ? `password stored; ${t.message}\n` : `password stored, but: ${t.message}\n`)
   } else if (sub === 'test') {
-    const t = await call<{ ok: boolean; message: string }>('profile.test', { name })
+    const t = await call<{ ok: boolean; message: string }>('profile.test', pin)
     print(t, json, () => (t.ok ? `ok: ${t.message}` : `failed: ${t.message}`))
     if (!t.ok) process.exitCode = 1
   } else if (sub === 'remove') {
-    await call('profile.remove', { name })
+    await call('profile.remove', pin)
     process.stdout.write(`removed ${name} and its stored password\n`)
   } else if (sub === 'rename') {
     const to = a._[3] ?? str(a, 'to')
@@ -313,10 +316,10 @@ async function cmdProfile(a: Args): Promise<void> {
     await call('profile.rename', { from: name, to })
     process.stdout.write(`renamed ${name} to ${to} (password, snapshot and watches moved)\n`)
   } else if (sub === 'default') {
-    await call('profile.default', { name })
+    await call('profile.default', pin)
     process.stdout.write(`default profile: ${name}\n`)
   } else if (sub === 'forget-host-key') {
-    await call('profile.forgetHostKey', { name })
+    await call('profile.forgetHostKey', pin)
     process.stdout.write(`forgot the pinned host key for ${name}; the next connection pins the new one\n`)
   } else throw new UsageError(`unknown: opbs profile ${sub}`)
 }
@@ -386,7 +389,7 @@ async function cmdJob(a: Args): Promise<void> {
   let s = await snapshot(a, p)
   let j = s && findJob(s.jobs, id)
   if (!j && !bool(a, 'refresh')) {
-    await call('refresh', { profile: p.name })
+    await call('refresh', { profile: p.name, uid: p.uid ?? null })
     s = readLatest(p.name)
     j = s && findJob(s.jobs, id)
   }
@@ -424,6 +427,7 @@ async function cmdSubmit(a: Args): Promise<void> {
   const remote = bool(a, 'remote')
   const req = {
     profile: p.name,
+    uid: p.uid ?? null,
     script: remote ? undefined : readFileSync(target, 'utf8'),
     remotePath: remote ? target : undefined,
     name: basename(target),
@@ -458,7 +462,7 @@ async function cmdLog(a: Args): Promise<void> {
   const follow = bool(a, 'f', 'follow')
   const stream = bool(a, 'stderr') ? 'err' : 'out'
   type Read = LogRead & { jobId: string; state: string | null }
-  const first = await call<Read>('log.read', { profile: p.name, jobId: id, lines, stream })
+  const first = await call<Read>('log.read', { profile: p.name, uid: p.uid ?? null, jobId: id, lines, stream })
   if (bool(a, 'json') && !follow) return print(first, true, () => '')
   if (first.source === 'none') {
     process.stderr.write(`no log yet for ${first.jobId} (${first.state ? `state ${first.state}` : 'job not in snapshot'}). Live logs exist only for jobs submitted with \`opbs submit\` (or scripts that tee themselves); PBS's own .OU/.ER appear when the job ends.\n`)
@@ -477,7 +481,7 @@ async function cmdLog(a: Args): Promise<void> {
   let endedAt = 0
   let quietSinceEnd = 0
   for (;;) {
-    const r = await call<Read>('log.read', { profile: p.name, jobId: id, offset, stream })
+    const r = await call<Read>('log.read', { profile: p.name, uid: p.uid ?? null, jobId: id, offset, stream })
     if (r.source !== 'none' && (r.source !== source || r.path !== path)) {
       // The live log appeared, or the job ended and PBS's copy is what we read now.
       if (source !== 'none') process.stderr.write(`== now reading ${r.source === 'live' ? 'live log' : 'PBS copy'}: ${r.path}\n`)
@@ -516,7 +520,7 @@ async function cmdCancel(a: Args): Promise<void> {
   const out: unknown[] = []
   for (const id of ids) {
     try {
-      const r = await call<{ ok: boolean; jobId: string; command: string; stdout: string; stderr: string }>('cancel', { profile: p.name, jobId: id })
+      const r = await call<{ ok: boolean; jobId: string; command: string; stdout: string; stderr: string }>('cancel', { profile: p.name, uid: p.uid ?? null, jobId: id })
       out.push(r)
       if (!bool(a, 'json')) process.stdout.write(r.ok ? `cancelled ${r.jobId} on ${p.name}\n` : `qdel failed for ${r.jobId}:\n$ ${r.command}\n${(r.stderr || r.stdout).trim()}\n`)
       if (!r.ok) process.exitCode = 1
@@ -534,7 +538,7 @@ async function cmdWatch(a: Args): Promise<void> {
   const id = a._[1]
   if (!id) throw new UsageError('opbs watch <job-id> [--no-push] [--note TEXT]')
   const p = resolveProfile(a)
-  const w = await call<Watch & { delivery?: string }>('watch', { profile: p.name, jobId: id, ...callerIdentity(), push: bool(a, 'no-push') ? false : bool(a, 'push') ? true : undefined, note: str(a, 'note') })
+  const w = await call<Watch & { delivery?: string }>('watch', { profile: p.name, uid: p.uid ?? null, jobId: id, ...callerIdentity(), push: bool(a, 'no-push') ? false : bool(a, 'push') ? true : undefined, note: str(a, 'note') })
   print(w, bool(a, 'json'), () => `watching ${w.jobId} on ${p.name}: ${deliveryNote(w)}`)
 }
 
@@ -542,7 +546,7 @@ async function cmdUnwatch(a: Args): Promise<void> {
   const id = a._[1]
   if (!id) throw new UsageError('opbs unwatch <job-id>')
   const p = resolveProfile(a)
-  const r = await call<{ removed: boolean }>('unwatch', { profile: p.name, jobId: id })
+  const r = await call<{ removed: boolean }>('unwatch', { profile: p.name, uid: p.uid ?? null, jobId: id })
   process.stdout.write(r.removed ? `stopped watching ${id}\n` : `${id} was not watched\n`)
 }
 
@@ -579,6 +583,10 @@ async function cmdWait(a: Args): Promise<void> {
 
   /** The job's outcome, if the snapshot or the event log has one: printed, and true. */
   const outcome = (): boolean => {
+    // Removed (and the name maybe reused for another account) since the wait began: whatever
+    // is stored under the name now is not this job's.
+    const now = getProfile(p.name)
+    if (!now || (p.uid ? now.uid !== p.uid : !!now.uid && !now.uidMigrated)) die(`profile ${p.name} was removed while waiting for ${id}; its outcome is not known here`, 5)
     const s = readLatest(p.name)
     const j = s && findJob(s.jobs, id)
     if (j && isFinished(j.state)) {
@@ -608,7 +616,7 @@ async function cmdWait(a: Args): Promise<void> {
   // worker is running; failing here is a setup problem (exit 5), never "the job failed".
   let adopted: boolean
   try {
-    const w = await call<Watch & { created?: boolean }>('watch.ensure', { profile: p.name, jobId: id, note: 'opbs wait' }, 30_000)
+    const w = await call<Watch & { created?: boolean }>('watch.ensure', { profile: p.name, uid: p.uid ?? null, jobId: id, note: 'opbs wait' }, 30_000)
     adopted = w.created === false
     // From here on the watch decides the window: one just made (or made concurrently) means
     // an outcome recorded before it belongs to an earlier job.
@@ -692,11 +700,11 @@ async function cmdFacts(a: Args): Promise<void> {
   const files = factsFiles(p.name)
   if (bool(a, 'path')) return print({ facts: files.md, notes: files.notes, dir: files.dir }, json, () => files.md)
   if (bool(a, 'ack')) {
-    await call('facts.ack', { profile: p.name })
+    await call('facts.ack', { profile: p.name, uid: p.uid ?? null })
     return print({ ok: true }, json, () => `${p.name}: rule changes acknowledged`)
   }
   let view: FactsView | null = null
-  if (bool(a, 'refresh') || !loadFacts(p.name)) view = await call<FactsView>('facts.get', { profile: p.name, refresh: bool(a, 'refresh') }, 240_000)
+  if (bool(a, 'refresh') || !loadFacts(p.name)) view = await call<FactsView>('facts.get', { profile: p.name, uid: p.uid ?? null, refresh: bool(a, 'refresh') }, 240_000)
   const zone = p.timezone ?? p.discovered?.timezone ?? 'UTC'
   if (bool(a, 'changes')) {
     const since = Date.now() - parseDuration(str(a, 'since'), 30 * 86_400_000)
@@ -708,7 +716,7 @@ async function cmdFacts(a: Args): Promise<void> {
     )
   }
   if (json) {
-    view ??= await call<FactsView>('facts.get', { profile: p.name })
+    view ??= await call<FactsView>('facts.get', { profile: p.name, uid: p.uid ?? null })
     return print(view, true, () => '')
   }
   try {
@@ -747,7 +755,7 @@ async function cmdAdvise(a: Args): Promise<void> {
     array: arr === undefined ? undefined : /^\d+$/.test(arr) ? Number(arr) : (arraySize(arr) ?? undefined)
   }
   if (!script && Object.values(request).every((v) => v === undefined)) throw new UsageError('opbs advise [job.pbs] [--select 1:ncpus=16:ngpus=1] [--ncpus N] [--ngpus N] [--mem 64gb] [--walltime HH:MM:SS] [--queue Q] [--array N]')
-  const r = await call<{ text: string; queue: unknown; factsAt: number }>('advise', { profile: p.name, request: JSON.parse(JSON.stringify(request)), script, refresh: bool(a, 'refresh') }, 240_000)
+  const r = await call<{ text: string; queue: unknown; factsAt: number }>('advise', { profile: p.name, uid: p.uid ?? null, request: JSON.parse(JSON.stringify(request)), script, refresh: bool(a, 'refresh') }, 240_000)
   print(r, bool(a, 'json'), () => `${r.text}\nFacts from ${fmtTime(r.factsAt, p.timezone ?? p.discovered?.timezone ?? 'UTC')} (\`opbs facts\` for all queues and limits).`)
   if (!r.queue) process.exitCode = 1
 }
@@ -787,13 +795,13 @@ async function cmdSkill(a: Args): Promise<void> {
 
 async function cmdFolders(a: Args): Promise<void> {
   const p = resolveProfile(a)
-  if (bool(a, 'refresh')) await call('refresh', { profile: p.name, account: true })
+  if (bool(a, 'refresh')) await call('refresh', { profile: p.name, uid: p.uid ?? null, account: true })
   const usage = readLatest(p.name)?.folders ?? []
   const rows = (p.folders ?? []).map((f) => {
     const u = usage.find((x) => x.alias === f.alias)
     return { ...f, default: f.alias === (p.defaultFolder ?? p.folders?.[0]?.alias), resolved: f.path.replace(/\{user\}/g, p.user).replace(/^\$HOME/, p.discovered?.home ?? '$HOME'), usage: u ?? null }
   })
-  print({ profile: p.name, restricted: p.restrictFolders !== false && rows.length > 0, folders: rows }, bool(a, 'json'), () => {
+  print({ profile: p.name, uid: p.uid ?? null, restricted: p.restrictFolders !== false && rows.length > 0, folders: rows }, bool(a, 'json'), () => {
     if (!rows.length) return `${p.name}: no work folders yet (they are filled in on first connect; add some in the OpenPBS panel or with opbs profile update ${p.name} --folders alias=path,...)`
     const body = table([
       ['', 'ALIAS', 'PATH', 'USED / QUOTA', 'FREE ON DISK'],
@@ -821,7 +829,7 @@ async function cmdExec(a: Args): Promise<void> {
     if (buf.includes(0)) throw new UsageError('--stdin carries text only (this input has NUL bytes)')
     stdin = buf.toString('utf8')
   }
-  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, command, in: str(a, 'in'), stdin, timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
+  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, uid: p.uid ?? null, command, in: str(a, 'in'), stdin, timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
   process.stdout.write(r.stdout)
   process.stderr.write(r.stderr)
   process.exitCode = r.code ?? 1
@@ -829,7 +837,7 @@ async function cmdExec(a: Args): Promise<void> {
 
 async function cmdRefresh(a: Args): Promise<void> {
   const p = resolveProfile(a)
-  const r = await call<{ ok: boolean; errors: string[]; jobs: number }>('refresh', { profile: p.name, cluster: bool(a, 'cluster'), account: bool(a, 'account') })
+  const r = await call<{ ok: boolean; errors: string[]; jobs: number }>('refresh', { profile: p.name, uid: p.uid ?? null, cluster: bool(a, 'cluster'), account: bool(a, 'account') })
   print(r, bool(a, 'json'), () => `${p.name}: ${r.jobs} jobs${r.ok ? '' : `; errors: ${r.errors.join('; ')}`}`)
 }
 

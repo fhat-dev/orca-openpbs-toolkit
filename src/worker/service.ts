@@ -8,7 +8,7 @@ import { PROFILE_NAME_RE, buildProfile, effectiveProfile, loadProfiles, loadProf
 import { describeDiscovered, discover } from '../core/discover.ts'
 import { injectTee, liveLogDir, liveLogPath, logReadScript, parseLogRead, type LogRead } from '../core/livelog.ts'
 import { shq } from '../core/collect.ts'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { passwordFileWarning } from './passwords.ts'
 import { describeImport, parseProfileExport, takenMessage, takenNames, type ImportResult } from '../core/profileio.ts'
 
@@ -20,7 +20,7 @@ import { folderAllowed, folderFor, resolveIn, scratchFor, suggestedFolders } fro
 import { ensureDir, paths, readJson, writeJsonAtomic } from '../core/paths.ts'
 import { existsSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
-import { addWatch, agentEventText, detectEvents, forgetEvents, renameEvents, recoveredText, type Recovered, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, sameJob, saveWatches } from '../core/events.ts'
+import { addWatch, agentEventText, detectEvents, forgetEvents, renameEvents, renamedText, recoveredText, type Recovered, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, sameJob, saveWatches } from '../core/events.ts'
 import { pruneHistory, readLatest, readSummary, recordHistory, writeLatest, type HistoryMode } from '../core/store.ts'
 import { RpcError, startBroker, type Handler } from '../core/broker.ts'
 import { isFinished } from '../core/pbs/parse.ts'
@@ -141,6 +141,8 @@ interface Pending {
    * or the event expires.
    */
   route: 'chat' | 'unresolved'
+  /** The profile whose job it is about: removing the profile drops what is still queued. */
+  profile?: string
   /** The asking agent's Orca session id (`ORCA_AGENT_SESSION_ID`): what `orca agent send/show` take. */
   sessionId: string
   /** Asked for explicitly (`opbs watch --push`): delivered even with agent delivery off in settings. */
@@ -179,7 +181,7 @@ function validPending(x: unknown): Pending | null {
   if (typeof i.text !== 'string' || !i.text || typeof i.queuedAt !== 'number' || !Number.isFinite(i.queuedAt)) return null
   if (!(i.route === 'chat' || i.route === 'unresolved') || typeof i.sessionId !== 'string' || !i.sessionId) return null
   if (!(i.attempts === undefined || typeof i.attempts === 'number') || !(i.nextAt === undefined || typeof i.nextAt === 'number')) return null
-  return { route: i.route, sessionId: i.sessionId, text: i.text, queuedAt: i.queuedAt, ...(i.forced === true ? { forced: true } : {}), ...(typeof i.attempts === 'number' ? { attempts: i.attempts } : {}), ...(typeof i.nextAt === 'number' ? { nextAt: i.nextAt } : {}) }
+  return { route: i.route, sessionId: i.sessionId, text: i.text, queuedAt: i.queuedAt, ...(typeof i.profile === 'string' ? { profile: i.profile } : {}), ...(i.forced === true ? { forced: true } : {}), ...(typeof i.attempts === 'number' ? { attempts: i.attempts } : {}), ...(typeof i.nextAt === 'number' ? { nextAt: i.nextAt } : {}) }
 }
 
 /** Longest batch of event lines in one message; one longer event is cut by typedLine. */
@@ -257,6 +259,8 @@ export class Toolkit {
   private renamingTo = new Set<string>()
   /** Names being removed: no profile may take one until its data and password are gone. */
   private removing = new Set<string>()
+  /** Names a save or a password change is writing (it awaits the secret store meanwhile). */
+  private saving = new Set<string>()
   private lastCluster = new Map<string, number>()
   private lastAccount = new Map<string, number>()
   private pending: Pending[] = []
@@ -295,6 +299,7 @@ export class Toolkit {
   async start(): Promise<void> {
     this.locks = new Set(await this.host.getLocks())
     await this.reloadSettings()
+    await this.migrateUids().catch((err) => this.host.log(`uid migration: ${(err as Error).message}`))
     const b = await startBroker(this.brokerHandlers(), (m) => this.host.log(m))
     this.brokerStop = b.stop
     this.brokerPort = b.info.port
@@ -371,6 +376,29 @@ export class Toolkit {
     return effectiveProfile(this.stored(name))
   }
 
+  /**
+   * Give profiles made before uids one, moving their stored password along (rebound to the new
+   * uid first, then the list saved; a failure in between only means asking for it again).
+   */
+  async migrateUids(): Promise<void> {
+    const old = loadProfiles().profiles.filter((p) => !p.uid)
+    if (!old.length) return
+    const uids = new Map<string, string>()
+    for (const p of old) {
+      const uid = randomUUID()
+      uids.set(p.name, uid)
+      const pw = p.auth === 'key' ? null : await this.passwordFor(p)
+      if (pw) await this.storePassword({ ...p, uid }, pw)
+    }
+    const f = loadProfiles()
+    for (const p of f.profiles) {
+      const uid = !p.uid ? uids.get(p.name) : undefined
+      if (uid) Object.assign(p, { uid, uidMigrated: true })
+    }
+    saveProfiles(f)
+    this.host.log(`gave ${uids.size} older profile(s) a uid: ${[...uids.keys()].join(', ')}`)
+  }
+
   /** Can this profile log in without asking anyone? */
   private async canLogin(p: Profile): Promise<boolean> {
     return p.auth === 'key' || !!(await this.passwordFor(p))
@@ -409,18 +437,44 @@ export class Toolkit {
     return p && p.uid === uid ? p : null
   }
 
+  /**
+   * The caller picked the profile earlier (a prompt, a long wait, a panel card): it must still be
+   * that one, not a later profile of the same name. `uid` null means it had none (made before
+   * uids); a profile that has one since is still the same profile only if it was migrated, which
+   * keeps nothing else (see migrateUids), so null matches a profile whose uid came from migration.
+   */
+  expectUid(name: string, uid: unknown): void {
+    const p = loadProfiles().profiles.find((x) => x.name === name)
+    if (!p) throw new RpcError('no_profile', `no profile named "${name}"`, 404)
+    const ok = uid === null ? !p.uid || p.uidMigrated === true : typeof uid === 'string' && p.uid === uid
+    if (!ok) throw new RpcError('replaced', `profile "${name}" was removed (and the name reused) since this command started`, 410)
+  }
+
   /** A name a rename or a removal holds; null when it is free. */
   private nameBusy(name: string): string | null {
     if (this.removing.has(name)) return `profile "${name}" is being removed; try again in a moment`
+    if (this.saving.has(name)) return `profile "${name}" is being saved; try again in a moment`
     if (this.renamingFrom.has(name) || this.renamingTo.has(name)) return `profile "${name}" is being renamed; try again in a moment`
     return null
   }
 
   async saveProfile(input: ProfileInput, password?: string): Promise<Profile> {
-    const existing = loadProfiles().profiles.find((p) => p.name === input.name)
-    const busy = existing ? null : this.nameBusy(input.name)
+    // One change to a name at a time: no removal, rename or import of it while this one awaits.
+    const busy = this.nameBusy(input.name)
     if (busy) throw new RpcError('busy', busy, 409)
+    this.saving.add(input.name)
+    try {
+      return await this.saveHeld(input, password)
+    } finally {
+      this.saving.delete(input.name)
+    }
+  }
+
+  private async saveHeld(input: ProfileInput, password?: string): Promise<Profile> {
+    const existing = loadProfiles().profiles.find((p) => p.name === input.name)
     const p = buildProfile(input, existing)
+    // A new profile starts clean: nothing a removed profile left under the name is its.
+    if (!existing) this.clearName(p.name)
     const identityChanged = !!existing && loginIdentity(existing) !== loginIdentity(p)
     // Stop the old connection first, so an in-flight login with the old settings cannot finish.
     clearTimeout(this.timers.get(p.name))
@@ -472,6 +526,8 @@ export class Toolkit {
     for (const one of list) if (!taken.includes(one.name) && this.nameBusy(one.name)) taken.push(one.name)
     if (taken.length) throw new RpcError('exists', takenMessage(taken))
     const saved = list.map((one) => buildProfile(one as ProfileInput))
+    // New profiles start clean (what a removed profile of the same name left goes first).
+    for (const p of saved) this.clearName(p.name)
     f.profiles.push(...saved)
     f.defaultProfile ??= saved[0]!.name
     saveProfiles(f)
@@ -515,6 +571,9 @@ export class Toolkit {
     let secret: string | null = null
     let q: Profile | undefined
     try {
+      // The new name holds no profile, so whatever is still kept under it is left over (an older
+      // version, a removal cut short): it goes, so nothing of it mixes with this profile's.
+      this.clearName(to)
       // Stop polling and the connection under the old name first.
       clearTimeout(this.timers.get(from))
       this.timers.delete(from)
@@ -567,6 +626,9 @@ export class Toolkit {
       this.host.log(`rename ${from} -> ${to}: could not move its job events (${(err as Error).message})`)
     }
     for (const t of this.submitting) if (t.profile === from) t.profile = to
+    let queued = 0
+    for (const i of this.pending) if (i.profile === from) (i.profile = to), (i.text = renamedText(i.text, from, to)), queued++
+    if (queued) this.savePending()
     try {
       renameOrigins(from, to)
     } catch (err) {
@@ -588,6 +650,8 @@ export class Toolkit {
       m.delete(from)
       if (v !== undefined) m.set(to, v)
     }
+    // The facts document names the profile: the next poll collects the cluster and rewrites it.
+    this.lastCluster.delete(to)
     // Last, the old name's copy of the secret. Until it is gone no profile may take that name
     // (the caller holds it), so the deletion can never reach a new profile's own password.
     if (secret) {
@@ -620,13 +684,6 @@ export class Toolkit {
       removeProfile(name)
       clearTimeout(this.timers.get(name))
       this.timers.delete(name)
-      // Its watches can never be polled again: drop them and their counters.
-      const w = loadWatches()
-      const before = w.watches.length
-      w.watches = w.watches.filter((x) => x.profile !== name)
-      const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`))
-      for (const k of marks) delete w.marks![k]
-      if (w.watches.length !== before || marks.length) saveWatches(w)
       // A poll already running finishes first, so nothing it writes outlives the removal.
       await this.inflight.get(name)?.catch(() => {})
       this.pool.drop(name)
@@ -642,10 +699,21 @@ export class Toolkit {
       this.updateStatusBar()
       this.host.changed(null)
     }
-    if (failed.length) throw new RpcError('partial', `removed ${name}, but could not delete its ${failed.join(', ')}; see the plugin log`, 500)
+    // Whatever is left is deleted when a profile next takes the name, so nothing reaches it.
+    if (failed.length) throw new RpcError('partial', `removed ${name}, but could not delete its ${failed.join(', ')} yet (see the plugin log); a profile added later under this name starts clean anyway`, 500)
   }
 
-  /** Delete what is kept on this computer under a profile's name (not the profile or its secret); returns what failed. */
+  /** For a name no profile holds yet: delete what is left under it, or refuse to reuse it. */
+  private clearName(name: string): void {
+    const failed = this.forgetData(name)
+    if (failed.length) throw new RpcError('leftovers', `"${name}" still has a removed profile's ${failed.join(', ')} that could not be deleted (see the plugin log); fix that or pick another name`, 500)
+  }
+
+  /**
+   * Delete what is kept on this computer under a profile's name (not the profile or its secret):
+   * watches and their counters, queued chat events, snapshot and history, cluster facts, job
+   * events, job origins. Returns what failed.
+   */
   private forgetData(name: string): string[] {
     if (!PROFILE_NAME_RE.test(name)) throw new RpcError('invalid', `not a profile name: "${name}"`)
     const failed: string[] = []
@@ -654,9 +722,22 @@ export class Toolkit {
         fn()
       } catch (err) {
         failed.push(what)
-        this.host.log(`remove ${name}: could not delete its ${what} (${(err as Error).message})`)
+        this.host.log(`forget ${name}: could not delete its ${what} (${(err as Error).message})`)
       }
     }
+    step('watches', () => {
+      const w = loadWatches(true)
+      const before = w.watches.length
+      w.watches = w.watches.filter((x) => x.profile !== name)
+      const marks = Object.keys(w.marks ?? {}).filter((k) => k.startsWith(`${name}/`))
+      for (const k of marks) delete w.marks![k]
+      if (w.watches.length !== before || marks.length) saveWatches(w)
+    })
+    step('queued chat events', () => {
+      const before = this.pending.length
+      this.pending = this.pending.filter((i) => i.profile !== name)
+      if (this.pending.length !== before) this.savePending(true)
+    })
     // Each folder is exactly <root>/<name>, never a root or anything above it.
     const child = (dir: string) => {
       if (basename(dir) !== name || dirname(dir) === dir) throw new Error(`refusing to delete ${dir}`)
@@ -665,7 +746,7 @@ export class Toolkit {
     step('snapshot and history', () => child(paths.monitorDir(name)))
     step('cluster facts', () => child(paths.factsDir(name)))
     step('job events', () => forgetEvents(name))
-    step('job origins', () => forgetOrigins(name))
+    step('job origins', () => forgetOrigins(name, true))
     this.lastCluster.delete(name)
     this.lastAccount.delete(name)
     return failed
@@ -682,11 +763,18 @@ export class Toolkit {
   async setPassword(name: string, password: string): Promise<void> {
     if (!password) throw new RpcError('invalid', 'empty password')
     const p = this.stored(name)
-    this.pool.drop(name)
-    await this.storePassword(p, password)
-    await this.setLocked(p, false)
-    this.schedule(name, 500)
-    this.host.changed(name)
+    const busy = this.nameBusy(p.name)
+    if (busy) throw new RpcError('busy', busy, 409)
+    this.saving.add(p.name)
+    try {
+      this.pool.drop(p.name)
+      await this.storePassword(p, password)
+      await this.setLocked(p, false)
+    } finally {
+      this.saving.delete(p.name)
+    }
+    this.schedule(p.name, 500)
+    this.host.changed(p.name)
   }
 
   isLocked(p: Profile): boolean {
@@ -958,8 +1046,10 @@ export class Toolkit {
     const command = `${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qdel`)} ${shq(target)}`
     const r = await this.pool.get(p).exec(command, { timeoutMs: 60_000 })
     const ok = r.code === 0
-    const watchRemoved = ok ? removeWatch(p.name, full) : false
-    if (ok) this.schedule(p.name, 5_000)
+    // qdel took a moment: if the profile was removed meanwhile, a later one's watch is not ours.
+    const still = !!this.current(p.name, p.uid)
+    const watchRemoved = ok && still ? removeWatch(p.name, full) : false
+    if (ok && still) this.schedule(p.name, 5_000)
     return { ok, jobId: full, command, stdout: r.stdout, stderr: r.stderr, watchRemoved }
   }
 
@@ -989,6 +1079,8 @@ export class Toolkit {
   private async submitAs(p: Profile, ticket: { profile: string }, b: SubmitRequest): Promise<SubmitResult> {
     // Who asked, read now while it is certainly the caller (before the slow remote work).
     const who = b.watch === false ? null : await this.resolveCaller(b.watch)
+    // Asking Orca who the caller is takes a moment: the profile may have been removed since.
+    if (!this.current(ticket.profile, p.uid)) throw new RpcError('no_profile', `profile "${ticket.profile}" was removed meanwhile; nothing was submitted`, 404)
     const conn = this.pool.get(p)
     // Ask Orca where the caller is while the script uploads, so the answer is ready after qsub.
     // If the submit fails before that, the lookup is cancelled (finally, below).
@@ -1060,6 +1152,10 @@ export class Toolkit {
       const watch = added ? { ...added, delivery: this.deliveryNote(added) } : null
       originUsed = true
       const { orca, warning } = await this.recordOrigin(p, ticket, jobId, origin.result)
+      // Removed while the origin lookup ran: its watch went with it, and nothing is to be polled.
+      if (!this.current(ticket.profile, p.uid)) {
+        return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch: null, orca: null, profileRemoved: true }
+      }
       this.schedule(ticket.profile, 10_000)
       return { ok: true, jobId, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: tee.injected ? liveLogPath(p, jobId) : null, watch, orca, ...(warning ? { orcaWarning: warning } : {}) }
     } finally {
@@ -1077,6 +1173,7 @@ export class Toolkit {
     if (!o) return { orca: null }
     // Read the name now: the profile may have been renamed while qsub or the lookup ran.
     const name = ticket.profile
+    if (!this.current(name, p.uid)) return { orca: null, warning: `profile ${name} was removed meanwhile, so its Orca project was not saved` }
     try {
       recordOrigin(name, jobId, { ...o, account: loginIdentity(p) }, (readLatest(name)?.jobs ?? []).map((j) => j.id))
     } catch (err) {
@@ -1172,10 +1269,11 @@ export class Toolkit {
     }
   }
 
-  private savePending(): void {
+  private savePending(strict = false): void {
     try {
       writeJsonAtomic(paths.pending(), this.pending)
     } catch (err) {
+      if (strict) throw err
       this.host.log(`pending pushes: ${(err as Error).message}`)
     }
   }
@@ -1218,7 +1316,7 @@ export class Toolkit {
       }
       // A session already queued keeps its route (found at runtime).
       const queued = this.pending.find((i) => i.sessionId === route.sessionId)
-      this.pending.push({ route: queued?.route ?? route.route, sessionId: route.sessionId, ...(w.push === true ? { forced: true } : {}), text: e.agentText ?? agentEventText(e), queuedAt: Date.now() })
+      this.pending.push({ route: queued?.route ?? route.route, profile: e.profile, sessionId: route.sessionId, ...(w.push === true ? { forced: true } : {}), text: e.agentText ?? agentEventText(e), queuedAt: Date.now() })
     }
     this.savePending()
     void this.flushPushes()
@@ -1672,6 +1770,15 @@ export class Toolkit {
         return { ok: true }
       },
       advise: async (b) => this.adviseFor(b.profile, (b.request ?? {}) as AdviseRequest, typeof b.script === 'string' ? b.script : undefined, !!b.refresh)
+    }
+    // A CLI that picked a profile says which one (`uid`): if that profile was removed and the
+    // name taken by another meanwhile (a long `opbs wait` or `opbs log -f`), refuse.
+    for (const [k, fn] of Object.entries(h)) {
+      h[k] = async (b) => {
+        const name = typeof b?.profile === 'string' ? b.profile : typeof b?.name === 'string' ? b.name : null
+        if (name !== null && b && 'uid' in b) this.expectUid(name, b.uid)
+        return fn(b)
+      }
     }
     return h
   }

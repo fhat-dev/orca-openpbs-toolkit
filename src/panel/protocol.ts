@@ -10,13 +10,15 @@ export type { PanelState }
 
 declare module 'orca' {
   interface PluginRequests {
+    // `uid` on a profile request: the profile the panel showed (null: one made before uids). If it
+    // was removed and the name reused since, the worker refuses.
     'state.get': { output: PanelState }
     'profile.save': { input: { profile: ProfileInput; password?: string }; output: PanelState }
-    'profile.remove': { input: { name: string }; output: PanelState }
+    'profile.remove': { input: { name: string; uid?: string | null }; output: PanelState }
     'profile.rename': { input: { from: string; to: string }; output: PanelState }
-    'profile.default': { input: { name: string }; output: PanelState }
-    'profile.password': { input: { name: string; password: string }; output: PanelState }
-    'profile.test': { input: { name: string }; output: { ok: boolean; message: string } }
+    'profile.default': { input: { name: string; uid?: string | null }; output: PanelState }
+    'profile.password': { input: { name: string; uid?: string | null; password: string }; output: PanelState }
+    'profile.test': { input: { name: string; uid?: string | null }; output: { ok: boolean; message: string } }
     /** Add the profiles from an export, all or none; a name already used here refuses the import. */
     'profile.import': { input: { profiles: ExportedProfile[] }; output: PanelState & { results: ImportResult[] } }
     refresh: { input: { name: string }; output: PanelState }

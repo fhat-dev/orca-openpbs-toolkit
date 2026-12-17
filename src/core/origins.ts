@@ -4,7 +4,7 @@
 // worker writes carries it on its jobs (`Job.orca`), so the dashboard can filter by project.
 import { realpathSync } from 'node:fs'
 import type { Job, Millis, OrcaOrigin } from './types.ts'
-import { paths, readJson, writeJsonAtomic } from './paths.ts'
+import { paths, readJson, readJsonStrict, writeJsonAtomic } from './paths.ts'
 import { normalizeJobId } from './events.ts'
 
 /** What the CLI knows about where it runs. */
@@ -275,8 +275,9 @@ export function renameOrigins(from: string, to: string): void {
 }
 
 /** Forget a removed profile's origins, so a later profile of that name starts with none. */
-export function forgetOrigins(profile: string): void {
-  const f = loadOrigins()
+export function forgetOrigins(profile: string, strict = false): void {
+  const f = strict ? readJsonStrict<OriginsFile>(paths.origins(), { version: 1, jobs: {} }) : loadOrigins()
+  if (!f || typeof f.jobs !== 'object' || !f.jobs) throw new Error(`${paths.origins()} has no job list`)
   if (!f.jobs[profile]) return
   delete f.jobs[profile]
   writeJsonAtomic(paths.origins(), f)

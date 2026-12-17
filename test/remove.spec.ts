@@ -1,7 +1,7 @@
 // Removing a profile: nothing of it is left for a later profile that reuses the name.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,7 +11,7 @@ after(() => rmSync(root, { recursive: true, force: true }))
 const { loadProfiles, saveProfiles } = await import('../src/core/profiles.ts')
 const { paths } = await import('../src/core/paths.ts')
 const { readLatest, writeLatest } = await import('../src/core/store.ts')
-const { recordEvents, readEvents } = await import('../src/core/events.ts')
+const { recordEvents, readEvents, loadWatches, saveWatches, renamedText } = await import('../src/core/events.ts')
 const { recordOrigin, originsFor } = await import('../src/core/origins.ts')
 const { Toolkit } = await import('../src/worker/service.ts')
 import type { JobEvent, Snapshot } from '../src/core/types.ts'
@@ -20,9 +20,13 @@ function toolkit() {
   const secrets = new Map<string, string>()
   let gate: Promise<void> | null = null
   let failDelete = false
+  let setGate: Promise<void> | null = null
   const tk = new Toolkit({
     getPassword: async (p) => secrets.get(p) ?? null,
-    setPassword: async (p, pw) => void secrets.set(p, pw),
+    setPassword: async (p, pw) => {
+      if (setGate) await setGate
+      secrets.set(p, pw)
+    },
     deletePassword: async (p) => {
       if (gate) await gate
       if (failDelete) throw new Error('the key store refused')
@@ -41,7 +45,12 @@ function toolkit() {
     gate = new Promise((r) => (release = r))
     return () => ((gate = null), release())
   }
-  return { tk, secrets, hold, failDeletes: (v: boolean) => (failDelete = v) }
+  const holdSet = () => {
+    let release!: () => void
+    setGate = new Promise((r) => (release = r))
+    return () => ((setGate = null), release())
+  }
+  return { tk, secrets, hold, holdSet, failDeletes: (v: boolean) => (failDelete = v) }
 }
 
 const acct = { host: 'login.example.org', user: 'alice', auth: 'password' as const, pbsServers: ['pbs1'], projects: [], enabled: false }
@@ -211,4 +220,163 @@ test('a rename takes the events and cluster facts along, so the old name is left
   } finally {
     tk.stop()
   }
+})
+
+/** State a removed profile could leave under a name: snapshot, facts, an event, an origin, a watch. */
+function leaveState(name: string): void {
+  writeLatest({ profile: name, host: 'old.example.org', collectedAt: Date.now(), durationMs: 1, ok: true, errors: [], jobs: [], info: { servers: [], pools: [], queues: [], reservations: [] } } as unknown as Snapshot)
+  mkdirSync(paths.factsDir(name), { recursive: true })
+  writeFileSync(join(paths.factsDir(name), 'FACTS.md'), 'old')
+  recordEvents([{ id: `old-${name}`, at: Date.now(), profile: name, jobId: '123.pbs1', kind: 'finished', state: 'F', text: 'old' } as JobEvent])
+  recordOrigin(name, '123.pbs1', { at: Date.now(), project: 'p', projectId: 'p', workspace: 'w', workspaceId: 'w' } as never)
+  const w = loadWatches()
+  w.watches.push({ jobId: '123.pbs1', profile: name, createdAt: Date.now() } as never)
+  saveWatches(w)
+}
+
+function assertClean(name: string): void {
+  assert.equal(readLatest(name), null, `${name}: snapshot`)
+  assert.equal(existsSync(paths.factsDir(name)), false, `${name}: facts`)
+  assert.deepEqual(readEvents(0, name), [], `${name}: events`)
+  assert.deepEqual(originsFor(name), {}, `${name}: origins`)
+  assert.equal(loadWatches().watches.some((w) => w.profile === name), false, `${name}: watches`)
+}
+
+test('a profile that takes a name (add, import or rename) starts clean, whatever was left under it', async () => {
+  const { tk } = toolkit()
+  try {
+    for (const n of ['left-add', 'left-import', 'left-rename']) leaveState(n)
+    await tk.saveProfile({ name: 'left-add', ...acct })
+    assertClean('left-add')
+    await tk.importProfiles([{ name: 'left-import', host: 'n.example.org', user: 'u' }])
+    assertClean('left-import')
+    await tk.saveProfile({ name: 'src2', ...acct })
+    await tk.renameProfile('src2', 'left-rename')
+    assertClean('left-rename')
+  } finally {
+    tk.stop()
+  }
+})
+
+test('while a save or a password change awaits the secret store, the name is held', async () => {
+  const { tk, holdSet } = toolkit()
+  try {
+    await tk.saveProfile({ name: 'busy', ...acct }, 'pw')
+    let release = holdSet()
+    const saving = tk.saveProfile({ name: 'busy', ...acct }, 'pw2')
+    await tick()
+    await assert.rejects(tk.deleteProfile('busy'), /being saved/)
+    await assert.rejects(tk.renameProfile('busy', 'elsewhere'), /being saved/)
+    release()
+    await saving
+    release = holdSet()
+    const setting = tk.setPassword('busy', 'pw3')
+    await tick()
+    await assert.rejects(tk.deleteProfile('busy'), /being saved/)
+    release()
+    await setting
+    await tk.deleteProfile('busy')
+  } finally {
+    tk.stop()
+  }
+})
+
+test('a request made for a profile that was since removed and re-added is refused', async () => {
+  const { tk } = toolkit()
+  try {
+    const old = await tk.saveProfile({ name: 'again', ...acct })
+    await tk.deleteProfile('again')
+    await tk.saveProfile({ name: 'again', ...acct })
+    const h = tk.brokerHandlers()
+    await assert.rejects(h.snapshot!({ profile: 'again', uid: old.uid }), /was removed \(and the name reused\)/)
+    assert.equal(await h.snapshot!({ profile: 'again', uid: loadProfiles().profiles.find((p) => p.name === 'again')!.uid }), null)
+    assert.equal(await h.snapshot!({ profile: 'again' }), null, 'no uid (older CLI): not checked')
+  } finally {
+    tk.stop()
+  }
+})
+
+test('removal drops chat events still queued for it; a rename carries them and fixes event commands', async () => {
+  const { tk } = toolkit()
+  const priv = tk as unknown as { pending: { profile?: string; sessionId: string; text: string; route: string; queuedAt: number }[] }
+  try {
+    await tk.saveProfile({ name: 'q', ...acct })
+    await tk.saveProfile({ name: 'q-2', ...acct })
+    priv.pending.push({ route: 'unresolved', profile: 'q', sessionId: 's1', text: 'x', queuedAt: Date.now() }, { route: 'unresolved', profile: 'q-2', sessionId: 's2', text: 'y', queuedAt: Date.now() })
+    recordEvents([
+      { id: 'cmd-q', at: Date.now(), profile: 'q', jobId: '5.pbs1', kind: 'finished', state: 'F', text: '[opbs] 5.pbs1 (train) on q finished. Details: opbs job 5.pbs1 --profile q; output: opbs log 5.pbs1 --profile q' } as JobEvent,
+      { id: 'cmd-q2', at: Date.now(), profile: 'q-2', jobId: '6.pbs1', kind: 'finished', state: 'F', text: '[opbs] 6.pbs1 on q-2 finished. Details: opbs job 6.pbs1 --profile q-2' } as JobEvent
+    ])
+    await tk.renameProfile('q', 'renamed')
+    assert.equal(priv.pending.find((i) => i.sessionId === 's1')?.profile, 'renamed')
+    const moved = readEvents(0, 'renamed').find((e) => e.id === 'cmd-q')!
+    assert.equal(moved.text, '[opbs] 5.pbs1 (train) on renamed finished. Details: opbs job 5.pbs1 --profile renamed; output: opbs log 5.pbs1 --profile renamed')
+    assert.match(readEvents(0, 'q-2')[0]!.text, /on q-2 finished.*--profile q-2$/, 'a longer name that starts the same is untouched')
+    await tk.deleteProfile('q-2')
+    assert.equal(priv.pending.some((i) => i.profile === 'q-2'), false)
+    assert.ok(priv.pending.some((i) => i.profile === 'renamed'))
+  } finally {
+    tk.stop()
+  }
+})
+
+test('a password entered for a profile that was replaced meanwhile is refused, never stored for the new one', async () => {
+  const { tk, secrets } = toolkit()
+  try {
+    const old = await tk.saveProfile({ name: 'pin', ...acct })
+    // The prompt is open; meanwhile the profile is removed and another account imported as "pin".
+    await tk.deleteProfile('pin')
+    await tk.importProfiles([{ name: 'pin', host: 'other.example.org', user: 'mallory', auth: 'password' }])
+    const h = tk.brokerHandlers()
+    await assert.rejects(h['profile.password']!({ name: 'pin', uid: old.uid, password: 'typed' }), /was removed \(and the name reused\)/)
+    await assert.rejects(h['profile.password']!({ name: 'pin', uid: null, password: 'typed' }), /was removed/, 'a CLI that saw no uid does not match a new profile')
+    assert.equal(secrets.has('pin'), false)
+    const now = loadProfiles().profiles.find((p) => p.name === 'pin')!
+    await h['profile.password']!({ name: 'pin', uid: now.uid, password: 'right' })
+    assert.equal(await tk.passwordFor(now), 'right')
+  } finally {
+    tk.stop()
+  }
+})
+
+test('profiles made before uids get one at start, with their password; a CLI that saw none still matches', async () => {
+  const { tk, secrets } = toolkit()
+  try {
+    const f = loadProfiles()
+    f.profiles.push({ name: 'mig', ...acct })
+    saveProfiles(f)
+    secrets.set('mig', JSON.stringify({ v: 1, identity: 'alice@login.example.org:22', password: 'pw' }))
+    await tk.migrateUids()
+    const p = loadProfiles().profiles.find((x) => x.name === 'mig')!
+    assert.ok(p.uid)
+    assert.equal(p.uidMigrated, true)
+    assert.equal(await tk.passwordFor(p), 'pw', 'its password moved with it')
+    tk.expectUid('mig', null)
+    tk.expectUid('mig', p.uid)
+    assert.throws(() => tk.expectUid('mig', 'another'), /was removed/)
+  } finally {
+    tk.stop()
+  }
+})
+
+test('an unreadable watch list blocks reusing a name instead of reading as empty', async () => {
+  const { tk } = toolkit()
+  const wf = paths.watches()
+  const had = existsSync(wf) ? readFileSync(wf, 'utf8') : null
+  try {
+    writeFileSync(wf, '{ not json')
+    await assert.rejects(tk.saveProfile({ name: 'blocked', ...acct }), /still has a removed profile's watches/)
+    assert.equal(loadProfiles().profiles.some((p) => p.name === 'blocked'), false)
+  } finally {
+    if (had === null) rmSync(wf, { force: true })
+    else writeFileSync(wf, had)
+    tk.stop()
+  }
+})
+
+test('rename rewrites only the generated parts of an event text, never a PBS comment', () => {
+  const t = '[opbs] 5.pbs1 (a (b) c) on q finished. PBS comment: "run with --profile q please". Details: opbs job 5.pbs1 --profile q; output: opbs log 5.pbs1 --profile q'
+  assert.equal(renamedText(t, 'q', 'r'), '[opbs] 5.pbs1 (a (b) c) on r finished. PBS comment: "run with --profile q please". Details: opbs job 5.pbs1 --profile r; output: opbs log 5.pbs1 --profile r')
+  assert.equal(renamedText('[opbs] array 9[].pbs1 on q ended. Output: opbs log 9[].pbs1 --profile q', 'q', 'r'), '[opbs] array 9[].pbs1 on r ended. Output: opbs log 9[].pbs1 --profile r')
+  assert.equal(renamedText('[opbs] 6.pbs1 on q-2 finished. Details: opbs job 6.pbs1 --profile q-2', 'q', 'r'), '[opbs] 6.pbs1 on q-2 finished. Details: opbs job 6.pbs1 --profile q-2')
 })

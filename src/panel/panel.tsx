@@ -78,12 +78,15 @@ const importText = atom('')
 
 const FINISHED = new Set(['F', 'X'])
 
+/** Reading the state failed: kept apart from an action's error, which stays until dismissed. */
+const loadError = atom<string | null>(null)
+
 async function load(): Promise<void> {
   try {
     set(state, await plugin.request('state.get'))
-    set(error, null)
+    set(loadError, null)
   } catch (err) {
-    set(error, (err as Error).message)
+    set(loadError, (err as Error).message)
   }
 }
 
@@ -655,15 +658,15 @@ function ProfileCard({ p, s }: { p: PanelState['profiles'][number]; s: PanelStat
               <Button size="sm" variant="outline" onPress={() => openForm(p)}>
                 Edit
               </Button>
-              <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
+              <Button size="sm" variant="outline" onPress={() => void act('Testing…', () => plugin.request('profile.test', { name: p.name, uid: p.uid ?? null }), (r) => `${p.name}: ${r.ok ? r.message : `failed: ${r.message}`}`)}>
                 Test
               </Button>
               {!isDefault ? (
-                <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name }))}>
+                <Button size="sm" variant="ghost" onPress={() => void act('…', () => plugin.request('profile.default', { name: p.name, uid: p.uid ?? null }))}>
                   Make default
                 </Button>
               ) : null}
-              <IconButton icon="delete" label={`Remove ${p.name}`} tone="danger" variant="ghost" size="sm" onPress={() => void act('Removing…', () => plugin.request('profile.remove', { name: p.name }))} />
+              <IconButton icon="delete" label={`Remove ${p.name}`} tone="danger" variant="ghost" size="sm" onPress={() => void act('Removing…', () => plugin.request('profile.remove', { name: p.name, uid: p.uid ?? null }))} />
             </Row>
           </Stack>
         ) : null}
@@ -1026,7 +1029,7 @@ function ProfilesTab({ s }: { s: PanelState }) {
 
 /** Progress, errors and notes: under the tab bar, so they never push the tabs around. */
 function Feedback({ p }: { p: PanelState['profiles'][number] | undefined }) {
-  const err = read(error)
+  const err = read(error) ?? read(loadError)
   const b = read(busy)
   const note = read(notice)
   if (!b && !err && !note && p?.status.state !== 'locked') return null
@@ -1041,7 +1044,7 @@ function Feedback({ p }: { p: PanelState['profiles'][number] | undefined }) {
   return (
     <Stack gap="sm">
       {b ? <Spinner label={b} /> : null}
-      {err ? dismissible('danger', err, () => set(error, null)) : null}
+      {err ? dismissible('danger', err, () => (set(error, null), set(loadError, null))) : null}
       {note ? dismissible('neutral', note, () => set(notice, null)) : null}
       {p && p.status.state === 'locked' ? (
         <Callout tone="danger" title="Password rejected" icon="warning">
@@ -1084,7 +1087,7 @@ function Nav({ current, hasProfile }: { current: string; hasProfile: boolean }) 
 
 export default function Panel() {
   const s = read(state)
-  const err = read(error)
+  const err = read(error) ?? read(loadError)
   const b = read(busy)
   if (!s) return err ? <Callout tone="danger" title="OpenPBS worker unavailable">{err}</Callout> : <Spinner label="Loading" />
   const p = currentProfile(s)
