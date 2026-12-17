@@ -236,6 +236,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return tk.panelState()
   })
   orca.panels.handle('profile.test', async ({ name }) => tk.test(name))
+  orca.panels.handle('profile.import', async ({ profiles }) => {
+    const results = await tk.importProfiles(profiles)
+    return { ...(await tk.panelState()), results }
+  })
   orca.panels.handle('refresh', async ({ name }) => {
     await tk.refresh(name, { cluster: true })
     return tk.panelState()

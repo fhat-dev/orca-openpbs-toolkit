@@ -4,12 +4,13 @@ import type { ConnStatus, JobEvent, OrcaOrigin, Profile, Snapshot, Watch } from 
 import { applyOrigins, recordOrigin, renameOrigins, type Caller } from '../core/origins.ts'
 import { SshPool, SshError, forgetHostKey, loginIdentity } from '../core/ssh.ts'
 import { collect, type CollectPlan } from '../core/collect.ts'
-import { PROFILE_NAME_RE, buildProfile, effectiveProfile, loadProfiles, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
+import { PROFILE_NAME_RE, buildProfile, effectiveProfile, loadProfiles, loadProfilesStrict, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
 import { describeDiscovered, discover } from '../core/discover.ts'
 import { injectTee, liveLogDir, liveLogPath, logReadScript, parseLogRead, type LogRead } from '../core/livelog.ts'
 import { shq } from '../core/collect.ts'
 import { randomBytes } from 'node:crypto'
 import { passwordFileWarning } from './passwords.ts'
+import { describeImport, parseProfileExport, takenMessage, takenNames, type ImportResult } from '../core/profileio.ts'
 
 /** Quote a remote path; a leading `$HOME` stays expandable, the rest is literal. */
 function remoteQ(path: string): string {
@@ -415,6 +416,54 @@ export class Toolkit {
     this.schedule(p.name, 500)
     this.host.changed(p.name)
     return p
+  }
+
+  /**
+   * Add the profiles from an export, all or none: every one is checked first, and a name already
+   * used here (or being renamed) refuses the whole import. Only new profiles are ever written, so
+   * nothing here is changed or replaced. The file has no passwords, key files or jump hosts.
+   */
+  async importProfiles(incoming: unknown): Promise<ImportResult[]> {
+    // Only the fields an export carries.
+    let list
+    try {
+      list = parseProfileExport(JSON.stringify({ profiles: incoming }))
+    } catch (err) {
+      throw new RpcError('invalid', (err as Error).message)
+    }
+    const problems: string[] = []
+    for (const one of list) {
+      try {
+        buildProfile(one as ProfileInput)
+      } catch (err) {
+        problems.push(`${one.name}: ${(err as Error).message}`)
+      }
+    }
+    if (problems.length) throw new RpcError('invalid', `nothing imported: ${problems.join('; ')}`)
+    // Checked and written in one go, with nothing awaited in between, so no other change can
+    // come in the middle; one write of the profile list adds all of them or none.
+    let f
+    try {
+      f = loadProfilesStrict()
+    } catch (err) {
+      throw new RpcError('invalid', `nothing imported: ${(err as Error).message}`)
+    }
+    const taken = takenNames(list, f.profiles)
+    for (const one of list) if (!taken.includes(one.name) && (this.renamingFrom.has(one.name) || this.renamingTo.has(one.name))) taken.push(one.name)
+    if (taken.length) throw new RpcError('exists', takenMessage(taken))
+    const saved = list.map((one) => buildProfile(one as ProfileInput))
+    f.profiles.push(...saved)
+    f.defaultProfile ??= saved[0]!.name
+    saveProfiles(f)
+    for (const p of saved) this.schedule(p.name, 500)
+    this.host.changed(null)
+    const out: ImportResult[] = []
+    for (const p of saved) {
+      const needsPassword = p.auth !== 'key' && !(await this.passwordFor(p))
+      out.push({ name: p.name, ...(needsPassword ? { needsPassword } : {}), ...(p.auth === 'key' ? { warning: 'logs in with the SSH agent or your default keys here; set a key file or jump hosts in the panel if it needs them' } : {}) })
+    }
+    this.host.log(`import: ${describeImport(out).join('; ')}`)
+    return out
   }
 
   /**
@@ -1446,6 +1495,7 @@ export class Toolkit {
         }
       },
       'profile.save': async (b) => this.saveProfile(b.profile as ProfileInput, b.password),
+      'profile.import': async (b) => ({ results: await this.importProfiles(b.profiles) }),
       'profile.remove': async (b) => this.deleteProfile(String(b.name)),
       'profile.rename': async (b) => this.renameProfile(String(b.from), String(b.to)),
       'profile.default': async (b) => this.setDefaultProfile(String(b.name)),

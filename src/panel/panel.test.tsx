@@ -354,3 +354,41 @@ test('events: a headline that wraps, the PBS comment as detail, no agent command
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
+
+test('profiles tab: Export all offers a file without machine settings; Import… adds all, or refuses a taken name', async () => {
+  const imported: unknown[] = []
+  const host = mockHost({
+    results: { 'files.saveAs': { status: 'saved' } },
+    requests: {
+      'state.get': () => sampleState(1),
+      'profile.import': (input) => (imported.push(input), { ...sampleState(1), results: [{ name: 'lab', needsPassword: true }, { name: 'constructor' }] })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Profiles' })
+  await view.press({ text: 'Export all' })
+  const saved = host.callsOf('files.saveAs') as { suggestedName: string; data: string }[]
+  assert.equal(saved.length, 1, view.summary().join('\n'))
+  assert.match(saved[0]!.suggestedName, /^openpbs-profiles-\d{4}-\d{2}-\d{2}\.json$/)
+  const file = JSON.parse(saved[0]!.data)
+  assert.equal(file.profiles[0].name, 'hpc')
+  assert.equal(file.profiles[0].discovered, undefined)
+  assert.ok(view.find({ text: /Exported 1 profile\. Passwords, key files and jump hosts are not in the file/ }), view.summary().join('\n'))
+
+  // A name already used here: an error, nothing sent.
+  await view.press({ text: 'Import…' })
+  await view.type({ label: 'Exported profiles' }, JSON.stringify({ profiles: [{ name: 'hpc', host: 'h', user: 'u' }, { name: 'lab', host: 'l', user: 'u' }] }))
+  await view.press({ text: 'Import' })
+  assert.deepEqual(imported, [])
+  assert.ok(view.find({ text: /nothing imported: a profile named "hpc" already exists here/ }), view.summary().join('\n'))
+
+  // All new ("constructor" is just a name): every one is sent and added.
+  await view.type({ label: 'Exported profiles' }, JSON.stringify({ profiles: [{ name: 'lab', host: 'l', user: 'u' }, { name: 'constructor', host: 'c', user: 'u', auth: 'key' }] }), { replace: true })
+  await view.press({ text: 'Import' })
+  assert.deepEqual(imported, [{ profiles: [{ name: 'lab', host: 'l', user: 'u', auth: 'password' }, { name: 'constructor', host: 'c', user: 'u', auth: 'key' }] }])
+  assert.ok(view.find({ text: /lab: added — needs its password/ }), view.summary().join('\n'))
+  assert.ok(view.find({ text: 'Export all' }), 'back to the list')
+  assert.deepEqual(view.refusals, [])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

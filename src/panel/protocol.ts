@@ -2,6 +2,7 @@
 import type { PanelState } from '../worker/service.ts'
 import type { LogRead } from '../core/livelog.ts'
 import type { ProfileInput } from '../core/profiles.ts'
+import type { ExportedProfile, ImportResult } from '../core/profileio.ts'
 import type { Snapshot } from '../core/types.ts'
 import type { ProjectSummary } from '../core/orcakeys.ts'
 
@@ -16,6 +17,8 @@ declare module 'orca' {
     'profile.default': { input: { name: string }; output: PanelState }
     'profile.password': { input: { name: string; password: string }; output: PanelState }
     'profile.test': { input: { name: string }; output: { ok: boolean; message: string } }
+    /** Add the profiles from an export, all or none; a name already used here refuses the import. */
+    'profile.import': { input: { profiles: ExportedProfile[] }; output: PanelState & { results: ImportResult[] } }
     refresh: { input: { name: string }; output: PanelState }
     /**
      * `offset`: the bytes after it; `fromEnd`: the last bytes (both base64 in `data`, at most

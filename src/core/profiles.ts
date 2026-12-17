@@ -1,12 +1,36 @@
 // HPC profiles: one login on one cluster. Non-secret; the password lives in Orca's secrets.
 import type { AuthMethod, Profile, ProfilesFile, WorkFolder } from './types.ts'
+import { readFileSync } from 'node:fs'
 import { paths, readJson, writeJsonAtomic } from './paths.ts'
+import { PROFILE_NAME_RE } from './profileio.ts'
 
-export const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
+export { PROFILE_NAME_RE }
 
 export function loadProfiles(): ProfilesFile {
   const f = readJson<ProfilesFile>(paths.profiles(), { version: 1, profiles: [] })
   if (!Array.isArray(f.profiles)) f.profiles = []
+  return f
+}
+
+/**
+ * The profile list for a change that must not lose what is there: only a missing file counts as
+ * empty; one that cannot be read or parsed is an error, not a fresh start.
+ */
+export function loadProfilesStrict(): ProfilesFile {
+  let text: string
+  try {
+    text = readFileSync(paths.profiles(), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, profiles: [] }
+    throw new Error(`cannot read ${paths.profiles()}: ${(err as Error).message}`)
+  }
+  let f: ProfilesFile
+  try {
+    f = JSON.parse(text) as ProfilesFile
+  } catch (err) {
+    throw new Error(`${paths.profiles()} is not valid JSON (${(err as Error).message}); fix or move it first`)
+  }
+  if (!f || typeof f !== 'object' || !Array.isArray(f.profiles)) throw new Error(`${paths.profiles()} has no profile list; fix or move it first`)
   return f
 }
 

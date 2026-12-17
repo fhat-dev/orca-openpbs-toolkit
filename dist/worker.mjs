@@ -20152,7 +20152,7 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync11, readFileSync as readFileSync7, writeFileSync as writeFileSync5 } from "node:fs";
+import { chmodSync as chmodSync2, existsSync as existsSync11, readFileSync as readFileSync8, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname5, join as join8 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21391,7 +21391,7 @@ function expandHome(p) {
   return p.replace(/^~(?=$|[\\/])/, homedir2());
 }
 var sshG = (host) => new Promise((resolve) => {
-  execFile("ssh", ["-G", host], { timeout: 5e3, windowsHide: true }, (err, stdout) => {
+  execFile("ssh", ["-G", "--", host], { timeout: 5e3, windowsHide: true }, (err, stdout) => {
     if (err || !stdout) return resolve(null);
     const out = {};
     for (const line of stdout.split(/\r?\n/)) {
@@ -22112,10 +22112,99 @@ function parseServerRules(raw, server, me) {
 }
 
 // src/core/profiles.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+
+// src/core/profileio.ts
 var PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var EXPORT_KIND = "openpbs-toolkit-profiles";
+function pick(p) {
+  const out = {
+    name: p.name,
+    host: p.host,
+    port: p.port,
+    user: p.user,
+    auth: p.auth ?? "password",
+    pbsServers: p.pbsServers?.length ? [...p.pbsServers] : void 0,
+    pbsBin: p.pbsBin,
+    scratch: p.scratch,
+    folders: p.folders?.map((f) => ({ alias: f.alias, path: f.path })),
+    defaultFolder: p.defaultFolder,
+    restrictFolders: p.restrictFolders,
+    projects: p.projects?.map((x) => ({ code: x.code, label: x.label })),
+    defaultProject: p.defaultProject,
+    timezone: p.timezone,
+    enabled: p.enabled
+  };
+  return JSON.parse(JSON.stringify(out));
+}
+var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var optStr = (v) => typeof v === "string" ? v : void 0;
+function parseProfileExport(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("not a profile export: the text is not JSON");
+  }
+  if (!isObj(data) || !Array.isArray(data.profiles)) throw new Error('not a profile export: no "profiles" list');
+  if (data.kind !== void 0 && data.kind !== EXPORT_KIND) throw new Error(`not a profile export (kind "${String(data.kind)}")`);
+  if (data.version !== void 0 && data.version !== 1) throw new Error(`profile export version ${String(data.version)} is newer than this toolkit understands; update the plugin`);
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const [i, raw] of data.profiles.entries()) {
+    if (!isObj(raw)) throw new Error(`profile ${i + 1} is not an object`);
+    const name = optStr(raw.name);
+    if (!name || !PROFILE_NAME_RE.test(name)) throw new Error(`profile ${i + 1}: name ${JSON.stringify(raw.name ?? null)} is not valid (lowercase letters, digits and dashes)`);
+    if (seen.has(name)) throw new Error(`profile "${name}" is in the file twice`);
+    seen.add(name);
+    if (!optStr(raw.host) || !optStr(raw.user)) throw new Error(`profile "${name}" has no host or user`);
+    if (raw.auth !== void 0 && raw.auth !== "key" && raw.auth !== "password") throw new Error(`profile "${name}": auth must be key or password`);
+    if (raw.port !== void 0 && typeof raw.port !== "number") throw new Error(`profile "${name}": port must be a number`);
+    for (const k of ["pbsServers", "folders", "projects"]) if (raw[k] !== void 0 && !Array.isArray(raw[k])) throw new Error(`profile "${name}": ${k} must be a list`);
+    for (const k of ["restrictFolders", "enabled"]) if (raw[k] !== void 0 && typeof raw[k] !== "boolean") throw new Error(`profile "${name}": ${k} must be true or false`);
+    for (const k of ["pbsBin", "scratch", "defaultFolder", "defaultProject", "timezone"]) if (raw[k] !== void 0 && typeof raw[k] !== "string") throw new Error(`profile "${name}": ${k} must be text`);
+    if (raw.folders?.some((f) => !isObj(f) || typeof f.alias !== "string" || typeof f.path !== "string")) throw new Error(`profile "${name}": each folder needs an alias and a path`);
+    if (raw.projects?.some((x) => !isObj(x) || typeof x.code !== "string" || x.label !== void 0 && typeof x.label !== "string")) throw new Error(`profile "${name}": each project needs a code`);
+    if (raw.pbsServers?.some((x) => typeof x !== "string")) throw new Error(`profile "${name}": PBS servers must be names`);
+    out.push(pick(raw));
+  }
+  if (!out.length) throw new Error("the file holds no profiles");
+  return out;
+}
+function takenNames(incoming, existing) {
+  return incoming.filter((p) => existing.some((e) => e.name === p.name)).map((p) => p.name);
+}
+function takenMessage(names) {
+  return `nothing imported: ${names.length === 1 ? `a profile named "${names[0]}" already exists` : `profiles named ${names.map((n) => `"${n}"`).join(", ")} already exist`} here. Rename or remove ${names.length === 1 ? "it" : "them"} first, then import again.`;
+}
+function describeImport(results) {
+  return results.map((r) => {
+    const extra = [r.needsPassword ? "needs its password" : "", r.warning ?? ""].filter(Boolean).join("; ");
+    return `${r.name}: added${extra ? ` \u2014 ${extra}` : ""}`;
+  });
+}
+
+// src/core/profiles.ts
 function loadProfiles() {
   const f = readJson(paths.profiles(), { version: 1, profiles: [] });
   if (!Array.isArray(f.profiles)) f.profiles = [];
+  return f;
+}
+function loadProfilesStrict() {
+  let text;
+  try {
+    text = readFileSync3(paths.profiles(), "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return { version: 1, profiles: [] };
+    throw new Error(`cannot read ${paths.profiles()}: ${err.message}`);
+  }
+  let f;
+  try {
+    f = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${paths.profiles()} is not valid JSON (${err.message}); fix or move it first`);
+  }
+  if (!f || typeof f !== "object" || !Array.isArray(f.profiles)) throw new Error(`${paths.profiles()} has no profile list; fix or move it first`);
   return f;
 }
 function saveProfiles(f) {
@@ -22768,7 +22857,7 @@ function parseLogRead(stdout, offsetMode = false) {
 import { randomBytes as randomBytes2 } from "node:crypto";
 
 // src/worker/passwords.ts
-import { existsSync as existsSync4, readFileSync as readFileSync3, statSync } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4, statSync } from "node:fs";
 function passwordFileWarning(file = paths.passwords()) {
   return `Orca has no usable key store on this machine, so this password is kept unencrypted in ${file}, readable only by your account. Anyone with root (administrator) access to this machine can read it.`;
 }
@@ -22787,7 +22876,7 @@ function load() {
   if (cached?.key === key) return { version: 1, passwords: Object.assign(/* @__PURE__ */ Object.create(null), cached.file.passwords) };
   let f;
   try {
-    f = JSON.parse(readFileSync3(file, "utf8"));
+    f = JSON.parse(readFileSync4(file, "utf8"));
   } catch (err) {
     throw new PasswordFileUnreadable(`${file} cannot be read (${err.message}); fix or remove it. It is not overwritten, so no stored password is lost`);
   }
@@ -23144,7 +23233,7 @@ async function startBroker(handlers, log = () => {
 }
 
 // src/core/facts.ts
-import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync4, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync5, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join4 } from "node:path";
 
 // src/core/factlabels.ts
@@ -23340,7 +23429,7 @@ function unackedChanges(profile) {
 }
 function readNotes(profile) {
   try {
-    return readFileSync4(factsFiles(profile).notes, "utf8");
+    return readFileSync5(factsFiles(profile).notes, "utf8");
   } catch {
     return "";
   }
@@ -23709,7 +23798,7 @@ function renderAdvice(a) {
 
 // src/core/skill.ts
 import { createHash as createHash2 } from "node:crypto";
-import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { cpSync, existsSync as existsSync7, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync6, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { basename, dirname as dirname2, join as join5, relative, sep } from "node:path";
 var SKILL_NAME = "openpbs";
@@ -23736,11 +23825,11 @@ function files(dir) {
   walk(dir);
   return out.sort();
 }
-var sha = (file) => createHash2("sha256").update(readFileSync5(file)).digest("hex");
+var sha = (file) => createHash2("sha256").update(readFileSync6(file)).digest("hex");
 var hashes = (dir) => Object.fromEntries(files(dir).map((f) => [f, sha(join5(dir, f))]));
 function skillVersion(dir) {
   try {
-    return /^version:\s*(\S+)/m.exec(readFileSync5(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
+    return /^version:\s*(\S+)/m.exec(readFileSync6(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
   } catch {
     return null;
   }
@@ -23750,7 +23839,7 @@ function skillStatus(bundled, t) {
   if (!existsSync7(t.dir)) return { ...base, state: "not-installed", installed: null };
   let m = null;
   try {
-    m = JSON.parse(readFileSync5(join5(t.dir, MANIFEST), "utf8"));
+    m = JSON.parse(readFileSync6(join5(t.dir, MANIFEST), "utf8"));
   } catch {
     return { ...base, state: "foreign", installed: skillVersion(t.dir) };
   }
@@ -24016,6 +24105,50 @@ var Toolkit = class {
     this.schedule(p.name, 500);
     this.host.changed(p.name);
     return p;
+  }
+  /**
+   * Add the profiles from an export, all or none: every one is checked first, and a name already
+   * used here (or being renamed) refuses the whole import. Only new profiles are ever written, so
+   * nothing here is changed or replaced. The file has no passwords, key files or jump hosts.
+   */
+  async importProfiles(incoming) {
+    let list;
+    try {
+      list = parseProfileExport(JSON.stringify({ profiles: incoming }));
+    } catch (err) {
+      throw new RpcError("invalid", err.message);
+    }
+    const problems = [];
+    for (const one of list) {
+      try {
+        buildProfile(one);
+      } catch (err) {
+        problems.push(`${one.name}: ${err.message}`);
+      }
+    }
+    if (problems.length) throw new RpcError("invalid", `nothing imported: ${problems.join("; ")}`);
+    let f;
+    try {
+      f = loadProfilesStrict();
+    } catch (err) {
+      throw new RpcError("invalid", `nothing imported: ${err.message}`);
+    }
+    const taken = takenNames(list, f.profiles);
+    for (const one of list) if (!taken.includes(one.name) && (this.renamingFrom.has(one.name) || this.renamingTo.has(one.name))) taken.push(one.name);
+    if (taken.length) throw new RpcError("exists", takenMessage(taken));
+    const saved = list.map((one) => buildProfile(one));
+    f.profiles.push(...saved);
+    f.defaultProfile ??= saved[0].name;
+    saveProfiles(f);
+    for (const p of saved) this.schedule(p.name, 500);
+    this.host.changed(null);
+    const out = [];
+    for (const p of saved) {
+      const needsPassword = p.auth !== "key" && !await this.passwordFor(p);
+      out.push({ name: p.name, ...needsPassword ? { needsPassword } : {}, ...p.auth === "key" ? { warning: "logs in with the SSH agent or your default keys here; set a key file or jump hosts in the panel if it needs them" } : {} });
+    }
+    this.host.log(`import: ${describeImport(out).join("; ")}`);
+    return out;
   }
   /**
    * Give a profile a new name and carry everything keyed by the name with it: the stored
@@ -24946,6 +25079,7 @@ var Toolkit = class {
         };
       },
       "profile.save": async (b) => this.saveProfile(b.profile, b.password),
+      "profile.import": async (b) => ({ results: await this.importProfiles(b.profiles) }),
       "profile.remove": async (b) => this.deleteProfile(String(b.name)),
       "profile.rename": async (b) => this.renameProfile(String(b.from), String(b.to)),
       "profile.default": async (b) => this.setDefaultProfile(String(b.name)),
@@ -25058,7 +25192,7 @@ function notificationTitle(e) {
 
 // src/worker/dashboard.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync9, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync6, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync9, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync7, rmSync as rmSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { dirname as dirname4, isAbsolute, join as join6 } from "node:path";
 
 // src/core/projectfile.ts
@@ -25104,7 +25238,7 @@ async function excludeFromGit(root) {
   const file = isAbsolute(reported) ? reported : join6(root, reported);
   let current = "";
   try {
-    current = readFileSync6(file, "utf8");
+    current = readFileSync7(file, "utf8");
   } catch {
   }
   const next = withExcludeLine(current);
@@ -25299,7 +25433,7 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text, mode2) => {
-      if (existsSync11(file) && readFileSync7(file, "utf8") === text) return;
+      if (existsSync11(file) && readFileSync8(file, "utf8") === text) return;
       writeFileSync5(file, text);
       try {
         chmodSync2(file, mode2);
@@ -25471,6 +25605,10 @@ async function activate(orca) {
     return tk.panelState();
   });
   orca.panels.handle("profile.test", async ({ name }) => tk.test(name));
+  orca.panels.handle("profile.import", async ({ profiles }) => {
+    const results = await tk.importProfiles(profiles);
+    return { ...await tk.panelState(), results };
+  });
   orca.panels.handle("refresh", async ({ name }) => {
     await tk.refresh(name, { cluster: true });
     return tk.panelState();

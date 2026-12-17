@@ -2,7 +2,7 @@
 import { createRequire as __cr } from 'node:module'; import { fileURLToPath as __fu } from 'node:url'; import { dirname as __dn } from 'node:path'; const require = __cr(import.meta.url); const __filename = __fu(import.meta.url); const __dirname = __dn(__filename);
 
 // src/cli/opbs.ts
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { basename as basename2, dirname as dirname3 } from "node:path";
 
 // src/core/broker.ts
@@ -103,6 +103,85 @@ function call(method, body = {}, timeoutMs = 18e4) {
       else reject(err);
     });
     req.end(payload);
+  });
+}
+
+// src/core/profileio.ts
+var PROFILE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var EXPORT_KIND = "openpbs-toolkit-profiles";
+function pick(p) {
+  const out = {
+    name: p.name,
+    host: p.host,
+    port: p.port,
+    user: p.user,
+    auth: p.auth ?? "password",
+    pbsServers: p.pbsServers?.length ? [...p.pbsServers] : void 0,
+    pbsBin: p.pbsBin,
+    scratch: p.scratch,
+    folders: p.folders?.map((f) => ({ alias: f.alias, path: f.path })),
+    defaultFolder: p.defaultFolder,
+    restrictFolders: p.restrictFolders,
+    projects: p.projects?.map((x) => ({ code: x.code, label: x.label })),
+    defaultProject: p.defaultProject,
+    timezone: p.timezone,
+    enabled: p.enabled
+  };
+  return JSON.parse(JSON.stringify(out));
+}
+function exportProfiles(profiles, names, now = /* @__PURE__ */ new Date()) {
+  let chosen = profiles;
+  if (names?.length) {
+    const missing = names.filter((n) => !profiles.some((p) => p.name === n));
+    if (missing.length) throw new Error(`no profile named ${missing.map((n) => `"${n}"`).join(", ")} (have: ${profiles.map((p) => p.name).join(", ") || "none"})`);
+    chosen = [...new Set(names)].map((n) => profiles.find((p) => p.name === n));
+  }
+  return { kind: EXPORT_KIND, version: 1, exportedAt: now.toISOString(), profiles: chosen.map((p) => pick(p)) };
+}
+var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var optStr = (v) => typeof v === "string" ? v : void 0;
+function parseProfileExport(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("not a profile export: the text is not JSON");
+  }
+  if (!isObj(data) || !Array.isArray(data.profiles)) throw new Error('not a profile export: no "profiles" list');
+  if (data.kind !== void 0 && data.kind !== EXPORT_KIND) throw new Error(`not a profile export (kind "${String(data.kind)}")`);
+  if (data.version !== void 0 && data.version !== 1) throw new Error(`profile export version ${String(data.version)} is newer than this toolkit understands; update the plugin`);
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const [i, raw] of data.profiles.entries()) {
+    if (!isObj(raw)) throw new Error(`profile ${i + 1} is not an object`);
+    const name = optStr(raw.name);
+    if (!name || !PROFILE_NAME_RE.test(name)) throw new Error(`profile ${i + 1}: name ${JSON.stringify(raw.name ?? null)} is not valid (lowercase letters, digits and dashes)`);
+    if (seen.has(name)) throw new Error(`profile "${name}" is in the file twice`);
+    seen.add(name);
+    if (!optStr(raw.host) || !optStr(raw.user)) throw new Error(`profile "${name}" has no host or user`);
+    if (raw.auth !== void 0 && raw.auth !== "key" && raw.auth !== "password") throw new Error(`profile "${name}": auth must be key or password`);
+    if (raw.port !== void 0 && typeof raw.port !== "number") throw new Error(`profile "${name}": port must be a number`);
+    for (const k of ["pbsServers", "folders", "projects"]) if (raw[k] !== void 0 && !Array.isArray(raw[k])) throw new Error(`profile "${name}": ${k} must be a list`);
+    for (const k of ["restrictFolders", "enabled"]) if (raw[k] !== void 0 && typeof raw[k] !== "boolean") throw new Error(`profile "${name}": ${k} must be true or false`);
+    for (const k of ["pbsBin", "scratch", "defaultFolder", "defaultProject", "timezone"]) if (raw[k] !== void 0 && typeof raw[k] !== "string") throw new Error(`profile "${name}": ${k} must be text`);
+    if (raw.folders?.some((f) => !isObj(f) || typeof f.alias !== "string" || typeof f.path !== "string")) throw new Error(`profile "${name}": each folder needs an alias and a path`);
+    if (raw.projects?.some((x) => !isObj(x) || typeof x.code !== "string" || x.label !== void 0 && typeof x.label !== "string")) throw new Error(`profile "${name}": each project needs a code`);
+    if (raw.pbsServers?.some((x) => typeof x !== "string")) throw new Error(`profile "${name}": PBS servers must be names`);
+    out.push(pick(raw));
+  }
+  if (!out.length) throw new Error("the file holds no profiles");
+  return out;
+}
+function takenNames(incoming, existing) {
+  return incoming.filter((p) => existing.some((e) => e.name === p.name)).map((p) => p.name);
+}
+function takenMessage(names) {
+  return `nothing imported: ${names.length === 1 ? `a profile named "${names[0]}" already exists` : `profiles named ${names.map((n) => `"${n}"`).join(", ")} already exist`} here. Rename or remove ${names.length === 1 ? "it" : "them"} first, then import again.`;
+}
+function describeImport(results) {
+  return results.map((r) => {
+    const extra = [r.needsPassword ? "needs its password" : "", r.warning ?? ""].filter(Boolean).join("; ");
+    return `${r.name}: added${extra ? ` \u2014 ${extra}` : ""}`;
   });
 }
 
@@ -624,6 +703,8 @@ async function cmdProfile(a) {
 `);
     return;
   }
+  if (sub === "export") return cmdProfileExport(a);
+  if (sub === "import") return cmdProfileImport(a);
   const name = a._[2] ?? str(a, "name", "profile");
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`);
   if (sub === "set-password") {
@@ -657,6 +738,47 @@ async function cmdProfile(a) {
     process.stdout.write(`forgot the pinned host key for ${name}; the next connection pins the new one
 `);
   } else throw new UsageError(`unknown: opbs profile ${sub}`);
+}
+async function cmdProfileExport(a) {
+  let out;
+  try {
+    out = exportProfiles(loadProfiles().profiles, a._.slice(2));
+  } catch (err) {
+    throw new UsageError(err.message);
+  }
+  if (!out.profiles.length) throw new UsageError("no profiles to export");
+  const text = JSON.stringify(out, null, 2) + "\n";
+  const file = str(a, "output", "o");
+  if (!file || file === "-") return void process.stdout.write(text);
+  try {
+    writeFileSync3(file, text, { flag: bool(a, "force") ? "w" : "wx" });
+  } catch (err) {
+    if (err.code === "EEXIST") throw new UsageError(`${file} already exists; pass --force to overwrite it`);
+    throw err;
+  }
+  process.stdout.write(`exported ${out.profiles.length} profile(s) to ${file}: ${out.profiles.map((p) => p.name).join(", ")}
+`);
+  process.stdout.write("not included (they belong to this computer): passwords, key files, jump hosts\n");
+}
+async function cmdProfileImport(a) {
+  const file = a._[2];
+  const extra = Object.keys(a.flags).filter((k) => k !== "json");
+  if (!file || a._.length > 3 || extra.length || a.rest.length) throw new UsageError(`opbs profile import <file|->  (one file${extra.length ? `; unknown option --${extra[0]}` : ""})`);
+  let incoming;
+  try {
+    incoming = parseProfileExport(readFileSync3(file === "-" ? 0 : file, "utf8"));
+  } catch (err) {
+    throw new UsageError(`${file === "-" ? "stdin" : file}: ${err.message}`);
+  }
+  const taken = takenNames(incoming, loadProfiles().profiles);
+  if (taken.length) die(takenMessage(taken), 1);
+  const r = await call("profile.import", { profiles: incoming });
+  print(r.results, bool(a, "json"), () => {
+    const lines = describeImport(r.results);
+    const pw = r.results.filter((x) => x.needsPassword).map((x) => x.name);
+    if (pw.length) lines.push(`passwords are not in the file; set them: ${pw.map((n) => `opbs profile set-password ${n}`).join(" ; ")}`);
+    return lines.join("\n");
+  });
 }
 async function cmdStatus(a) {
   const p = resolveProfile(a);
@@ -1139,6 +1261,8 @@ var HELP = `opbs ${VERSION} \u2014 PBS Pro / OpenPBS clusters from Orca (needs t
 
   opbs doctor                          check plugin, profiles, connections
   opbs profile list|add|set-password|test|rename|default|remove|forget-host-key
+  opbs profile export [NAME...] [-o FILE]   profiles as one JSON file (no passwords, key files or jump hosts)
+  opbs profile import <FILE|->          add the profiles from an export (all or none: a name already used here is an error)
   opbs status [--refresh] [--all]      my jobs (live + PBS history)
   opbs job <id>                        one job: state, resources, outcome, next step
   opbs queues [--refresh]              queue limits, per-user caps, backlog, free GPUs

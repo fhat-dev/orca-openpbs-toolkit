@@ -1,10 +1,11 @@
 // `opbs`: the command agents (and people) run. Talks to the Orca worker over the local
 // broker for anything that touches the cluster; reads snapshots and events straight from
 // ~/.openpbs-toolkit for the rest. Bundled to dist/opbs.mjs; shim in ~/.openpbs-toolkit/bin.
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { BrokerUnavailable, RpcError, call } from '../core/broker.ts'
 import { getProfile, loadProfiles } from '../core/profiles.ts'
+import { describeImport, exportProfiles, parseProfileExport, takenMessage, takenNames, type ExportedProfile, type ImportResult } from '../core/profileio.ts'
 import { formatJumps, parseJumpList } from '../core/route.ts'
 import { findJob, loadWatches, readEvents, sameJob, summarizeSubjobs } from '../core/events.ts'
 import { readLatest } from '../core/store.ts'
@@ -290,6 +291,8 @@ async function cmdProfile(a: Args): Promise<void> {
     process.stdout.write(t.ok ? `connection ok: ${t.message}\n` : `connection failed: ${t.message}\n`)
     return
   }
+  if (sub === 'export') return cmdProfileExport(a)
+  if (sub === 'import') return cmdProfileImport(a)
   const name = a._[2] ?? str(a, 'name', 'profile')
   if (!name) throw new UsageError(`opbs profile ${sub} <name>`)
   if (sub === 'set-password') {
@@ -316,6 +319,51 @@ async function cmdProfile(a: Args): Promise<void> {
     await call('profile.forgetHostKey', { name })
     process.stdout.write(`forgot the pinned host key for ${name}; the next connection pins the new one\n`)
   } else throw new UsageError(`unknown: opbs profile ${sub}`)
+}
+
+/** All profiles (or the named ones) as one JSON file; nothing machine-specific. Works without Orca running. */
+async function cmdProfileExport(a: Args): Promise<void> {
+  let out
+  try {
+    out = exportProfiles(loadProfiles().profiles, a._.slice(2))
+  } catch (err) {
+    throw new UsageError((err as Error).message)
+  }
+  if (!out.profiles.length) throw new UsageError('no profiles to export')
+  const text = JSON.stringify(out, null, 2) + '\n'
+  const file = str(a, 'output', 'o')
+  if (!file || file === '-') return void process.stdout.write(text)
+  try {
+    writeFileSync(file, text, { flag: bool(a, 'force') ? 'w' : 'wx' })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new UsageError(`${file} already exists; pass --force to overwrite it`)
+    throw err
+  }
+  process.stdout.write(`exported ${out.profiles.length} profile(s) to ${file}: ${out.profiles.map((p) => p.name).join(', ')}\n`)
+  process.stdout.write('not included (they belong to this computer): passwords, key files, jump hosts\n')
+}
+
+/** Add every profile in an export, all or none; a name already used here refuses the import. */
+async function cmdProfileImport(a: Args): Promise<void> {
+  const file = a._[2]
+  const extra = Object.keys(a.flags).filter((k) => k !== 'json')
+  if (!file || a._.length > 3 || extra.length || a.rest.length) throw new UsageError(`opbs profile import <file|->  (one file${extra.length ? `; unknown option --${extra[0]}` : ''})`)
+  let incoming: ExportedProfile[]
+  try {
+    incoming = parseProfileExport(readFileSync(file === '-' ? 0 : file, 'utf8'))
+  } catch (err) {
+    throw new UsageError(`${file === '-' ? 'stdin' : file}: ${(err as Error).message}`)
+  }
+  // Said here already when it can be; the worker checks again.
+  const taken = takenNames(incoming, loadProfiles().profiles)
+  if (taken.length) die(takenMessage(taken), 1)
+  const r = await call<{ results: ImportResult[] }>('profile.import', { profiles: incoming })
+  print(r.results, bool(a, 'json'), () => {
+    const lines = describeImport(r.results)
+    const pw = r.results.filter((x) => x.needsPassword).map((x) => x.name)
+    if (pw.length) lines.push(`passwords are not in the file; set them: ${pw.map((n) => `opbs profile set-password ${n}`).join(' ; ')}`)
+    return lines.join('\n')
+  })
 }
 
 async function cmdStatus(a: Args): Promise<void> {
@@ -838,6 +886,8 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
 
   opbs doctor                          check plugin, profiles, connections
   opbs profile list|add|set-password|test|rename|default|remove|forget-host-key
+  opbs profile export [NAME...] [-o FILE]   profiles as one JSON file (no passwords, key files or jump hosts)
+  opbs profile import <FILE|->          add the profiles from an export (all or none: a name already used here is an error)
   opbs status [--refresh] [--all]      my jobs (live + PBS history)
   opbs job <id>                        one job: state, resources, outcome, next step
   opbs queues [--refresh]              queue limits, per-user caps, backlog, free GPUs

@@ -37,7 +37,7 @@ export function expandHome(p: string): string {
 /** `ssh -G host` -> { key: [values] }, lowercased keys; null when ssh is not available. */
 export const sshG: SshConfigLookup = (host) =>
   new Promise((resolve) => {
-    execFile('ssh', ['-G', host], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+    execFile('ssh', ['-G', '--', host], { timeout: 5000, windowsHide: true }, (err, stdout) => {
       if (err || !stdout) return resolve(null)
       const out: Record<string, string[]> = {}
       for (const line of stdout.split(/\r?\n/)) {

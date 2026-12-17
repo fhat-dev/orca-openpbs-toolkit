@@ -198,6 +198,21 @@ updates; a copy you edit, or another skill of that name, is never overwritten.
 
 </details>
 
+<details>
+<summary><b>Moving profiles to another computer</b></summary>
+
+**Profiles → Export all** in the panel (or `opbs profile export [NAME...] -o FILE`) writes the
+profiles to one JSON file: host, port, user, login method, work folders, projects, time zone and
+PBS settings. What belongs to one computer stays there: passwords, key files, jump hosts and the
+`~/.ssh/config` switch, and anything discovered about the cluster. On the other computer,
+**Profiles → Import…** (paste the file) or `opbs profile import FILE` adds every profile in it,
+all or none: if a name is already used there, nothing is imported and the error names it (rename
+or remove that profile, or edit the name in the file, then import again). Afterwards, password
+profiles ask for their password, and key profiles log in with the SSH agent or the default keys
+until a key file or jump hosts are set in the panel.
+
+</details>
+
 ## Develop
 
 ```sh

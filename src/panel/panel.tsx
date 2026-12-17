@@ -11,6 +11,7 @@ import {
   Collapsible,
   EmptyState,
   Field,
+  files,
   Heading,
   IconButton,
   Input,
@@ -27,12 +28,14 @@ import {
   Switch,
   Table,
   Text,
+  Textarea,
   type PanelContext
 } from 'orca'
 import type { PanelState } from './protocol.ts'
 import type { FolderUsage, Job, Profile, Snapshot, WorkFolder } from '../core/types.ts'
 import { describeExit, formatWalltime } from '../core/pbs/units.ts'
 import { fmtKb, fmtTime, limitLabel, perUser, range } from '../core/factlabels.ts'
+import { describeImport, exportFileName, exportProfiles, parseProfileExport, takenMessage, takenNames } from '../core/profileio.ts'
 
 type LogView = { jobId: string; source: string; path: string | null; text: string; state: string | null }
 
@@ -68,6 +71,10 @@ const fSshConfig = atom(true)
 const editing = atom<string | null>(null)
 /** The jump fields as loaded, so an edit that leaves them alone keeps per-hop settings. */
 const loadedJump = atom({ text: '', key: '' })
+
+// Import: closed, or open with the pasted file.
+const importOpen = atom(false)
+const importText = atom('')
 
 const FINISHED = new Set(['F', 'X'])
 
@@ -920,15 +927,79 @@ function SkillCard({ s }: { s: PanelState }) {
   )
 }
 
+/** Every profile to a JSON file through Orca's save dialog (called straight from the press). */
+function exportAll(s: PanelState): void {
+  const out = exportProfiles(s.profiles)
+  const data = JSON.stringify(out, null, 2) + '\n'
+  void act('Exporting…', () => files.saveAs({ suggestedName: exportFileName(), mimeType: 'application/json', data }), (r) =>
+    r.status === 'saved' ? `Exported ${out.profiles.length} profile${out.profiles.length === 1 ? '' : 's'}. Passwords, key files and jump hosts are not in the file: they belong to this computer.` : undefined
+  )
+}
+
+function openImport(): void {
+  set(importText, '')
+  set(error, null)
+  set(notice, null)
+  set(importOpen, true)
+}
+
+function closeImport(): void {
+  set(importOpen, false)
+  set(importText, '')
+}
+
+/** All or none: a name already used here is an error, and nothing is imported. */
+function runImport(s: PanelState): void {
+  if (read(busy)) return // one request at a time
+  let profiles
+  try {
+    profiles = parseProfileExport(read(importText))
+  } catch (err) {
+    return void set(error, (err as Error).message)
+  }
+  const taken = takenNames(profiles, s.profiles)
+  if (taken.length) return void set(error, takenMessage(taken))
+  void act('Importing…', () => plugin.request('profile.import', { profiles }), (r) => {
+    closeImport()
+    const pw = r.results.filter((x) => x.needsPassword).map((x) => x.name)
+    return [...describeImport(r.results), pw.length ? `Add the password for ${pw.join(', ')} (Edit) before ${pw.length === 1 ? 'it' : 'they'} can connect.` : ''].filter(Boolean).join(' · ')
+  })
+}
+
+function ImportView({ s }: { s: PanelState }) {
+  const pending = !!read(busy)
+  return (
+    <Stack gap="md">
+      <Heading level={3}>Import profiles</Heading>
+      <Text muted>Paste the contents of an exported file (Export all on another computer, or opbs profile export). Every profile in it is added; if a name is already used here, nothing is imported. Passwords, key files and jump hosts are not in the file: add them here afterwards where needed.</Text>
+      <Textarea label="Exported profiles" rows={12} disabled={pending} value={read(importText)} placeholder={'{ "kind": "openpbs-toolkit-profiles", "profiles": [ … ] }'} onChange={(v) => set(importText, v)} />
+      <Row>
+        <Button tone="accent" icon="upload" disabled={pending || !read(importText).trim()} onPress={() => runImport(s)}>
+          Import
+        </Button>
+        <Button variant="ghost" disabled={pending} onPress={closeImport}>
+          Cancel
+        </Button>
+      </Row>
+    </Stack>
+  )
+}
+
 function ProfilesTab({ s }: { s: PanelState }) {
   if (read(formOpen)) return <ProfileForm s={s} />
+  if (read(importOpen)) return <ImportView s={s} />
   if (!s.profiles.length) {
     return (
       <Stack gap="md" align="center">
         <EmptyState title="No cluster profiles yet" description="A profile is one login on one PBS cluster: host, username, and an SSH key or password." icon="settings" />
-        <Button tone="accent" icon="add" onPress={() => openForm()}>
-          Add profile
-        </Button>
+        <Row>
+          <Button tone="accent" icon="add" onPress={() => openForm()}>
+            Add profile
+          </Button>
+          <Button icon="upload" onPress={openImport}>
+            Import…
+          </Button>
+        </Row>
       </Stack>
     )
   }
@@ -937,9 +1008,15 @@ function ProfilesTab({ s }: { s: PanelState }) {
       {s.profiles.map((p) => (
         <ProfileCard p={p} s={s} />
       ))}
-      <Row>
+      <Row wrap>
         <Button icon="add" onPress={() => openForm()}>
           Add profile
+        </Button>
+        <Button icon="download" variant="outline" onPress={() => exportAll(s)}>
+          Export all
+        </Button>
+        <Button icon="upload" variant="outline" onPress={openImport}>
+          Import…
         </Button>
       </Row>
       <SkillCard s={s} />

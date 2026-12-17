@@ -13,6 +13,7 @@ running, no profile, password locked) · **1** the operation failed (message on 
 | --- | --- |
 | `opbs doctor` | Plugin, each profile's connection, last snapshot, and how job events reach this agent (chat message, or `opbs wait`). Start here. |
 | `opbs profile list [--json]` | Profiles: host, user, login method, status. (Add/change profiles in the Orca panel; only on the user's request.) |
+| `opbs profile export [NAME...] [-o FILE]` / `opbs profile import FILE` | Copy profiles between computers (no passwords, key files or jump hosts in the file; import adds all or none and refuses a name already used). Only on the user's request. |
 | `opbs refresh [--cluster] [--account]` | Collect now instead of waiting for the next poll. `--cluster` includes queues/nodes (and facts), `--account` allocation and quota. |
 
 ## Rules and sizing
