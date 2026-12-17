@@ -18,12 +18,28 @@ export interface DashboardHost {
   listWorkspaces(): Promise<WorkspaceRow[]>
   /** For tests: how long the two reads above may take (default 5 s). */
   readTimeoutMs?: number
+  /** Orca's `project.list` (every host): names the project of a focus `workspace.list` lacks. */
+  listProjects?(): Promise<ProjectRow[]>
   /** Orca's `editor.open`: `path` is relative to the workspace root. */
   openEditor(workspaceId: string, path: string): Promise<void>
   log?(message: string): void
 }
 
 export type DashboardProject = { projectId: string | null; project: string; workspaceId: string; workspace: string }
+export type ProjectRow = { id: string; name: string; hostId: string | null }
+
+/**
+ * The focused workspace when Orca's workspace list does not have it (seen with a workspace on a
+ * paired Orca server): Orca names it `<project id>::<path>`, so its project is the one of that id
+ * in Orca's project list. Null when the id names no project Orca lists.
+ */
+export function unlistedProject(ctx: FocusContext, projects: readonly ProjectRow[]): DashboardProject | null {
+  const id = ctx?.workspaceId
+  const cut = id ? id.indexOf('::') : -1
+  if (!id || cut <= 0) return null
+  const p = projects.find((x) => x.id === id.slice(0, cut))
+  return p ? { projectId: p.id, project: p.name, workspaceId: id, workspace: ctx.displayName || p.name } : null
+}
 
 export type DashboardOpened = {
   path: string
@@ -54,7 +70,11 @@ export function focusedWorkspace<W extends WorkspaceRow>(ctx: FocusContext, rows
   const byId = workspaceById(ctx.workspaceId, rows, isLocalWorkspace)
   if (byId) return byId
   if (!ctx.displayName) return undefined
-  const byName = rows.filter((r) => r.name === ctx.displayName && (r.branch ?? '') === (ctx.branch ?? ''))
+  // A `<project id>::<path>` focus is only ever a row of that project: a same-named workspace of
+  // another project (say a laptop checkout named like a server's worktree) is never it.
+  const cut = ctx.workspaceId ? ctx.workspaceId.indexOf('::') : -1
+  const ofProject = cut > 0 ? ctx.workspaceId!.slice(0, cut) : null
+  const byName = rows.filter((r) => r.name === ctx.displayName && (r.branch ?? '') === (ctx.branch ?? '') && (ofProject === null || r.projectId === ofProject))
   return byName.length === 1 ? byName[0] : undefined
 }
 
@@ -158,15 +178,22 @@ export function openDashboard(host: DashboardHost): Promise<DashboardOpened> {
   const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS
   const seen = Promise.all([bounded(host.readContext(), 'which workspace is focused', ms), bounded(host.listWorkspaces(), 'the workspace list', ms)])
   seen.catch(() => {})
-  const run = opening.then(() => seen).then(([ctx, rows]) => openNow(host, ctx, rows))
+  // The project list only when the focus is missing from the workspace list (bounded; none on error).
+  const withProjects = seen.then(async ([ctx, rows]) => {
+    const need = host.listProjects && !focusedWorkspace(ctx, rows) && (ctx?.workspaceId ?? '').indexOf('::') > 0
+    const list = need ? await bounded(host.listProjects!(), 'the project list', ms).catch(() => [] as ProjectRow[]) : []
+    return [ctx, rows, list] as const
+  })
+  withProjects.catch(() => {})
+  const run = opening.then(() => withProjects).then(([ctx, rows, list]) => openNow(host, ctx, rows, list))
   opening = run.catch(() => {})
   // A failed read is told at once, not when the opens ahead finish (in the queue it is a no-op).
-  return seen.then(() => run)
+  return withProjects.then(() => run)
 }
 
-async function openNow(host: DashboardHost, ctx: Awaited<ReturnType<DashboardHost['readContext']>>, rows: WorkspaceRow[]): Promise<DashboardOpened> {
+async function openNow(host: DashboardHost, ctx: Awaited<ReturnType<DashboardHost['readContext']>>, rows: WorkspaceRow[], projects: readonly ProjectRow[]): Promise<DashboardOpened> {
   const w = focusedWorkspace(ctx, rows)
-  const project = w ? projectOf(w) : null
+  const project = w ? projectOf(w) : unlistedProject(ctx, projects)
   if (w && isLocalWorkspace(w) && isAbsolute(w.path)) {
     if (!existsSync(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`)
     // Empty: the dashboard starts on its own workspace's project (or what was picked there).
@@ -180,10 +207,20 @@ async function openNow(host: DashboardHost, ctx: Awaited<ReturnType<DashboardHos
       host.log?.(`dashboard: ${w.name} is on another host and has no placeholder there (${(err as Error).message}); opening it in a workspace on this computer`)
     }
   } else if (ctx?.workspaceId || ctx?.displayName) {
-    // To learn how Orca names a remote focus (kept in this computer's own plugin log).
+    // To learn how Orca names a focus its list lacks (kept in this computer's own plugin log).
     const hosts = [...new Set(rows.map((r) => r.hostId ?? 'none'))].join(', ')
     const named = rows.filter((r) => r.name === ctx.displayName).length
-    host.log?.(`dashboard: Orca's focused workspace ${JSON.stringify({ workspaceId: ctx.workspaceId ?? null, displayName: ctx.displayName ?? null, branch: ctx.branch ?? null })} matches none of the ${rows.length} it lists (hosts: ${hosts}; ${named} named like it); opening in a workspace on this computer`)
+    host.log?.(`dashboard: Orca's focused workspace ${JSON.stringify({ workspaceId: ctx.workspaceId ?? null, displayName: ctx.displayName ?? null, branch: ctx.branch ?? null })} matches none of the ${rows.length} it lists (hosts: ${hosts}; ${named} named like it; project ${project ? 'found' : 'not found'} in Orca's project list)`)
+    // Orca named it, so Orca may open its file by that id even though its list lacks it (the
+    // placeholder exists there when that host's toolkit made it).
+    if (ctx.workspaceId) {
+      try {
+        await host.openEditor(ctx.workspaceId, DASHBOARD_FILE)
+        return { path: DASHBOARD_FILE, created: false, workspace: ctx.displayName || ctx.workspaceId, project }
+      } catch (err) {
+        host.log?.(`dashboard: could not open it there by that id (${(err as Error).message}); opening in a workspace on this computer`)
+      }
+    }
   }
   const local = rows
     .filter((r) => isLocalWorkspace(r) && isAbsolute(r.path) && existsSync(r.path))
@@ -282,7 +319,7 @@ async function openInNow(host: DashboardHost, w: WorkspaceRow, rel: string, cont
  * dashboard runs in this computer's window, and its focus is the person's). Null when Orca names
  * no workspace this computer can find.
  */
-export function dashboardProject(ctx: FocusContext, rows: readonly OriginRow[]): DashboardProject | null {
+export function dashboardProject(ctx: FocusContext, rows: readonly OriginRow[], projects: readonly ProjectRow[] = []): DashboardProject | null {
   const w = focusedWorkspace(ctx, rows)
-  return w ? projectOf(w) : null
+  return w ? projectOf(w) : unlistedProject(ctx, projects)
 }

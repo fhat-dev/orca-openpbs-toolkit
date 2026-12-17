@@ -209,6 +209,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     openDashboardIn({
       readContext: () => host.call('workspace.readContext', {}),
       listWorkspaces: async () => (await host.call('workspace.list', { includeStatus: true })).workspaces,
+      listProjects: async () => (await host.call('project.list', {})).projects,
       openEditor: async (workspaceId, path) => void (await host.call('editor.open', { workspaceId, path })),
       log: (m) => orca.log(m)
     })
@@ -278,7 +279,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('snapshot.get', async ({ profile, orcaProject, currentProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024, currentProject ? [currentProject] : []))
   orca.panels.handle('dashboard.open', async () => openDashboard())
   // The Orca project of the focused workspace: the dashboard's tab lives there, so it filters to it by default.
-  orca.panels.handle('orca.current', async () => dashboardProject(await host.call('workspace.readContext', {}), (await host.call('workspace.list', {})).workspaces))
+  orca.panels.handle('orca.current', async () => {
+    const ctx = await host.call('workspace.readContext', {})
+    const rows = (await host.call('workspace.list', {})).workspaces
+    // The project list only when the focus is not in the workspace list (see unlistedProject).
+    const found = dashboardProject(ctx, rows)
+    if (found || (ctx?.workspaceId ?? '').indexOf('::') <= 0) return found
+    const projects = await Promise.race([
+      host.call('project.list', {}).then((r) => r.projects, () => []),
+      new Promise<[]>((r) => setTimeout(() => r([]), 5_000))
+    ])
+    return dashboardProject(ctx, rows, projects)
+  })
   orca.panels.handle('watch.remove', async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch!({ profile, jobId })
     return tk.panelState()

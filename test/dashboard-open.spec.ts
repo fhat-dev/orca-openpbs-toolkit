@@ -105,7 +105,7 @@ test('a focused workspace on another host: opened there if Orca can, else in the
   host.readContext = async () => ({ displayName: 'main', branch: 'main' })
   r = await openDashboard(host)
   assert.equal(r.project, null)
-  assert.match(logs.join('\n'), /"displayName":"main".*matches none of the 3 it lists \(hosts: runtime:vega, local; 0 named like it\)/)
+  assert.match(logs.join('\n'), /"displayName":"main".*matches none of the 3 it lists \(hosts: runtime:vega, local; 0 named like it; project not found/)
   assert.match(r.note ?? '', /showing All projects: Orca did not say which workspace is focused/)
   assert.deepEqual(JSON.parse(readFileSync(r.path, 'utf8')), { startProject: { key: '*', name: 'All projects' } })
   assert.notEqual(r.path, vegaFile, 'another file than the Vega project\'s')
@@ -315,4 +315,61 @@ test('an open and the background file take turns in one folder even when it is n
   await assert.rejects(pending, /editor refused/)
   assert.ok(await ensured, 'made after the failed open cleaned up')
   assert.ok(existsSync(join(real, '.openpbs', 'dashboard.opbs')), 'and it is still there')
+})
+
+test('a focus Orca names but does not list (a paired server\'s worktree): opened by that id, on its project from the project list', async () => {
+  const local = mkdtempSync(join(tmpdir(), 'opbs-dash-unlisted-'))
+  const opened: [string, string][] = []
+  let works = true
+  const logs: string[] = []
+  const host: DashboardHost = {
+    readContext: async () => ({ workspaceId: 'f15f::/home/me/ab', displayName: 'develop', branch: 'develop' }),
+    listWorkspaces: async () => [{ id: 'L', name: 'l', path: local, hostId: 'local' }],
+    listProjects: async () => [{ id: 'f15f', name: 'ab-initio', hostId: 'runtime:vega' }],
+    openEditor: async (id, p) => {
+      if (id !== 'L' && !works) throw new Error('not found')
+      opened.push([id, p])
+    },
+    log: (m) => logs.push(m)
+  }
+  let r = await openDashboard(host)
+  assert.deepEqual(opened, [['f15f::/home/me/ab', '.openpbs/dashboard.opbs']])
+  assert.equal(r.project?.project, 'ab-initio')
+  assert.equal(r.note, undefined)
+  works = false
+  opened.length = 0
+  r = await openDashboard(host)
+  assert.equal(opened.at(-1)![0], 'L')
+  assert.match(r.note ?? '', /showing ab-initio/)
+  assert.match(logs.join('\n'), /could not open it there by that id/)
+  // The dashboard's own start: the same project.
+  assert.equal(dashboardProject({ workspaceId: 'f15f::/home/me/ab', displayName: 'develop', branch: 'develop' }, [], [{ id: 'f15f', name: 'ab-initio', hostId: 'runtime:vega' }])?.project, 'ab-initio')
+  assert.equal(dashboardProject({ workspaceId: 'zzz::/x', displayName: 'x', branch: 'x' }, [], [{ id: 'f15f', name: 'ab-initio', hostId: 'runtime:vega' }]), null)
+})
+
+test('a same-named workspace of another project never stands in for an unlisted focus', async () => {
+  const local = mkdtempSync(join(tmpdir(), 'opbs-dash-same-'))
+  const opened: string[] = []
+  const host: DashboardHost = {
+    readContext: async () => ({ workspaceId: 'remote::/remote/wt', displayName: 'develop', branch: 'develop' }),
+    listWorkspaces: async () => [{ id: 'L', name: 'develop', branch: 'develop', projectId: 'mine', path: local, hostId: 'local' }],
+    listProjects: async () => [{ id: 'remote', name: 'server-project', hostId: 'runtime:vega' }],
+    openEditor: async (id) => void opened.push(id)
+  }
+  const r = await openDashboard(host)
+  assert.deepEqual(opened, ['remote::/remote/wt'])
+  assert.equal(r.project?.project, 'server-project')
+})
+
+test('a matched focus never waits for the project list', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'opbs-dash-nolist-'))
+  const host: DashboardHost = {
+    readContext: async () => ({ workspaceId: 'W' }),
+    listWorkspaces: async () => [{ id: 'W', name: 'w', path: dir, hostId: 'local' }],
+    listProjects: () => new Promise(() => {}),
+    openEditor: async () => {}
+  }
+  const t0 = Date.now()
+  await openDashboard(host)
+  assert.ok(Date.now() - t0 < 1000)
 })

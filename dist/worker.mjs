@@ -25610,6 +25610,13 @@ var DASHBOARD_NAME = "dashboard.opbs";
 var DASHBOARD_FILE = `${DASHBOARD_DIR}/${DASHBOARD_NAME}`;
 
 // src/worker/dashboard.ts
+function unlistedProject(ctx, projects) {
+  const id = ctx?.workspaceId;
+  const cut = id ? id.indexOf("::") : -1;
+  if (!id || cut <= 0) return null;
+  const p = projects.find((x) => x.id === id.slice(0, cut));
+  return p ? { projectId: p.id, project: p.name, workspaceId: id, workspace: ctx.displayName || p.name } : null;
+}
 function isLocalWorkspace(w) {
   return (w.hostId === "local" || w.hostId === null) && !/^(\\\\wsl(\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(w.path);
 }
@@ -25619,7 +25626,9 @@ function focusedWorkspace(ctx, rows) {
   const byId = workspaceById(ctx.workspaceId, rows, isLocalWorkspace);
   if (byId) return byId;
   if (!ctx.displayName) return void 0;
-  const byName = rows.filter((r) => r.name === ctx.displayName && (r.branch ?? "") === (ctx.branch ?? ""));
+  const cut = ctx.workspaceId ? ctx.workspaceId.indexOf("::") : -1;
+  const ofProject = cut > 0 ? ctx.workspaceId.slice(0, cut) : null;
+  const byName = rows.filter((r) => r.name === ctx.displayName && (r.branch ?? "") === (ctx.branch ?? "") && (ofProject === null || r.projectId === ofProject));
   return byName.length === 1 ? byName[0] : void 0;
 }
 function withExcludeLine(current) {
@@ -25693,14 +25702,21 @@ function openDashboard(host) {
   const seen = Promise.all([bounded(host.readContext(), "which workspace is focused", ms), bounded(host.listWorkspaces(), "the workspace list", ms)]);
   seen.catch(() => {
   });
-  const run = opening.then(() => seen).then(([ctx, rows]) => openNow(host, ctx, rows));
+  const withProjects = seen.then(async ([ctx, rows]) => {
+    const need = host.listProjects && !focusedWorkspace(ctx, rows) && (ctx?.workspaceId ?? "").indexOf("::") > 0;
+    const list = need ? await bounded(host.listProjects(), "the project list", ms).catch(() => []) : [];
+    return [ctx, rows, list];
+  });
+  withProjects.catch(() => {
+  });
+  const run = opening.then(() => withProjects).then(([ctx, rows, list]) => openNow(host, ctx, rows, list));
   opening = run.catch(() => {
   });
-  return seen.then(() => run);
+  return withProjects.then(() => run);
 }
-async function openNow(host, ctx, rows) {
+async function openNow(host, ctx, rows, projects) {
   const w = focusedWorkspace(ctx, rows);
-  const project = w ? projectOf(w) : null;
+  const project = w ? projectOf(w) : unlistedProject(ctx, projects);
   if (w && isLocalWorkspace(w) && isAbsolute(w.path)) {
     if (!existsSync10(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
     return { ...await openIn(host, w, DASHBOARD_FILE, ""), workspace: w.name, project };
@@ -25715,7 +25731,15 @@ async function openNow(host, ctx, rows) {
   } else if (ctx?.workspaceId || ctx?.displayName) {
     const hosts = [...new Set(rows.map((r) => r.hostId ?? "none"))].join(", ");
     const named = rows.filter((r) => r.name === ctx.displayName).length;
-    host.log?.(`dashboard: Orca's focused workspace ${JSON.stringify({ workspaceId: ctx.workspaceId ?? null, displayName: ctx.displayName ?? null, branch: ctx.branch ?? null })} matches none of the ${rows.length} it lists (hosts: ${hosts}; ${named} named like it); opening in a workspace on this computer`);
+    host.log?.(`dashboard: Orca's focused workspace ${JSON.stringify({ workspaceId: ctx.workspaceId ?? null, displayName: ctx.displayName ?? null, branch: ctx.branch ?? null })} matches none of the ${rows.length} it lists (hosts: ${hosts}; ${named} named like it; project ${project ? "found" : "not found"} in Orca's project list)`);
+    if (ctx.workspaceId) {
+      try {
+        await host.openEditor(ctx.workspaceId, DASHBOARD_FILE);
+        return { path: DASHBOARD_FILE, created: false, workspace: ctx.displayName || ctx.workspaceId, project };
+      } catch (err) {
+        host.log?.(`dashboard: could not open it there by that id (${err.message}); opening in a workspace on this computer`);
+      }
+    }
   }
   const local = rows.filter((r) => isLocalWorkspace(r) && isAbsolute(r.path) && existsSync10(r.path)).sort((a, b) => (b.status?.lastActivityAt ?? 0) - (a.status?.lastActivityAt ?? 0))[0];
   if (!local) throw new Error(ctx ? "the dashboard opens as a tab in a project or folder on this computer; add one to Orca (any folder will do)" : "open a project or folder in Orca first: the dashboard opens as a tab in it");
@@ -25780,9 +25804,9 @@ async function openInNow(host, w, rel, content) {
   }
   return { path: path2, created };
 }
-function dashboardProject(ctx, rows) {
+function dashboardProject(ctx, rows, projects = []) {
   const w = focusedWorkspace(ctx, rows);
-  return w ? projectOf(w) : null;
+  return w ? projectOf(w) : unlistedProject(ctx, projects);
 }
 
 // src/worker/chat.ts
@@ -26091,6 +26115,7 @@ async function activate(orca) {
   const openDashboard2 = () => openDashboard({
     readContext: () => host.call("workspace.readContext", {}),
     listWorkspaces: async () => (await host.call("workspace.list", { includeStatus: true })).workspaces,
+    listProjects: async () => (await host.call("project.list", {})).projects,
     openEditor: async (workspaceId, path2) => void await host.call("editor.open", { workspaceId, path: path2 }),
     log: (m) => orca.log(m)
   });
@@ -26151,7 +26176,17 @@ async function activate(orca) {
   });
   orca.panels.handle("snapshot.get", async ({ profile, orcaProject, currentProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024, currentProject ? [currentProject] : []));
   orca.panels.handle("dashboard.open", async () => openDashboard2());
-  orca.panels.handle("orca.current", async () => dashboardProject(await host.call("workspace.readContext", {}), (await host.call("workspace.list", {})).workspaces));
+  orca.panels.handle("orca.current", async () => {
+    const ctx = await host.call("workspace.readContext", {});
+    const rows = (await host.call("workspace.list", {})).workspaces;
+    const found = dashboardProject(ctx, rows);
+    if (found || (ctx?.workspaceId ?? "").indexOf("::") <= 0) return found;
+    const projects = await Promise.race([
+      host.call("project.list", {}).then((r) => r.projects, () => []),
+      new Promise((r) => setTimeout(() => r([]), 5e3))
+    ]);
+    return dashboardProject(ctx, rows, projects);
+  });
   orca.panels.handle("watch.remove", async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch({ profile, jobId });
     return tk.panelState();
