@@ -32,7 +32,7 @@ declare module 'orca' {
     /** `currentProject`: the dashboard's own project, kept in the dropdown list like the chosen one. */
     'snapshot.get': { input: { profile: string; orcaProject?: string; currentProject?: string }; output: (Snapshot & { orcaSummary?: ProjectSummary }) | null }
     /** Open (creating if missing) the focused workspace's .cluster.opbs in the dashboard. */
-    'dashboard.open': { input: Record<string, never> | null; output: { path: string; created: boolean } }
+    'dashboard.open': { input: Record<string, never> | null; output: { path: string; created: boolean; workspace: string; note?: string } }
     /** The Orca project of the focused workspace, or null when Orca names none. */
     'orca.current': { input: Record<string, never> | null; output: { projectId: string | null; project: string; workspaceId: string; workspace: string } | null }
     'watch.remove': { input: { profile: string; jobId: string }; output: PanelState }

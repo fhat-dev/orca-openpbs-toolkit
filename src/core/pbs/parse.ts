@@ -15,6 +15,7 @@ import type {
   Reservation,
   Subjob
 } from '../types.ts'
+import { ORCA_TAG_VAR, decodeOrcaTag } from '../orcatag.ts'
 import {
   asRecord,
   csv,
@@ -99,6 +100,11 @@ function parseArrayInfo(rec: Record<string, unknown>): ArrayInfo | null {
   return info
 }
 
+function orcaTagOf(vars: Record<string, unknown>): { orcaTag?: ReturnType<typeof decodeOrcaTag> & object } {
+  const tag = decodeOrcaTag(vars[ORCA_TAG_VAR])
+  return tag ? { orcaTag: tag } : {}
+}
+
 export function jobFromRecord(jobId: string, rec: Record<string, unknown>, pbsServer: string, zone: string, fromHistory: boolean): Job {
   const vars = asRecord(rec.Variable_List)
   const rl = asRecord(rec.Resource_List)
@@ -128,6 +134,7 @@ export function jobFromRecord(jobId: string, rec: Record<string, unknown>, pbsSe
     exitStatus: parseIntOrNull(rec.Exit_status),
     runCount: parseIntOrNull(rec.run_count),
     workdir: str(vars.PBS_O_WORKDIR),
+    ...orcaTagOf(vars),
     outputPath: str(rec.Output_Path),
     errorPath: str(rec.Error_Path),
     isArray: array !== null,

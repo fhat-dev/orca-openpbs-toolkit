@@ -14,7 +14,8 @@ else {
       const rec = {
         Job_Name: r.name, Job_Owner: `${process.env.USER}@login`, job_state: r.state, queue: 'aiq1', project: r.project ?? '_pbs_project_default',
         Resource_List: { ncpus: 16, ngpus: 1, mem: '110gb', walltime: '00:10:00', select: '1:ngpus=1' },
-        ctime: ctime(r.qtime), qtime: ctime(r.qtime), Output_Path: `login:${r.cwd}/`, Error_Path: `login:${r.cwd}/`
+        ctime: ctime(r.qtime), qtime: ctime(r.qtime), Output_Path: `login:${r.cwd}/`, Error_Path: `login:${r.cwd}/`,
+        Variable_List: { PBS_O_WORKDIR: r.cwd, ...(r.vars ?? {}) }
       }
       if (r.stime) Object.assign(rec, { stime: ctime(r.stime), exec_host: `${r.host}/0*16`, resources_used: { walltime: '00:00:0' + Math.min(9, Math.round(((r.obittime ?? Date.now()) - r.stime) / 1000)) } })
       if (r.state === 'F') Object.assign(rec, { Exit_status: r.exit, obittime: ctime(r.obittime) })

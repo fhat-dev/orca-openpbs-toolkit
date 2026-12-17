@@ -162,6 +162,8 @@ export interface OrcaOrigin {
   branch?: string | null
   /** When the submit happened. */
   at: Millis
+  /** Read from a job's tag whose project name was cut to fit: not a full name to match by. */
+  nameCut?: boolean
 }
 
 export interface Job {
@@ -196,6 +198,11 @@ export interface Job {
   fromHistory: boolean
   /** Where in Orca it was submitted from, when `opbs submit` on this computer sent it. */
   orca?: OrcaOrigin | null
+  /**
+   * The origin the job carries itself (OPBS_ORCA in its environment, set by `opbs submit`):
+   * used when this computer has no record of its own, e.g. a job an agent on another host sent.
+   */
+  orcaTag?: OrcaOrigin
 }
 
 export type NodeStatus = 'free' | 'busy' | 'exclusive' | 'down' | 'offline' | 'other'

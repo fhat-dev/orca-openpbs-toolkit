@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { bytes, chunkDecoder, duration, matches, queueLimits, sortBy, wallFraction } from '../src/dashboard/util.ts'
+import { bytes, chunkDecoder, duration, matches, queueLimits, sortBy, startProjectOf, wallFraction } from '../src/dashboard/util.ts'
 import type { Job, Queue, Snapshot } from '../src/core/types.ts'
 
 process.env.OPENPBS_TOOLKIT_HOME = mkdtempSync(join(tmpdir(), 'opbs-dash-'))
@@ -99,4 +99,9 @@ test('charge code: -P passed through, then --project, then the script, then the 
   assert.throws(() => run(['-P', 'A'], 'B', ''), /two charge codes/)
   assert.throws(() => run([], '', 'echo\n'), /no charge code/, "--project '' turns the default off")
   assert.equal(run([], '', '#PBS -P S\n').code, 'S')
+})
+
+test('a placeholder that names a start project is read; anything else is the usual start', () => {
+  assert.deepEqual(startProjectOf({ kind: 'text', text: '{"startProject":{"key":"repoV","name":"ab-initio"}}\n' }), { key: 'repoV', name: 'ab-initio' })
+  for (const c of [{ kind: 'text', text: '' }, { kind: 'text', text: 'not json' }, { kind: 'text', text: '{"startProject":{"key":""}}' }, { kind: 'bytes', bytes: new ArrayBuffer(0) }, null, undefined]) assert.equal(startProjectOf(c), null)
 })

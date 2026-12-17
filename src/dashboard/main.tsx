@@ -14,7 +14,7 @@ type ProjectSnapshot = Snapshot & { orcaSummary?: ProjectSummary }
 import type { PanelState } from '../worker/service.ts'
 import { describeExit } from '../core/pbs/units.ts'
 import { CSS } from './styles.ts'
-import { ago, ALL_PROJECTS, bytes, chunkDecoder, duration, filterStorageKey, initialProjectFilter, inOrcaProject, isDone, jobTime, jobTone, kb, matches, NO_PROJECT, poolUse, projectKey, queueLimits, sortBy, STATE_LABEL, wallFraction, type SortDir } from './util.ts'
+import { ago, ALL_PROJECTS, bytes, chunkDecoder, duration, filterStorageKey, initialProjectFilter, inOrcaProject, startProjectOf, isDone, jobTime, jobTone, kb, matches, NO_PROJECT, poolUse, projectKey, queueLimits, sortBy, STATE_LABEL, wallFraction, type SortDir } from './util.ts'
 
 type ProfileRow = PanelState['profiles'][number]
 
@@ -75,6 +75,23 @@ function useProjectFilter(): ProjectFilter {
     let live = true
     void (async () => {
       let cur: ProjectFilter['current'] = null
+      // Opened in another workspace than the focused one (that one was not on this computer):
+      // the placeholder says which project to start on, whatever was picked here before.
+      let start: { key: string; name: string } | null = null
+      try {
+        start = startProjectOf((await orca.document?.get())?.content)
+      } catch {
+        /* no document yet: the usual start */
+      }
+      if (start) {
+        if (!live) return
+        cur = start.key === ALL_PROJECTS ? null : start
+        storeKey.current = filterStorageKey(cur?.key ?? null)
+        ready.current = true
+        setCurrent(cur)
+        setValue(start.key)
+        return
+      }
       try {
         const c = await orca.plugin.request('orca.current', null)
         if (c) cur = { key: projectKey(c), name: c.project }

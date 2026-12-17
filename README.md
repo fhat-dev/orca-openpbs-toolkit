@@ -186,10 +186,31 @@ field for it, so the toolkit keeps it on this computer (`~/.openpbs-toolkit/job-
 and matches it to the job by PBS's creation time; a profile time zone that is off by whole
 quarter hours (for example the UTC fallback on a cluster in another zone) still matches, so a
 job ID PBS reuses exactly such an offset later could take the record. Jobs submitted with plain
-`qsub` have none. The dashboard starts on the project of the workspace focused when its tab
-opens and remembers the last choice per project (Orca does not tell a plugin page which
-workspace its tab belongs to, so a tab restored while another workspace is focused starts on
-that one's project; the dropdown says which).
+`qsub` have none.
+
+The job also carries it, so another computer polling the same account files it the same way
+(for example your laptop's panel showing jobs that agents on a remote Orca server sent):
+`opbs submit` adds `OPBS_ORCA` to the job's environment (`qsub -v`), holding the project's id
+and name, the workspace name and branch (names cut to 80 characters), base64url-encoded; a
+workspace's path only when it belongs to no project. Anyone who can read your job's variables on
+the cluster (`qstat -f`, usually you and the administrators) can read it. It is added only when it
+cannot change what you asked for: not when the script or your qsub arguments carry a `-v` of
+their own (qsub keeps one variable list, so it would replace yours) or a custom directive prefix
+(`-C`), or when an option cannot be read safely (one qsub does not know, an open quote, a backslash on a `#PBS` line). Options are
+read as qsub reads them, so a value such as `-Nvideo` or `-l vmem=2gb` is not a `-v`. The plugin log
+says why a tag was left out. If the connection drops while a submit waits for the project, the submit
+stops before qsub (the script stays uploaded) rather than log in again. When the other computer's Orca names the project by another id, the panel takes the one
+project of that name on another host, if exactly one; otherwise the job keeps its own entry.
+
+The dashboard starts on the project of the workspace focused when its tab opens, on whatever
+host that workspace is, and remembers the last choice per project (Orca does not tell a plugin
+page which workspace its tab belongs to, so a tab restored while another workspace is focused
+starts on that one's project; the dropdown says which). Its tab needs a file: in a workspace on
+this computer it is `.openpbs/dashboard.opbs`, kept out of Git. With a workspace on another host
+focused (SSH or a remote Orca server), the dashboard opens there when that workspace already has
+the file, else in the local workspace used most recently, in a placeholder of its own for that
+project (`.openpbs/start-…/dashboard.opbs`, written once) that names the project to start on (all
+projects when Orca names a focus this computer cannot find).
 
 </details>
 

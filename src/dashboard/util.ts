@@ -78,6 +78,22 @@ export function matches(j: Job, q: string): boolean {
 export const filterStorageKey = (current: string | null) => `dashboard.orcaProject${current ? `:${current}` : ''}`
 
 /** The filter to start with: the remembered choice, else the current project, else every job. */
+/**
+ * The project a dashboard placeholder says to start on, written when the tab had to open in a
+ * workspace other than the focused one: `{"startProject":{"key":..., "name":...}}`. Null for the
+ * usual empty placeholder, or anything else.
+ */
+export function startProjectOf(content: unknown): { key: string; name: string } | null {
+  const text = content && typeof content === 'object' && (content as { kind?: unknown }).kind === 'text' ? (content as { text?: unknown }).text : null
+  if (typeof text !== 'string' || !text.trim()) return null
+  try {
+    const sp = (JSON.parse(text) as { startProject?: { key?: unknown; name?: unknown } }).startProject
+    return sp && typeof sp.key === 'string' && sp.key && sp.key.length <= 400 && typeof sp.name === 'string' && sp.name.length <= 400 ? { key: sp.key, name: sp.name } : null
+  } catch {
+    return null
+  }
+}
+
 export function initialProjectFilter(remembered: unknown, current: string | null): string {
   return typeof remembered === 'string' && remembered ? remembered : (current ?? ALL_PROJECTS)
 }

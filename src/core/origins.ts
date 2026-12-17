@@ -317,7 +317,8 @@ export function attachOrigins(jobs: Job[], origins: Record<string, OriginRecord>
       const { account: _a, ctime: _c, ctimeZone: _z, ...o } = rec
       j.orca = o
       if (poll && j.ctime && !isBound(rec, poll.zone) && !stale.has(j.pbsServer) && poll.startedAt >= rec.at) bound[id] = { ...rec, ctime: j.ctime, ctimeZone: poll.zone }
-    } else delete j.orca
+    } else if (j.orcaTag) j.orca = j.orcaTag // sent from another computer: the job says where from
+    else delete j.orca
   }
   return bound
 }

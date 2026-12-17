@@ -225,6 +225,10 @@ function formatJumps(jumps) {
   return (jumps ?? []).map((j) => `${j.user ? `${j.user}@` : ""}${j.host}${j.port ? `:${j.port}` : ""}`).join(",");
 }
 
+// src/core/orcatag.ts
+var QSUB_VALUE = new Set("aAcCejJklmMNopPqrRSuvW");
+var QSUB_FLAG = new Set("fhIVXz");
+
 // src/core/pbs/units.ts
 var MEM_UNITS = { b: 1 / 1024, kb: 1, mb: 1024, gb: 1024 ** 2, tb: 1024 ** 3, pb: 1024 ** 4 };
 function formatWalltime(seconds) {
@@ -482,7 +486,7 @@ function chooseTargets(agent, targets = skillTargets()) {
 
 // src/cli/opbs.ts
 import { fileURLToPath } from "node:url";
-var VERSION = "0.1.3";
+var VERSION = "0.1.4";
 var BOOL_FLAGS = /* @__PURE__ */ new Set(["force", "stdin", "ack", "changes", "path", "stderr", "enabled", "no-ssh-config", "json", "help", "h", "f", "follow", "refresh", "cluster", "account", "no-tee", "no-watch", "no-push", "push", "remote", "password", "password-stdin", "all", "disabled", "restrict", "no-restrict"]);
 var OPTIONAL_VALUE = /* @__PURE__ */ new Set(["key"]);
 function parseArgs(argv) {

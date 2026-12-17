@@ -1,8 +1,8 @@
 // The toolkit's long-running half: SSH pool, poll loop, events, delivery to agents, and the
 // broker the CLI/MCP call. Talks to Orca only through `HostAdapter`, so tests can fake it.
-import type { ConnStatus, JobEvent, OrcaOrigin, Profile, Snapshot, Watch } from '../core/types.ts'
+import type { ConnStatus, Job, JobEvent, OrcaOrigin, Profile, Snapshot, Watch } from '../core/types.ts'
 import { applyOrigins, forgetOrigins, recordOrigin, renameOrigins, type Caller } from '../core/origins.ts'
-import { SshPool, SshError, forgetHostKey, loginIdentity } from '../core/ssh.ts'
+import { SshPool, SshError, TransportLost, forgetHostKey, loginIdentity, type TransportPin } from '../core/ssh.ts'
 import { collect, type CollectPlan } from '../core/collect.ts'
 import { PROFILE_NAME_RE, buildProfile, connectionPin, effectiveProfile, loadProfiles, loadProfilesStrict, removeProfile, saveProfiles, upsertProfile, type ProfileInput } from '../core/profiles.ts'
 import { describeDiscovered, discover } from '../core/discover.ts'
@@ -10,6 +10,7 @@ import { injectTee, liveLogDir, liveLogPath, logReadScript, parseLogRead, type L
 import { shq } from '../core/collect.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { passwordFileWarning } from './passwords.ts'
+import { addOrcaTag } from '../core/orcatag.ts'
 import { describeImport, parseProfileExport, takenMessage, takenNames, type ImportResult } from '../core/profileio.ts'
 
 /** Quote a remote path; a leading `$HOME` stays expandable, the rest is literal. */
@@ -127,6 +128,8 @@ export interface HostAdapter {
   chatStatus?(): { ok: boolean; message: string; /** A send has gone through, so the running Orca (not only its CLI) supports it. */ verified?: boolean; /** A check of the launcher is still running; `ok` is the previous result. */ checking?: boolean }
   /** The Orca workspace and project a caller is in, or null when it is in none Orca knows. */
   orcaOrigin?(caller: Caller, signal: AbortSignal): Promise<OrcaOrigin | null>
+  /** Orca's projects on every host it reaches (`project.list`), to match a job's carried project to this computer's id for it. */
+  projects?(): Promise<{ id: string; name: string; hostId: string | null }[]>
   log(message: string): void
 }
 
@@ -902,6 +905,35 @@ export class Toolkit {
     }
   }
 
+  private projectCache: { at: number; list: { id: string; name: string; hostId: string | null }[] } | null = null
+
+  /**
+   * A job filed by the project it carries (sent from another computer): that computer's Orca may
+   * name the project by an id this one does not use. Then take the project of the same name on
+   * another host, only if exactly one has it; never one on this computer (the job did not come
+   * from here, or this computer would have its own record). Otherwise the id stays as carried,
+   * so the job is listed under its own entry rather than under a wrong project.
+   */
+  private async alignTags(jobs: Job[]): Promise<void> {
+    const carried = jobs.filter((j) => j.orca && j.orca === j.orcaTag && j.orca.projectId)
+    if (!carried.length || !this.host.projects) return
+    if (!this.projectCache || Date.now() - this.projectCache.at > 5 * 60_000) {
+      try {
+        this.projectCache = { at: Date.now(), list: await this.host.projects() }
+      } catch (err) {
+        this.host.log(`projects: ${(err as Error).message}`)
+        return
+      }
+    }
+    const list = this.projectCache.list
+    for (const j of carried) {
+      const o = j.orca!
+      if (o.nameCut || list.some((p) => p.id === o.projectId)) continue
+      const remote = list.filter((p) => p.name === o.project && p.hostId && p.hostId !== 'local')
+      if (remote.length === 1) j.orca = { ...o, projectId: remote[0]!.id, workspaceId: `tag:${remote[0]!.id}` }
+    }
+  }
+
   /** Collect now (sharing a run already in flight). */
   refresh(name: string, force: Partial<CollectPlan> = {}): Promise<Snapshot> {
     const running = this.inflight.get(name)
@@ -941,6 +973,7 @@ export class Toolkit {
     } catch (err) {
       this.host.log(`job origins ${name}: ${(err as Error).message}`)
     }
+    await this.alignTags(snap.jobs)
     writeLatest(snap)
     try {
       recordHistory(snap, s.historyMode, plan.cluster)
@@ -1148,10 +1181,34 @@ export class Toolkit {
       const dirQ = remoteQ(scriptsDir)
       const fileQ = remoteQ(remoteScript)
       const tmpQ = remoteQ(`${remoteScript}.part`)
-      const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 60_000 })
+      // qsub must run over the very SSH transport that wrote the script (see below).
+      const transport: TransportPin = {}
+      const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 60_000, transport })
       if (up.code !== 0) throw new RpcError('upload_failed', `could not write ${remoteScript}: ${up.stderr.trim()}`)
+      // The Orca project rides along in the job's environment (OPBS_ORCA), so another computer
+      // polling this account (the laptop whose panel shows it) files the job under it too. Waited
+      // for only now, after the upload, so a slow lookup (bounded by its timeout) delays only qsub.
+      const tagged = addOrcaTag(args, script, await origin.result)
+      if (typeof tagged === 'string') this.host.log(`submit: the job will not carry its Orca project (${tagged}); only this computer knows it`)
+      // qsub must reach exactly where the script went: over the same connection, for the same,
+      // unchanged profile. A removal, rename (it retires that connection) or edit of the login,
+      // route or PBS path during the wait stops the submit here, before anything is submitted.
+      const now = this.current(ticket.profile, p.uid)
+      const qp = now && now.name === p.name ? this.profile(now.name) : null
+      if (!qp || connectionPin(qp) !== connectionPin(p) || (qp.pbsBin ?? '') !== (p.pbsBin ?? '')) {
+        throw new RpcError('changed', `profile "${p.name}" was ${!now ? 'removed' : now.name !== p.name ? `renamed to ${now.name}` : 'changed (login, host, port, route or PBS path)'} while submitting; nothing was submitted (the script was uploaded to ${remoteScript} on ${p.host}), submit again`, 409)
+      }
       const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ''}cd -- ${remoteQ(workdir)} && ` : ''}${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qsub`)} ${args.map(shq).join(' ')} ${fileQ}`
-      const r = await conn.exec(qsub, { timeoutMs: 120_000 })
+      // The same transport too: if it dropped during the wait, a new login could reach another
+      // machine (an SSH alias or route changed meanwhile), so stop rather than reconnect.
+      let r: Awaited<ReturnType<typeof conn.exec>>
+      try {
+        r = await conn.exec(qsub, { timeoutMs: 120_000, transport })
+      } catch (err) {
+        // Only the pin's own refusal proves qsub was never sent.
+        if (err instanceof TransportLost) throw new RpcError('changed', `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409)
+        throw err
+      }
       const jobId = r.stdout.trim().split('\n').pop()?.trim() ?? ''
       if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
         return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null }

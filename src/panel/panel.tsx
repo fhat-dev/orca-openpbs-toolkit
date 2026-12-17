@@ -110,7 +110,7 @@ async function act<T>(label: string, fn: () => Promise<T>, done?: (v: T) => stri
 
 /** The full-page dashboard, in a tab of the focused project (on an empty placeholder file, created when missing). */
 async function openDashboard(): Promise<void> {
-  await act('Opening the dashboard…', () => plugin.request('dashboard.open', null), (r) => (r.created ? `Opened the dashboard. Its tab needs a file, so the project now has an empty ${r.path}; it holds nothing and is kept out of Git.` : undefined))
+  await act('Opening the dashboard…', () => plugin.request('dashboard.open', null), (r) => [r.note, r.created ? `Its tab needs a file, so ${r.workspace} now has ${r.path}, which holds at most the project to start on and is kept out of Git.` : ''].filter(Boolean).join(' ') || undefined)
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null

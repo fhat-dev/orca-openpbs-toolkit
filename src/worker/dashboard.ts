@@ -3,19 +3,37 @@
 // workspace. The `.openpbs/` folder is added to the checkout's own `.git/info/exclude` (local to
 // this machine, unlike .gitignore), so it never shows in `git status` or reaches a commit.
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { DASHBOARD_DIR, DASHBOARD_FILE } from '../core/projectfile.ts'
 import { originOf, workspaceById, type WorkspaceRow as OriginRow } from '../core/origins.ts'
+import { ALL_PROJECTS, projectKey } from '../core/orcakeys.ts'
 
 export type FocusContext = { workspaceId?: string; displayName?: string; branch?: string } | null
-export type WorkspaceRow = { id: string; name: string; path: string; hostId: string | null; branch?: string | null }
+export type WorkspaceRow = { id: string; name: string; path: string; hostId: string | null; branch?: string | null; projectId?: string | null; project?: string | null; status?: { lastActivityAt: number | null } }
 
 export interface DashboardHost {
   readContext(): Promise<FocusContext>
   listWorkspaces(): Promise<WorkspaceRow[]>
+  /** For tests: how long the two reads above may take (default 5 s). */
+  readTimeoutMs?: number
   /** Orca's `editor.open`: `path` is relative to the workspace root. */
   openEditor(workspaceId: string, path: string): Promise<void>
+  log?(message: string): void
+}
+
+export type DashboardProject = { projectId: string | null; project: string; workspaceId: string; workspace: string }
+
+export type DashboardOpened = {
+  path: string
+  created: boolean
+  /** The workspace whose tab holds it. */
+  workspace: string
+  /** The project to start on: the focused workspace's, wherever the tab opened (null: unknown). */
+  project: DashboardProject | null
+  /** Said to the person when the tab opened somewhere other than the focused workspace. */
+  note?: string
 }
 
 /** A workspace whose folder is on this computer's own disk (not SSH, not inside WSL). */
@@ -76,31 +94,107 @@ export async function excludeFromGit(root: string): Promise<boolean> {
   return true
 }
 
+function projectOf(w: WorkspaceRow): DashboardProject {
+  const o = originOf(w as OriginRow)
+  return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace }
+}
+
 /**
- * Create the placeholder when missing and open it in the focused local workspace. Everything is
- * checked before anything is written; a second open (or a race) just opens; a link or folder in
- * the file's place is refused; a file this call created is removed again if Orca cannot open it.
+ * Open the dashboard for the focused workspace. Orca shows plugin pages only as editors for a
+ * file, which this computer's plugin can create only on this computer's disk. So: a focused local
+ * workspace gets the placeholder in its folder (as before); a focused workspace on another host
+ * (an SSH or remote Orca server) is tried as it is, in case its placeholder exists already; else
+ * the tab opens in the local workspace used most recently, starting on the focused project. When
+ * Orca names a focus this computer cannot find, the log says what it named.
  */
-export async function openDashboard(host: DashboardHost): Promise<{ path: string; created: boolean }> {
-  const ctx = await host.readContext()
-  if (!ctx?.workspaceId && !ctx?.displayName) throw new Error('open a project or folder in Orca first: the dashboard opens as a tab in it')
-  const w = focusedWorkspace(ctx, await host.listWorkspaces())
-  if (!w) throw new Error(`could not tell which workspace is focused (${ctx.displayName ?? ctx.workspaceId}); click into the project and try again`)
-  if (!isLocalWorkspace(w) || !isAbsolute(w.path)) throw new Error(`${w.name} is not a folder on this computer; the dashboard needs a local one`)
-  if (!existsSync(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`)
-  const dir = join(w.path, DASHBOARD_DIR)
-  const path = join(w.path, DASHBOARD_FILE)
-  let created = false
-  let madeDir = false
-  try {
-    if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-    mkdirSync(dir)
-    madeDir = true
+/** How long the reads of the focus and the workspace list may take. */
+const READ_TIMEOUT_MS = 5_000
+
+function bounded<T>(p: Promise<T>, what: string, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Orca did not say ${what} within ${ms / 1000} s; try again`)), ms)
+  })
+  return Promise.race([p, late]).finally(() => clearTimeout(timer))
+}
+
+/** One open at a time: two opens never share (or clean up) each other's half-made placeholder. */
+let opening: Promise<unknown> = Promise.resolve()
+
+export function openDashboard(host: DashboardHost): Promise<DashboardOpened> {
+  // What is focused is read now, at the click: a request waiting behind another open must not
+  // pick up a focus that changed meanwhile (by a later click, or by the earlier open itself).
+  // Bounded: a request Orca never answers must not hold every later open behind it. (Only these
+  // reads are; the editor call is not, since timing out on it while it may still act would let
+  // the next open run alongside it.)
+  const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS
+  const seen = Promise.all([bounded(host.readContext(), 'which workspace is focused', ms), bounded(host.listWorkspaces(), 'the workspace list', ms)])
+  seen.catch(() => {})
+  const run = opening.then(() => seen).then(([ctx, rows]) => openNow(host, ctx, rows))
+  opening = run.catch(() => {})
+  // A failed read is told at once, not when the opens ahead finish (in the queue it is a no-op).
+  return seen.then(() => run)
+}
+
+async function openNow(host: DashboardHost, ctx: Awaited<ReturnType<DashboardHost['readContext']>>, rows: WorkspaceRow[]): Promise<DashboardOpened> {
+  const w = focusedWorkspace(ctx, rows)
+  const project = w ? projectOf(w) : null
+  if (w && isLocalWorkspace(w) && isAbsolute(w.path)) {
+    if (!existsSync(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`)
+    // Empty: the dashboard starts on its own workspace's project (or what was picked there).
+    return { ...(await openIn(host, w, DASHBOARD_FILE, '')), workspace: w.name, project }
   }
+  if (w) {
+    try {
+      await host.openEditor(w.id, DASHBOARD_FILE)
+      return { path: `${w.path.replace(/\/+$/, '')}/${DASHBOARD_FILE}`, created: false, workspace: w.name, project }
+    } catch (err) {
+      host.log?.(`dashboard: ${w.name} is on another host and has no placeholder there (${(err as Error).message}); opening it in a workspace on this computer`)
+    }
+  } else if (ctx?.workspaceId || ctx?.displayName) {
+    // To learn how Orca names a remote focus (kept in this computer's own plugin log).
+    const hosts = [...new Set(rows.map((r) => r.hostId ?? 'none'))].join(', ')
+    const named = rows.filter((r) => r.name === ctx.displayName).length
+    host.log?.(`dashboard: Orca's focused workspace ${JSON.stringify({ workspaceId: ctx.workspaceId ?? null, displayName: ctx.displayName ?? null, branch: ctx.branch ?? null })} matches none of the ${rows.length} it lists (hosts: ${hosts}; ${named} named like it); opening in a workspace on this computer`)
+  }
+  const local = rows
+    .filter((r) => isLocalWorkspace(r) && isAbsolute(r.path) && existsSync(r.path))
+    .sort((a, b) => (b.status?.lastActivityAt ?? 0) - (a.status?.lastActivityAt ?? 0))[0]
+  if (!local) throw new Error(ctx ? 'the dashboard opens as a tab in a project or folder on this computer; add one to Orca (any folder will do)' : 'open a project or folder in Orca first: the dashboard opens as a tab in it')
+  // The tab is not the focused workspace's: it gets a placeholder of its own for that project,
+  // saying which project to start on (all projects when Orca named a focus this computer could
+  // not find). One file per project: written once, never changed under an open or restored tab.
+  const start = project ? { key: projectKey(project), name: project.project } : { key: ALL_PROJECTS, name: 'All projects' }
+  const rel = `${DASHBOARD_DIR}/start-${createHash('sha256').update(start.key).digest('hex').slice(0, 12)}/${basename(DASHBOARD_FILE)}`
+  const opened = await openIn(host, local, rel, JSON.stringify({ startProject: start }) + '\n')
+  const why = w ? `${w.name} is not on this computer` : 'Orca did not say which workspace is focused in a way this computer could find'
+  return { ...opened, workspace: local.name, project, note: `Opened the dashboard in ${local.name} (on this computer), showing ${start.name}: ${why}, and its tab needs a file here.` }
+}
+
+/**
+ * Create the placeholder `rel` (with `content`) when missing and open it in a local workspace.
+ * An existing file is opened as it is, never rewritten. Everything is checked before anything is
+ * written; a link or folder in the file's place is refused; what this call created is removed
+ * again if Orca cannot open it.
+ */
+async function openIn(host: DashboardHost, w: WorkspaceRow, rel: string, content: string): Promise<{ path: string; created: boolean }> {
+  const path = join(w.path, rel)
+  const made: string[] = []
+  // Each folder on the way (inside the workspace) must be a real folder; missing ones are made.
+  const dirs: string[] = []
+  for (let d = dirname(rel); d && d !== '.' && d !== '/'; d = dirname(d)) dirs.unshift(join(w.path, d))
+  for (const dir of dirs) {
+    try {
+      if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      mkdirSync(dir)
+      made.push(dir)
+    }
+  }
+  let created = false
   try {
-    writeFileSync(path, '', { flag: 'wx' })
+    writeFileSync(path, content, { flag: 'wx' })
     created = true
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
@@ -109,26 +203,31 @@ export async function openDashboard(host: DashboardHost): Promise<{ path: string
   try {
     await excludeFromGit(w.path)
   } catch {
-    /* not fatal: the file is empty and holds nothing */
+    /* not fatal: the file holds nothing secret */
   }
   try {
-    await host.openEditor(w.id, DASHBOARD_FILE)
+    await host.openEditor(w.id, rel)
   } catch (err) {
     if (created) rmSync(path, { force: true })
-    if (madeDir) rmSync(dir, { recursive: true, force: true })
+    // Folders only while empty: never anything another placeholder put there.
+    for (const dir of made.reverse()) {
+      try {
+        rmdirSync(dir)
+      } catch {
+        /* not empty, or gone */
+      }
+    }
     throw err
   }
   return { path, created }
 }
 
 /**
- * The Orca project the dashboard starts on: the focused workspace's. The dashboard opens only in
- * a workspace on this computer, so a focused SSH, WSL or remote-runtime workspace cannot be the
- * tab's own (it was restored or opened while that one had focus): then none, and it shows all.
+ * The Orca project the dashboard starts on: the focused workspace's, on whatever host it is (the
+ * dashboard runs in this computer's window, and its focus is the person's). Null when Orca names
+ * no workspace this computer can find.
  */
-export function dashboardProject(ctx: FocusContext, rows: readonly OriginRow[]): { projectId: string | null; project: string; workspaceId: string; workspace: string } | null {
+export function dashboardProject(ctx: FocusContext, rows: readonly OriginRow[]): DashboardProject | null {
   const w = focusedWorkspace(ctx, rows)
-  if (!w || !isLocalWorkspace(w)) return null
-  const o = originOf(w)
-  return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace }
+  return w ? projectOf(w) : null
 }

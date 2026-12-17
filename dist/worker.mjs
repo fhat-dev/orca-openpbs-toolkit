@@ -6538,7 +6538,7 @@ var require_keyParser = __commonJS({
     var {
       createDecipheriv,
       createECDH,
-      createHash: createHash3,
+      createHash: createHash4,
       createHmac,
       createSign,
       createVerify,
@@ -7226,11 +7226,11 @@ ${formatted}-----END ${type} KEY-----`;
                 );
               }
               const ivSlice = bufferSlice(cipherIV, 0, 8);
-              let cipherKey = createHash3("md5").update(passphrase).update(ivSlice).digest();
+              let cipherKey = createHash4("md5").update(passphrase).update(ivSlice).digest();
               while (cipherKey.length < encInfo.keyLen) {
                 cipherKey = combineBuffers(
                   cipherKey,
-                  createHash3("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
+                  createHash4("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
                 );
               }
               if (cipherKey.length > encInfo.keyLen)
@@ -7395,8 +7395,8 @@ ${formatted}-----END ${type} KEY-----`;
         if (encrypted) {
           const encInfo = CIPHER_INFO[cipherName];
           let cipherKey = combineBuffers(
-            createHash3("sha1").update(PPK_PP1).update(passphrase).digest(),
-            createHash3("sha1").update(PPK_PP2).update(passphrase).digest()
+            createHash4("sha1").update(PPK_PP1).update(passphrase).digest(),
+            createHash4("sha1").update(PPK_PP2).update(passphrase).digest()
           );
           if (cipherKey.length > encInfo.keyLen)
             cipherKey = bufferSlice(cipherKey, 0, encInfo.keyLen);
@@ -7436,7 +7436,7 @@ ${formatted}-----END ${type} KEY-----`;
           passphrase = EMPTY_PASSPHRASE;
         const calcMAC = createHmac(
           "sha1",
-          createHash3("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
+          createHash4("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
         ).update(macData).digest("hex");
         if (calcMAC !== mac) {
           if (encrypted) {
@@ -9758,7 +9758,7 @@ var require_kex = __commonJS({
       createDiffieHellman,
       createDiffieHellmanGroup,
       createECDH,
-      createHash: createHash3,
+      createHash: createHash4,
       createPublicKey,
       diffieHellman,
       generateKeyPairSync,
@@ -10184,7 +10184,7 @@ var require_kex = __commonJS({
               DISCONNECT_REASON.KEY_EXCHANGE_FAILED
             );
           }
-          const hash = createHash3(this.hashName);
+          const hash = createHash4(this.hashName);
           hashString(hash, isServer ? this._remoteIdentRaw : this._identRaw);
           hashString(hash, isServer ? this._identRaw : this._remoteIdentRaw);
           hashString(hash, isServer ? this._remoteKexinit : this._kexinit);
@@ -11192,9 +11192,9 @@ var require_kex = __commonJS({
     function generateKEXVal(len, hashName, secret, exchangeHash, sessionID, char) {
       let ret;
       if (len) {
-        let digest = createHash3(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
+        let digest = createHash4(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
         while (digest.length < len) {
-          const chunk = createHash3(hashName).update(secret).update(exchangeHash).update(digest).digest();
+          const chunk = createHash4(hashName).update(secret).update(exchangeHash).update(digest).digest();
           const extended = Buffer.allocUnsafe(digest.length + chunk.length);
           extended.set(digest, 0);
           extended.set(chunk, digest.length);
@@ -16629,7 +16629,7 @@ var require_client = __commonJS({
   "node_modules/ssh2/lib/client.js"(exports, module) {
     "use strict";
     var {
-      createHash: createHash3,
+      createHash: createHash4,
       getHashes,
       randomFillSync
     } = __require("crypto");
@@ -16851,7 +16851,7 @@ var require_client = __commonJS({
           }
           hostVerifier2 = (key, verify) => {
             if (hashAlgo)
-              key = createHash3(hashAlgo).update(key).digest("hex");
+              key = createHash4(hashAlgo).update(key).digest("hex");
             const ret = hashCb(key, verify);
             if (ret !== void 0)
               verify(ret);
@@ -20197,14 +20197,14 @@ function readJson(file, fallback) {
   }
 }
 function readJsonStrict(file, fallback) {
-  let text;
+  let text2;
   try {
-    text = readFileSync(file, "utf8");
+    text2 = readFileSync(file, "utf8");
   } catch (err) {
     if (err.code === "ENOENT") return fallback;
     throw err;
   }
-  return JSON.parse(text);
+  return JSON.parse(text2);
 }
 function writeJsonAtomic(file, value, mode2 = 384) {
   ensureDir(dirname(file));
@@ -20216,10 +20216,10 @@ function writeJsonAtomic(file, value, mode2 = 384) {
   } catch {
   }
 }
-function writeTextAtomic(file, text, mode2 = 384) {
+function writeTextAtomic(file, text2, mode2 = 384) {
   ensureDir(dirname(file));
   const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-  writeFileSync(tmp, text, { mode: mode2, flag: "wx" });
+  writeFileSync(tmp, text2, { mode: mode2, flag: "wx" });
   renameSync(tmp, file);
 }
 function appendJsonl(file, value) {
@@ -20263,6 +20263,99 @@ function ensurePrivateDir(dir) {
 
 // src/core/events.ts
 import { randomUUID } from "node:crypto";
+
+// src/core/orcatag.ts
+var ORCA_TAG_VAR = "OPBS_ORCA";
+var MAX_TEXT = 300;
+var TAG_TEXT = 80;
+function toBase64Url(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin2 = "";
+  for (const b of bytes) bin2 += String.fromCharCode(b);
+  return btoa(bin2).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromBase64Url(s) {
+  const bin2 = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bin2, (c) => c.charCodeAt(0)));
+}
+function encodeOrcaTag(o) {
+  const cut = (t) => Array.from(t).slice(0, TAG_TEXT).join("");
+  if (o.projectId && o.projectId.length > MAX_TEXT) return null;
+  if (!o.projectId && o.workspaceId.length > MAX_TEXT) return null;
+  const wire = { v: 1, p: o.projectId, n: cut(o.project), s: cut(o.workspace), t: o.at, ...o.projectId ? {} : { w: o.workspaceId }, ...o.branch ? { b: cut(o.branch) } : {}, ...cut(o.project) !== o.project ? { c: 1 } : {} };
+  const v = toBase64Url(JSON.stringify(wire));
+  return v.length <= 2e3 && decodeOrcaTag(v) ? v : null;
+}
+var text = (v, max = MAX_TEXT) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
+function decodeOrcaTag(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{8,2000}$/.test(value)) return null;
+  let w;
+  try {
+    w = JSON.parse(fromBase64Url(value));
+  } catch {
+    return null;
+  }
+  if (!w || w.v !== 1 || !text(w.n) || !text(w.s) || typeof w.t !== "number" || !Number.isFinite(w.t)) return null;
+  if (!(w.p === null || text(w.p))) return null;
+  if (w.p === null && !text(w.w)) return null;
+  if (w.b !== void 0 && w.b !== null && !text(w.b)) return null;
+  return { projectId: w.p, project: w.n, workspaceId: w.p ? `tag:${w.p}` : w.w, workspace: w.s, branch: w.b ?? null, at: w.t, ...w.c === 1 ? { nameCut: true } : {} };
+}
+var QSUB_VALUE = new Set("aAcCejJklmMNopPqrRSuvW");
+var QSUB_FLAG = new Set("fhIVXz");
+function qsubSetsVars(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") return null;
+    if (!a.startsWith("-") || a === "-") continue;
+    if (a.startsWith("--")) continue;
+    for (let j = 1; j < a.length; j++) {
+      const c = a[j];
+      if (QSUB_FLAG.has(c)) continue;
+      if (!QSUB_VALUE.has(c)) return `qsub option -${c} is not one this toolkit knows`;
+      if (c === "v" || c === "C") return `qsub ${c === "v" ? "arguments carry their own -v" : "arguments set a directive prefix (-C)"}`;
+      if (j === a.length - 1) i++;
+      break;
+    }
+  }
+  return null;
+}
+function directiveWords(line) {
+  const words = [];
+  let cur = null;
+  let quote = null;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur ??= "";
+    } else if (/\s/.test(ch)) {
+      if (cur !== null) words.push(cur);
+      cur = null;
+    } else cur = (cur ?? "") + ch;
+  }
+  if (quote) return null;
+  if (cur !== null) words.push(cur);
+  return words;
+}
+function addOrcaTag(args, script, o) {
+  if (!o) return false;
+  const own = qsubSetsVars(args);
+  if (own) return own;
+  if (args.some((a) => a.includes(ORCA_TAG_VAR)) || script.includes(ORCA_TAG_VAR)) return `${ORCA_TAG_VAR} is named already`;
+  for (const m of script.matchAll(/^[ \t]*#PBS\b(.*)$/gm)) {
+    if (m[1].includes("\\")) return "a #PBS line has a backslash (a continuation or an escape), which this toolkit does not read";
+    const words = directiveWords(m[1]);
+    const why = words ? qsubSetsVars(words) : "a #PBS line has an open quote";
+    if (why) return words && /-v/.test(why) ? "the script sets its own -v" : `the script: ${why}`;
+  }
+  const v = encodeOrcaTag(o);
+  if (!v) return "the project does not fit in a tag";
+  args.unshift("-v", `${ORCA_TAG_VAR}=${v}`);
+  return true;
+}
 
 // src/core/pbs/units.ts
 var MEM_UNITS = { b: 1 / 1024, kb: 1, mb: 1024, gb: 1024 ** 2, tb: 1024 ** 3, pb: 1024 ** 4 };
@@ -20488,6 +20581,10 @@ function parseArrayInfo(rec) {
   }
   return info;
 }
+function orcaTagOf(vars) {
+  const tag = decodeOrcaTag(vars[ORCA_TAG_VAR]);
+  return tag ? { orcaTag: tag } : {};
+}
 function jobFromRecord(jobId, rec, pbsServer, zone, fromHistory) {
   const vars = asRecord(rec.Variable_List);
   const rl = asRecord(rec.Resource_List);
@@ -20517,6 +20614,7 @@ function jobFromRecord(jobId, rec, pbsServer, zone, fromHistory) {
     exitStatus: parseIntOrNull(rec.Exit_status),
     runCount: parseIntOrNull(rec.run_count),
     workdir: str(vars.PBS_O_WORKDIR),
+    ...orcaTagOf(vars),
     outputPath: str(rec.Output_Path),
     errorPath: str(rec.Error_Path),
     isArray: array !== null,
@@ -21104,9 +21202,9 @@ function lateNote(at2, now = Date.now()) {
   const m = Math.round((now - at2) / 6e4);
   return ` (It ended ${m < 120 ? `${m} min` : `${Math.round(m / 60)} h`} ago; noticed late because this computer was asleep, offline or Orca was closed.)`;
 }
-function exitFromLiveLog(text, jobId) {
+function exitFromLiveLog(text2, jobId) {
   const id = jobId.split("@")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const lines = text.split("\n");
+  const lines = text2.split("\n");
   let lastStart = -1;
   lines.forEach((l, i) => {
     if (new RegExp(`^\\[opbs\\] job ${id} (started|on) `).test(l)) lastStart = i;
@@ -21419,7 +21517,8 @@ function attachOrigins(jobs, origins, account, poll) {
       const { account: _a, ctime: _c, ctimeZone: _z, ...o } = rec;
       j.orca = o;
       if (poll && j.ctime && !isBound(rec, poll.zone) && !stale.has(j.pbsServer) && poll.startedAt >= rec.at) bound[id] = { ...rec, ctime: j.ctime, ctimeZone: poll.zone };
-    } else delete j.orca;
+    } else if (j.orcaTag) j.orca = j.orcaTag;
+    else delete j.orca;
   }
   return bound;
 }
@@ -21653,6 +21752,11 @@ var AuthGate = class {
       if (this.tails.get(key) === tail) this.tails.delete(key);
     });
     return next;
+  }
+};
+var TransportLost = class extends SshError {
+  constructor(profile) {
+    super("closed", `${profile}: the connection used earlier was lost`);
   }
 };
 var Connection = class {
@@ -21970,7 +22074,13 @@ var Connection = class {
   }
   /** As exec, with stdout as bytes (exact offsets for log following). */
   async execRaw(command, opts = {}) {
+    const pin = opts.transport;
+    if (pin?.client && this.client !== pin.client) throw new TransportLost(this.profile.name);
     const client = await this.ensure();
+    if (pin) {
+      if (pin.client && client !== pin.client) throw new TransportLost(this.profile.name);
+      pin.client = client;
+    }
     await this.acquire();
     try {
       return await new Promise((resolve, reject) => {
@@ -22198,10 +22308,10 @@ function pick(p) {
 }
 var isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var optStr = (v) => typeof v === "string" ? v : void 0;
-function parseProfileExport(text) {
+function parseProfileExport(text2) {
   let data;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(text2);
   } catch {
     throw new Error("not a profile export: the text is not JSON");
   }
@@ -22250,16 +22360,16 @@ function loadProfiles() {
   return f;
 }
 function loadProfilesStrict() {
-  let text;
+  let text2;
   try {
-    text = readFileSync4(paths.profiles(), "utf8");
+    text2 = readFileSync4(paths.profiles(), "utf8");
   } catch (err) {
     if (err.code === "ENOENT") return { version: 1, profiles: [] };
     throw new Error(`cannot read ${paths.profiles()}: ${err.message}`);
   }
   let f;
   try {
-    f = JSON.parse(text);
+    f = JSON.parse(text2);
   } catch (err) {
     throw new Error(`${paths.profiles()} is not valid JSON (${err.message}); fix or move it first`);
   }
@@ -23455,8 +23565,8 @@ function diffFacts(before, after, zone = "UTC", now = Date.now()) {
       const x = a.get(what) ?? null;
       const y = b.get(what) ?? null;
       if (x === y) continue;
-      const text = x === null ? `${entity}: ${what} is now ${y}` : y === null ? `${entity}: ${what} ${x} \u2192 no longer set` : `${entity}: ${what} ${x} \u2192 ${y}`;
-      changes.push({ entity, what, before: x, after: y, text, kind, notify: loud(true) });
+      const text2 = x === null ? `${entity}: ${what} is now ${y}` : y === null ? `${entity}: ${what} ${x} \u2192 no longer set` : `${entity}: ${what} ${x} \u2192 ${y}`;
+      changes.push({ entity, what, before: x, after: y, text: text2, kind, notify: loud(true) });
     }
   }
   return changes;
@@ -24005,8 +24115,8 @@ function packEvents(items) {
   const batch = items.slice(0, n);
   return { items: batch, text: n === 1 ? batch[0].text : `${n} events: ${batch.map((i) => strip(i.text)).join(" | ")}` };
 }
-function typedLine(text) {
-  const body = text.replace(/^\[opbs\]\s*/, "").replace(/[^A-Za-z0-9 .,:_\-+\/\[\]%@=()]/g, " ").replace(/\s+/g, " ").trim();
+function typedLine(text2) {
+  const body = text2.replace(/^\[opbs\]\s*/, "").replace(/[^A-Za-z0-9 .,:_\-+\/\[\]%@=()]/g, " ").replace(/\s+/g, " ").trim();
   return `PBS job event: ${body}`.slice(0, 1500);
 }
 function factsView(profile, now = Date.now()) {
@@ -24592,6 +24702,33 @@ var Toolkit = class {
       this.schedule(profile);
     }
   }
+  projectCache = null;
+  /**
+   * A job filed by the project it carries (sent from another computer): that computer's Orca may
+   * name the project by an id this one does not use. Then take the project of the same name on
+   * another host, only if exactly one has it; never one on this computer (the job did not come
+   * from here, or this computer would have its own record). Otherwise the id stays as carried,
+   * so the job is listed under its own entry rather than under a wrong project.
+   */
+  async alignTags(jobs) {
+    const carried = jobs.filter((j) => j.orca && j.orca === j.orcaTag && j.orca.projectId);
+    if (!carried.length || !this.host.projects) return;
+    if (!this.projectCache || Date.now() - this.projectCache.at > 5 * 6e4) {
+      try {
+        this.projectCache = { at: Date.now(), list: await this.host.projects() };
+      } catch (err) {
+        this.host.log(`projects: ${err.message}`);
+        return;
+      }
+    }
+    const list = this.projectCache.list;
+    for (const j of carried) {
+      const o = j.orca;
+      if (o.nameCut || list.some((p) => p.id === o.projectId)) continue;
+      const remote = list.filter((p) => p.name === o.project && p.hostId && p.hostId !== "local");
+      if (remote.length === 1) j.orca = { ...o, projectId: remote[0].id, workspaceId: `tag:${remote[0].id}` };
+    }
+  }
   /** Collect now (sharing a run already in flight). */
   refresh(name, force = {}) {
     const running = this.inflight.get(name);
@@ -24627,6 +24764,7 @@ var Toolkit = class {
     } catch (err) {
       this.host.log(`job origins ${name}: ${err.message}`);
     }
+    await this.alignTags(snap.jobs);
     writeLatest(snap);
     try {
       recordHistory(snap, s.historyMode, plan.cluster);
@@ -24813,10 +24951,24 @@ var Toolkit = class {
       const dirQ = remoteQ(scriptsDir);
       const fileQ = remoteQ(remoteScript);
       const tmpQ = remoteQ(`${remoteScript}.part`);
-      const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 6e4 });
+      const transport = {};
+      const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 6e4, transport });
       if (up.code !== 0) throw new RpcError("upload_failed", `could not write ${remoteScript}: ${up.stderr.trim()}`);
+      const tagged = addOrcaTag(args, script, await origin.result);
+      if (typeof tagged === "string") this.host.log(`submit: the job will not carry its Orca project (${tagged}); only this computer knows it`);
+      const now = this.current(ticket.profile, p.uid);
+      const qp = now && now.name === p.name ? this.profile(now.name) : null;
+      if (!qp || connectionPin(qp) !== connectionPin(p) || (qp.pbsBin ?? "") !== (p.pbsBin ?? "")) {
+        throw new RpcError("changed", `profile "${p.name}" was ${!now ? "removed" : now.name !== p.name ? `renamed to ${now.name}` : "changed (login, host, port, route or PBS path)"} while submitting; nothing was submitted (the script was uploaded to ${remoteScript} on ${p.host}), submit again`, 409);
+      }
       const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ""}cd -- ${remoteQ(workdir)} && ` : ""}${shq(`${p.pbsBin ?? "/opt/pbs/bin"}/qsub`)} ${args.map(shq).join(" ")} ${fileQ}`;
-      const r = await conn.exec(qsub, { timeoutMs: 12e4 });
+      let r;
+      try {
+        r = await conn.exec(qsub, { timeoutMs: 12e4, transport });
+      } catch (err) {
+        if (err instanceof TransportLost) throw new RpcError("changed", `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409);
+        throw err;
+      }
       const jobId = r.stdout.trim().split("\n").pop()?.trim() ?? "";
       if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
         return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null };
@@ -25275,8 +25427,8 @@ var Toolkit = class {
       problems.push(`${p.name}: cluster rules changed (${unacked.length}); acknowledge in the OpenPBS panel or with opbs facts --ack`, ...unacked.slice(0, 3).map((c) => `  ${c.text}`));
       if (tone !== "danger") tone = "warning";
     }
-    const text = `PBS ${running}\u25B6 ${queued}\u23F8`;
-    this.host.statusBar(text, tone, problems.length ? problems.join("\n") : `${running} running, ${queued} queued across ${profiles.length} profile(s)`);
+    const text2 = `PBS ${running}\u25B6 ${queued}\u23F8`;
+    this.host.statusBar(text2, tone, problems.length ? problems.join("\n") : `${running} running, ${queued} queued across ${profiles.length} profile(s)`);
   }
   // ------------------------------------------------------------ panel & broker
   async panelState() {
@@ -25447,8 +25599,9 @@ function notificationTitle(e) {
 
 // src/worker/dashboard.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync10, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync6, writeFileSync as writeFileSync4 } from "node:fs";
-import { dirname as dirname4, isAbsolute, join as join6 } from "node:path";
+import { existsSync as existsSync10, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync6, rmdirSync, writeFileSync as writeFileSync4 } from "node:fs";
+import { basename as basename3, dirname as dirname4, isAbsolute, join as join6 } from "node:path";
+import { createHash as createHash3 } from "node:crypto";
 
 // src/core/projectfile.ts
 var DASHBOARD_DIR = ".openpbs";
@@ -25502,26 +25655,73 @@ async function excludeFromGit(root) {
   writeFileSync4(file, next);
   return true;
 }
-async function openDashboard(host) {
-  const ctx = await host.readContext();
-  if (!ctx?.workspaceId && !ctx?.displayName) throw new Error("open a project or folder in Orca first: the dashboard opens as a tab in it");
-  const w = focusedWorkspace(ctx, await host.listWorkspaces());
-  if (!w) throw new Error(`could not tell which workspace is focused (${ctx.displayName ?? ctx.workspaceId}); click into the project and try again`);
-  if (!isLocalWorkspace(w) || !isAbsolute(w.path)) throw new Error(`${w.name} is not a folder on this computer; the dashboard needs a local one`);
-  if (!existsSync10(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
-  const dir = join6(w.path, DASHBOARD_DIR);
-  const path2 = join6(w.path, DASHBOARD_FILE);
-  let created = false;
-  let madeDir = false;
-  try {
-    if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`);
-  } catch (err) {
-    if (err.code !== "ENOENT") throw err;
-    mkdirSync3(dir);
-    madeDir = true;
+function projectOf(w) {
+  const o = originOf(w);
+  return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace };
+}
+var READ_TIMEOUT_MS = 5e3;
+function bounded(p, what, ms) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Orca did not say ${what} within ${ms / 1e3} s; try again`)), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+var opening = Promise.resolve();
+function openDashboard(host) {
+  const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS;
+  const seen = Promise.all([bounded(host.readContext(), "which workspace is focused", ms), bounded(host.listWorkspaces(), "the workspace list", ms)]);
+  seen.catch(() => {
+  });
+  const run = opening.then(() => seen).then(([ctx, rows]) => openNow(host, ctx, rows));
+  opening = run.catch(() => {
+  });
+  return seen.then(() => run);
+}
+async function openNow(host, ctx, rows) {
+  const w = focusedWorkspace(ctx, rows);
+  const project = w ? projectOf(w) : null;
+  if (w && isLocalWorkspace(w) && isAbsolute(w.path)) {
+    if (!existsSync10(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
+    return { ...await openIn(host, w, DASHBOARD_FILE, ""), workspace: w.name, project };
   }
+  if (w) {
+    try {
+      await host.openEditor(w.id, DASHBOARD_FILE);
+      return { path: `${w.path.replace(/\/+$/, "")}/${DASHBOARD_FILE}`, created: false, workspace: w.name, project };
+    } catch (err) {
+      host.log?.(`dashboard: ${w.name} is on another host and has no placeholder there (${err.message}); opening it in a workspace on this computer`);
+    }
+  } else if (ctx?.workspaceId || ctx?.displayName) {
+    const hosts = [...new Set(rows.map((r) => r.hostId ?? "none"))].join(", ");
+    const named = rows.filter((r) => r.name === ctx.displayName).length;
+    host.log?.(`dashboard: Orca's focused workspace ${JSON.stringify({ workspaceId: ctx.workspaceId ?? null, displayName: ctx.displayName ?? null, branch: ctx.branch ?? null })} matches none of the ${rows.length} it lists (hosts: ${hosts}; ${named} named like it); opening in a workspace on this computer`);
+  }
+  const local = rows.filter((r) => isLocalWorkspace(r) && isAbsolute(r.path) && existsSync10(r.path)).sort((a, b) => (b.status?.lastActivityAt ?? 0) - (a.status?.lastActivityAt ?? 0))[0];
+  if (!local) throw new Error(ctx ? "the dashboard opens as a tab in a project or folder on this computer; add one to Orca (any folder will do)" : "open a project or folder in Orca first: the dashboard opens as a tab in it");
+  const start = project ? { key: projectKey(project), name: project.project } : { key: ALL_PROJECTS, name: "All projects" };
+  const rel = `${DASHBOARD_DIR}/start-${createHash3("sha256").update(start.key).digest("hex").slice(0, 12)}/${basename3(DASHBOARD_FILE)}`;
+  const opened = await openIn(host, local, rel, JSON.stringify({ startProject: start }) + "\n");
+  const why = w ? `${w.name} is not on this computer` : "Orca did not say which workspace is focused in a way this computer could find";
+  return { ...opened, workspace: local.name, project, note: `Opened the dashboard in ${local.name} (on this computer), showing ${start.name}: ${why}, and its tab needs a file here.` };
+}
+async function openIn(host, w, rel, content) {
+  const path2 = join6(w.path, rel);
+  const made = [];
+  const dirs = [];
+  for (let d = dirname4(rel); d && d !== "." && d !== "/"; d = dirname4(d)) dirs.unshift(join6(w.path, d));
+  for (const dir of dirs) {
+    try {
+      if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`);
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+      mkdirSync3(dir);
+      made.push(dir);
+    }
+  }
+  let created = false;
   try {
-    writeFileSync4(path2, "", { flag: "wx" });
+    writeFileSync4(path2, content, { flag: "wx" });
     created = true;
   } catch (err) {
     if (err.code !== "EEXIST") throw err;
@@ -25532,19 +25732,22 @@ async function openDashboard(host) {
   } catch {
   }
   try {
-    await host.openEditor(w.id, DASHBOARD_FILE);
+    await host.openEditor(w.id, rel);
   } catch (err) {
     if (created) rmSync6(path2, { force: true });
-    if (madeDir) rmSync6(dir, { recursive: true, force: true });
+    for (const dir of made.reverse()) {
+      try {
+        rmdirSync(dir);
+      } catch {
+      }
+    }
     throw err;
   }
   return { path: path2, created };
 }
 function dashboardProject(ctx, rows) {
   const w = focusedWorkspace(ctx, rows);
-  if (!w || !isLocalWorkspace(w)) return null;
-  const o = originOf(w);
-  return { projectId: o.projectId, project: o.project, workspaceId: o.workspaceId, workspace: o.workspace };
+  return w ? projectOf(w) : null;
 }
 
 // src/worker/chat.ts
@@ -25587,8 +25790,8 @@ function findOrcaCli(env = process.env, platform = process.platform, exists = ex
 function validSessionId(id) {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id);
 }
-function chatSendArgs(sessionId, text) {
-  return ["agent", "send", "--environment", "local", "--id", `orca_session_id:${sessionId}`, "--text", text, "--json"];
+function chatSendArgs(sessionId, text2) {
+  return ["agent", "send", "--environment", "local", "--id", `orca_session_id:${sessionId}`, "--text", text2, "--json"];
 }
 function sessionShowArgs(sessionId) {
   return ["agent", "show", "--environment", "local", "--id", `orca_session_id:${sessionId}`, "--json"];
@@ -25650,9 +25853,9 @@ function runOrca(cli, args, timeoutMs) {
   });
 }
 var SEND_TIMEOUT_MS = 9e4;
-async function sendToChat(cli, sessionId, text, timeoutMs = SEND_TIMEOUT_MS) {
+async function sendToChat(cli, sessionId, text2, timeoutMs = SEND_TIMEOUT_MS) {
   if (!validSessionId(sessionId)) return { status: "gone", message: `not a session id: ${sessionId.slice(0, 40)}` };
-  const r = await runOrca(cli, chatSendArgs(sessionId, text), timeoutMs);
+  const r = await runOrca(cli, chatSendArgs(sessionId, text2), timeoutMs);
   if (r.launchFailed) return { status: "failed", message: r.error ?? "could not start the Orca CLI", launchFailed: true };
   return parseChatSend(r.stdout, r.stderr || r.error || "", r.ran);
 }
@@ -25707,9 +25910,9 @@ rem Written by the OpenPBS Toolkit Orca plugin.\r
 set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
-    const write = (file, text, mode2) => {
-      if (existsSync12(file) && readFileSync9(file, "utf8") === text) return;
-      writeFileSync5(file, text);
+    const write = (file, text2, mode2) => {
+      if (existsSync12(file) && readFileSync9(file, "utf8") === text2) return;
+      writeFileSync5(file, text2);
       try {
         chmodSync2(file, mode2);
       } catch {
@@ -25775,13 +25978,13 @@ async function activate(orca) {
     settings: async () => await orca.settings.get(),
     notify: (title, body) => void host.call("notifications.show", { title, body: body.slice(0, 500) }).catch(() => {
     }),
-    statusBar: (text, tone, tooltip) => void host.call("statusBar.update", { id: "pbs", text, tone, tooltip: tooltip.slice(0, 500) }).catch(() => {
+    statusBar: (text2, tone, tooltip) => void host.call("statusBar.update", { id: "pbs", text: text2, tone, tooltip: tooltip.slice(0, 500) }).catch(() => {
     }),
     changed: (profile) => orca.panels.post("state.changed", { profile }),
-    sendToChat: async (sessionId, text) => {
+    sendToChat: async (sessionId, text2) => {
       const cli = chatCli();
       if (!cli) return { status: "failed", message: "Orca's CLI was not found: looked beside Orca, in its install folders and, on Linux, for orca-ide on PATH (set ORCA_CLI_BIN_DIR to its folder)" };
-      const { launchFailed, ...r } = await sendToChat(cli, sessionId, text);
+      const { launchFailed, ...r } = await sendToChat(cli, sessionId, text2);
       if (cli !== orcaCli) return r;
       if (launchFailed) {
         if (verifiedCli === cli) verifiedCli = null;
@@ -25812,6 +26015,7 @@ async function activate(orca) {
       Date.now(),
       signal
     ),
+    projects: async () => (await host.call("project.list", {})).projects,
     log: (m) => orca.log(m)
   };
   toolkit = new Toolkit(adapter);
@@ -25841,8 +26045,9 @@ async function activate(orca) {
   });
   const openDashboard2 = () => openDashboard({
     readContext: () => host.call("workspace.readContext", {}),
-    listWorkspaces: async () => (await host.call("workspace.list", {})).workspaces,
-    openEditor: async (workspaceId, path2) => void await host.call("editor.open", { workspaceId, path: path2 })
+    listWorkspaces: async () => (await host.call("workspace.list", { includeStatus: true })).workspaces,
+    openEditor: async (workspaceId, path2) => void await host.call("editor.open", { workspaceId, path: path2 }),
+    log: (m) => orca.log(m)
   });
   orca.commands.register("openpbs.installSkill", async () => {
     const r = tk.installSkillForAgents();
@@ -25851,7 +26056,7 @@ async function activate(orca) {
   });
   orca.commands.register("openpbs.dashboard", async () => {
     const r = await openDashboard2();
-    return r.created ? `Created ${r.path}` : `Opened ${r.path}`;
+    return r.note ?? (r.created ? `Created ${r.path}` : `Opened ${r.path}`);
   });
   orca.commands.register("openpbs.refresh", async () => {
     const names = (await tk.panelState()).profiles.map((p) => p.name);

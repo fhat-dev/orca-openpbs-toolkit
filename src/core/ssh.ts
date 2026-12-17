@@ -186,6 +186,17 @@ export interface ConnectionDeps {
   maxChannels?: number
 }
 
+/** A pinned command refused before anything was sent: its transport is gone (see TransportPin). */
+export class TransportLost extends SshError {
+  constructor(profile: string) {
+    super('closed', `${profile}: the connection used earlier was lost`)
+  }
+}
+
+/** Ties commands to one SSH transport: the first command records it, later ones refuse any other. */
+export interface TransportPin { client?: object }
+export interface ExecOpts { stdin?: string; timeoutMs?: number; maxBytes?: number; transport?: TransportPin }
+
 /** One profile's connection: connects lazily, reconnects on demand, bounded channels. */
 export class Connection {
   private client: Client | null = null
@@ -544,14 +555,22 @@ export class Connection {
   }
 
   /** Run `command` (optionally feeding `stdin`) and collect its output. Never prompts. */
-  async exec(command: string, opts: { stdin?: string; timeoutMs?: number; maxBytes?: number } = {}): Promise<ExecResult> {
+  async exec(command: string, opts: ExecOpts = {}): Promise<ExecResult> {
     const out = await this.execRaw(command, opts)
     return { code: out.code, stdout: out.stdout.toString('utf8'), stderr: out.stderr.toString('utf8') }
   }
 
   /** As exec, with stdout as bytes (exact offsets for log following). */
-  async execRaw(command: string, opts: { stdin?: string; timeoutMs?: number; maxBytes?: number } = {}): Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }> {
+  async execRaw(command: string, opts: ExecOpts = {}): Promise<{ code: number | null; stdout: Buffer; stderr: Buffer }> {
+    const pin = opts.transport
+    // A pinned command runs only over the transport its pin first saw: never over a new login,
+    // which may reach another machine (an SSH alias or route changed meanwhile).
+    if (pin?.client && this.client !== pin.client) throw new TransportLost(this.profile.name)
     const client = await this.ensure()
+    if (pin) {
+      if (pin.client && client !== pin.client) throw new TransportLost(this.profile.name)
+      pin.client = client
+    }
     await this.acquire()
     try {
       return await new Promise((resolve, reject) => {

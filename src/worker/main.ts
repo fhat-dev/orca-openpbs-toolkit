@@ -155,6 +155,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         Date.now(),
         signal
       ),
+    projects: async () => (await host.call('project.list', {})).projects,
     log: (m) => orca.log(m)
   }
 
@@ -192,8 +193,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const openDashboard = () =>
     openDashboardIn({
       readContext: () => host.call('workspace.readContext', {}),
-      listWorkspaces: async () => (await host.call('workspace.list', {})).workspaces,
-      openEditor: async (workspaceId, path) => void (await host.call('editor.open', { workspaceId, path }))
+      listWorkspaces: async () => (await host.call('workspace.list', { includeStatus: true })).workspaces,
+      openEditor: async (workspaceId, path) => void (await host.call('editor.open', { workspaceId, path })),
+      log: (m) => orca.log(m)
     })
 
   orca.commands.register('openpbs.installSkill', async () => {
@@ -204,7 +206,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   orca.commands.register('openpbs.dashboard', async () => {
     const r = await openDashboard()
-    return r.created ? `Created ${r.path}` : `Opened ${r.path}`
+    return r.note ?? (r.created ? `Created ${r.path}` : `Opened ${r.path}`)
   })
 
   orca.commands.register('openpbs.refresh', async () => {

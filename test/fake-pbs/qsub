@@ -7,7 +7,11 @@ import { write, all, dir } from './state.mjs'
 const args = process.argv.slice(2)
 const script = args.at(-1)
 let project = null
-for (let i = 0; i < args.length - 1; i++) if (args[i] === '-P') project = args[++i]
+const vars = {}
+for (let i = 0; i < args.length - 1; i++) {
+  if (args[i] === '-P') project = args[++i]
+  else if (args[i] === '-v') for (const kv of args[++i].split(',')) { const at = kv.indexOf('='); if (at > 0) vars[kv.slice(0, at)] = kv.slice(at + 1) }
+}
 const text = readFileSync(script, 'utf8')
 const name = /^#PBS\s+-N\s+(\S+)/m.exec(text)?.[1] ?? 'job'
 if (!project && !/^#PBS\s+-P\s+\S+/m.test(text)) { console.error('qsub: Project not specified'); process.exit(1) }
@@ -21,7 +25,7 @@ for (;; seq++) {
 }
 const id = `${seq}.pbs101`
 const now = Date.now()
-write(seq, { id, seq, name, project, state: 'Q', qtime: now, cwd: process.cwd(), script })
+write(seq, { id, seq, name, project, vars, state: 'Q', qtime: now, cwd: process.cwd(), script })
 const here = dirname(fileURLToPath(import.meta.url))
 spawn(process.execPath, [join(here, 'run.mjs'), String(seq)], { detached: true, stdio: 'ignore', env: process.env }).unref()
 console.log(id)

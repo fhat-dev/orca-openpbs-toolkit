@@ -396,6 +396,82 @@ test('renaming a profile moves its password, snapshot, watches and default with 
   assert.equal(loadProfiles().defaultProfile, 'fake')
 })
 
+test('a job carries its Orca project: a computer with no record of it (the laptop) files it the same', async () => {
+  const { forgetOrigins } = await import('../src/core/origins.ts')
+  originGate = Promise.resolve()
+  await tk.saveProfile({ ...profile, name: 'tagged' }, PASSWORD)
+  const r = await tk.submit({ profile: 'tagged', script: '#!/bin/bash\n#PBS -N tagged\necho hi\n', watch: false, caller: { workspaceId: 'ws-2' } })
+  assert.equal(r.ok, true, r.stderr)
+  assert.match(r.command, /'-v' 'OPBS_ORCA=[A-Za-z0-9_-]+'/)
+  forgetOrigins('tagged') // as on another computer: no record of this submit
+  const snap = await tk.refresh('tagged')
+  const j = snap.jobs.find((x) => x.id === r.jobId)!
+  assert.equal(j.orca?.project, 'analysis', 'from the job itself')
+  // A script that sets its own -v gets no tag (a command-line -v would replace it).
+  const own = await tk.submit({ profile: 'tagged', script: '#!/bin/bash\n#PBS -N own\n#PBS -v FOO=1\necho hi\n', watch: false, caller: { workspaceId: 'ws-2' } })
+  assert.equal(own.ok, true, own.stderr)
+  assert.doesNotMatch(own.command, /OPBS_ORCA/)
+  await tk.deleteProfile('tagged')
+})
+
+test('a rename while a submit waits for its Orca project stops it before qsub (its connection is retired)', async () => {
+  const { readdirSync, existsSync } = await import('node:fs')
+  await tk.saveProfile({ ...profile, name: 'slow' }, PASSWORD)
+  const scripts = join(root, 'scratch', '.opbs', 'scripts')
+  const before = existsSync(scripts) ? readdirSync(scripts).length : 0
+  let release!: () => void
+  originGate = new Promise((r) => (release = r))
+  const pending = tk.submit({ profile: 'slow', script: '#!/bin/bash\n#PBS -N slow\necho hi\n', watch: false, caller: { workspaceId: 'ws-2' } })
+  // Uploaded, now waiting for the lookup: rename (which retires the old connection).
+  for (let i = 0; i < 100 && (!existsSync(scripts) || readdirSync(scripts).length === before); i++) await new Promise((r) => setTimeout(r, 30))
+  const jobsBefore = readdirSync(join(root, 'pbs')).length
+  await tk.renameProfile('slow', 'slow2')
+  release()
+  await assert.rejects(pending, /was renamed to slow2 while submitting; nothing was submitted/)
+  originGate = Promise.resolve()
+  assert.equal(readdirSync(join(root, 'pbs')).length, jobsBefore, 'no job was made')
+  await tk.deleteProfile('slow2')
+})
+
+test('an edit of the profile while a submit waits for its Orca project stops it before qsub', async () => {
+  const { readdirSync, existsSync } = await import('node:fs')
+  await tk.saveProfile({ ...profile, name: 'edited' }, PASSWORD)
+  const scripts = join(root, 'scratch', '.opbs', 'scripts')
+  const before = existsSync(scripts) ? readdirSync(scripts).length : 0
+  const jobsBefore = readdirSync(join(root, 'pbs')).length
+  let release!: () => void
+  originGate = new Promise((r) => (release = r))
+  const pending = tk.submit({ profile: 'edited', script: '#!/bin/bash\n#PBS -N edited\necho hi\n', watch: false, caller: { workspaceId: 'ws-2' } })
+  for (let i = 0; i < 100 && (!existsSync(scripts) || readdirSync(scripts).length === before); i++) await new Promise((r) => setTimeout(r, 30))
+  await tk.saveProfile({ name: 'edited', pbsBin: '/elsewhere/pbs/bin' })
+  release()
+  await assert.rejects(pending, /was changed \(login, host, port, route or PBS path\) while submitting; nothing was submitted/)
+  originGate = Promise.resolve()
+  assert.equal(readdirSync(join(root, 'pbs')).length, jobsBefore, 'no job was made')
+  await tk.deleteProfile('edited')
+})
+
+test('a connection that drops while a submit waits for its Orca project is not replaced for qsub', async () => {
+  const { readdirSync, existsSync } = await import('node:fs')
+  await tk.saveProfile({ ...profile, name: 'dropped' }, PASSWORD)
+  const scripts = join(root, 'scratch', '.opbs', 'scripts')
+  const before = existsSync(scripts) ? readdirSync(scripts).length : 0
+  const jobsBefore = readdirSync(join(root, 'pbs')).length
+  let release!: () => void
+  originGate = new Promise((r) => (release = r))
+  const pending = tk.submit({ profile: 'dropped', script: '#!/bin/bash\n#PBS -N dropped\necho hi\n', watch: false, caller: { workspaceId: 'ws-2' } })
+  for (let i = 0; i < 100 && (!existsSync(scripts) || readdirSync(scripts).length === before); i++) await new Promise((r) => setTimeout(r, 30))
+  tk.pool.peek('dropped')!.close() // the transport that wrote the script is gone
+  release()
+  await assert.rejects(pending, /connection to .* dropped while submitting; nothing was submitted/)
+  originGate = Promise.resolve()
+  assert.equal(readdirSync(join(root, 'pbs')).length, jobsBefore, 'no job was made')
+  // The next submit simply logs in again.
+  const r = await tk.submit({ profile: 'dropped', script: '#!/bin/bash\n#PBS -N dropped\necho hi\n', watch: false })
+  assert.ok(r.ok, 'a fresh submit works')
+  await tk.deleteProfile('dropped')
+})
+
 test('a rename during a submit moves its Orca project with it; a new profile taking the old name keeps its own', async () => {
   const { originsFor } = await import('../src/core/origins.ts')
   await tk.saveProfile({ ...profile, name: 'ren' }, PASSWORD)
@@ -410,11 +486,12 @@ test('a rename during a submit moves its Orca project with it; a new profile tak
   let first
   try {
     const pending = tk.submit({ profile: 'ren', script, watch: false, caller: { workspaceId: 'ws-2' } })
+    // The Orca project is looked up before qsub (it rides along in the job): let it answer.
+    release()
     // Rename once qsub has made the job, while qsub and the submit are still running.
     for (let i = 0; i < 100 && readdirSync(join(root, 'pbs')).length === jobsBefore; i++) await new Promise((r) => setTimeout(r, 50))
     assert.notEqual(readdirSync(join(root, 'pbs')).length, jobsBefore, 'qsub ran')
     await tk.renameProfile('ren', 'ren2')
-    release()
     first = await pending
   } finally {
     delete process.env.FAKE_QSUB_LINGER_MS
