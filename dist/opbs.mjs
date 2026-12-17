@@ -486,7 +486,7 @@ function chooseTargets(agent, targets = skillTargets()) {
 
 // src/cli/opbs.ts
 import { fileURLToPath } from "node:url";
-var VERSION = "0.1.4";
+var VERSION = "0.1.5";
 var BOOL_FLAGS = /* @__PURE__ */ new Set(["force", "stdin", "ack", "changes", "path", "stderr", "enabled", "no-ssh-config", "json", "help", "h", "f", "follow", "refresh", "cluster", "account", "no-tee", "no-watch", "no-push", "push", "remote", "password", "password-stdin", "all", "disabled", "restrict", "no-restrict"]);
 var OPTIONAL_VALUE = /* @__PURE__ */ new Set(["key"]);
 function parseArgs(argv) {

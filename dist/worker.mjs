@@ -24998,6 +24998,7 @@ var Toolkit = class {
   async recordOrigin(p, ticket, jobId, lookup) {
     const o = await lookup;
     if (!o) return { orca: null };
+    this.host.dashboardFile?.(o);
     const name = ticket.profile;
     if (!this.current(name, p.uid)) return { orca: null, warning: `profile ${name} was removed meanwhile, so its Orca project was not saved` };
     try {
@@ -25599,7 +25600,7 @@ function notificationTitle(e) {
 
 // src/worker/dashboard.ts
 import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync10, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync6, rmdirSync, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync10, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync8, realpathSync as realpathSync2, rmSync as rmSync6, rmdirSync, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename as basename3, dirname as dirname4, isAbsolute, join as join6 } from "node:path";
 import { createHash as createHash3 } from "node:crypto";
 
@@ -25612,7 +25613,7 @@ var DASHBOARD_FILE = `${DASHBOARD_DIR}/${DASHBOARD_NAME}`;
 function isLocalWorkspace(w) {
   return (w.hostId === "local" || w.hostId === null) && !/^(\\\\wsl(\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(w.path);
 }
-var EXCLUDE_LINE = `/${DASHBOARD_DIR}/`;
+var EXCLUDE_LINES = [`/${DASHBOARD_FILE}`, `/${DASHBOARD_DIR}/start-*/${basename3(DASHBOARD_FILE)}`];
 function focusedWorkspace(ctx, rows) {
   if (!ctx) return void 0;
   const byId = workspaceById(ctx.workspaceId, rows, isLocalWorkspace);
@@ -25623,11 +25624,13 @@ function focusedWorkspace(ctx, rows) {
 }
 function withExcludeLine(current) {
   const lines = current.split(/\r?\n/).map((l) => l.trim());
-  if (lines.some((l) => l === EXCLUDE_LINE || l === `${DASHBOARD_DIR}/` || l === DASHBOARD_DIR || l === `/${DASHBOARD_DIR}`)) return null;
+  if (lines.some((l) => l === `/${DASHBOARD_DIR}/` || l === `${DASHBOARD_DIR}/` || l === DASHBOARD_DIR || l === `/${DASHBOARD_DIR}`)) return null;
+  const missing = EXCLUDE_LINES.filter((x) => !lines.includes(x));
+  if (!missing.length) return null;
   const head = current && !current.endsWith("\n") ? `${current}
 ` : current;
-  return `${head}# OpenPBS Toolkit (Orca plugin): the dashboard's placeholder file
-${EXCLUDE_LINE}
+  return `${head}# OpenPBS Toolkit (Orca plugin): the dashboard's placeholder files
+${missing.join("\n")}
 `;
 }
 function gitPath(root, name) {
@@ -25647,7 +25650,8 @@ async function excludeFromGit(root) {
   let current = "";
   try {
     current = readFileSync8(file, "utf8");
-  } catch {
+  } catch (err) {
+    if (err.code !== "ENOENT") return false;
   }
   const next = withExcludeLine(current);
   if (next === null) return true;
@@ -25668,6 +25672,22 @@ function bounded(p, what, ms) {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 var opening = Promise.resolve();
+var folderLocks = /* @__PURE__ */ new Map();
+function inFolder(folder, work) {
+  let root = folder;
+  try {
+    root = realpathSync2(folder);
+  } catch {
+  }
+  const run = (folderLocks.get(root) ?? Promise.resolve()).then(work);
+  const tail = run.catch(() => {
+  });
+  folderLocks.set(root, tail);
+  void tail.then(() => {
+    if (folderLocks.get(root) === tail) folderLocks.delete(root);
+  });
+  return run;
+}
 function openDashboard(host) {
   const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS;
   const seen = Promise.all([bounded(host.readContext(), "which workspace is focused", ms), bounded(host.listWorkspaces(), "the workspace list", ms)]);
@@ -25705,11 +25725,11 @@ async function openNow(host, ctx, rows) {
   const why = w ? `${w.name} is not on this computer` : "Orca did not say which workspace is focused in a way this computer could find";
   return { ...opened, workspace: local.name, project, note: `Opened the dashboard in ${local.name} (on this computer), showing ${start.name}: ${why}, and its tab needs a file here.` };
 }
-async function openIn(host, w, rel, content) {
-  const path2 = join6(w.path, rel);
+async function makePlaceholder(root, rel, content) {
+  const path2 = join6(root, rel);
   const made = [];
   const dirs = [];
-  for (let d = dirname4(rel); d && d !== "." && d !== "/"; d = dirname4(d)) dirs.unshift(join6(w.path, d));
+  for (let d = dirname4(rel); d && d !== "." && d !== "/"; d = dirname4(d)) dirs.unshift(join6(root, d));
   for (const dir of dirs) {
     try {
       if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`);
@@ -25727,10 +25747,25 @@ async function openIn(host, w, rel, content) {
     if (err.code !== "EEXIST") throw err;
     if (!lstatSync(path2).isFile()) throw new Error(`${path2} exists but is not a regular file (a link or folder?); remove it and try again`);
   }
+  let excluded = false;
   try {
-    await excludeFromGit(w.path);
+    excluded = await excludeFromGit(root);
   } catch {
   }
+  return { path: path2, created, made, excluded };
+}
+function ensureDashboardFile(w) {
+  if (!isLocalWorkspace(w) || !isAbsolute(w.path) || !existsSync10(w.path)) return Promise.resolve(null);
+  return inFolder(w.path, async () => {
+    const r = await makePlaceholder(w.path, DASHBOARD_FILE, "");
+    return r.created ? { excluded: r.excluded } : null;
+  });
+}
+function openIn(host, w, rel, content) {
+  return inFolder(w.path, () => openInNow(host, w, rel, content));
+}
+async function openInNow(host, w, rel, content) {
+  const { path: path2, created, made } = await makePlaceholder(w.path, rel, content);
   try {
     await host.openEditor(w.id, rel);
   } catch (err) {
@@ -25752,12 +25787,12 @@ function dashboardProject(ctx, rows) {
 
 // src/worker/chat.ts
 import { execFile as execFile3 } from "node:child_process";
-import { accessSync, constants, existsSync as existsSync11, realpathSync as realpathSync2 } from "node:fs";
+import { accessSync, constants, existsSync as existsSync11, realpathSync as realpathSync3 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import path from "node:path";
 function realOrSame(p) {
   try {
-    return realpathSync2(p);
+    return realpathSync3(p);
   } catch {
     return p;
   }
@@ -26016,8 +26051,16 @@ async function activate(orca) {
       signal
     ),
     projects: async () => (await host.call("project.list", {})).projects,
+    dashboardFile: (o) => void (async () => {
+      const rows = (await host.call("workspace.list", {})).workspaces;
+      await giveDashboardFile(workspaceById(o.workspaceId, rows, isLocalWorkspace));
+    })().catch((err) => orca.log(`dashboard: could not prepare its file for ${o.workspace}: ${err.message}`)),
     log: (m) => orca.log(m)
   };
+  async function giveDashboardFile(w) {
+    const made = w ? await ensureDashboardFile(w) : null;
+    if (w && made) orca.log(`dashboard: created .openpbs/dashboard.opbs in ${w.name}${made.excluded ? " (kept out of Git)" : ""}, so the dashboard can open there from any computer`);
+  }
   toolkit = new Toolkit(adapter);
   const tk = toolkit;
   const pluginRoot = findPluginRoot(dirname5(fileURLToPath(import.meta.url)));
@@ -26037,7 +26080,9 @@ async function activate(orca) {
     if (!event.workspaceId) return next(event);
     let add;
     try {
-      add = launchEnv(event, (await host.call("workspace.list", {})).workspaces, { home: toolkitHome(), binDir });
+      const rows = (await host.call("workspace.list", {})).workspaces;
+      add = launchEnv(event, rows, { home: toolkitHome(), binDir });
+      if (add) void giveDashboardFile(workspaceById(event.workspaceId, rows, isLocalWorkspace)).catch((err) => orca.log(`dashboard: could not prepare its file: ${err.message}`));
     } catch {
       return next(event);
     }

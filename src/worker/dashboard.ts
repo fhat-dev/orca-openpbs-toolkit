@@ -3,7 +3,7 @@
 // workspace. The `.openpbs/` folder is added to the checkout's own `.git/info/exclude` (local to
 // this machine, unlike .gitignore), so it never shows in `git status` or reaches a commit.
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { DASHBOARD_DIR, DASHBOARD_FILE } from '../core/projectfile.ts'
@@ -41,7 +41,8 @@ export function isLocalWorkspace(w: { hostId: string | null; path: string }): bo
   return (w.hostId === 'local' || w.hostId === null) && !/^(\\\\wsl(\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(w.path)
 }
 
-const EXCLUDE_LINE = `/${DASHBOARD_DIR}/`
+/** Exactly the toolkit's placeholders: anything else a person keeps in that folder stays visible to Git. */
+const EXCLUDE_LINES = [`/${DASHBOARD_FILE}`, `/${DASHBOARD_DIR}/start-*/${basename(DASHBOARD_FILE)}`]
 
 /**
  * The `workspace.list` row of the focused workspace. Orca names a workspace in more than one way:
@@ -60,9 +61,12 @@ export function focusedWorkspace<W extends WorkspaceRow>(ctx: FocusContext, rows
 /** The exclude file with our line added, or null when it already covers the folder. */
 export function withExcludeLine(current: string): string | null {
   const lines = current.split(/\r?\n/).map((l) => l.trim())
-  if (lines.some((l) => l === EXCLUDE_LINE || l === `${DASHBOARD_DIR}/` || l === DASHBOARD_DIR || l === `/${DASHBOARD_DIR}`)) return null
+  // The whole folder, as earlier versions wrote it, covers both.
+  if (lines.some((l) => l === `/${DASHBOARD_DIR}/` || l === `${DASHBOARD_DIR}/` || l === DASHBOARD_DIR || l === `/${DASHBOARD_DIR}`)) return null
+  const missing = EXCLUDE_LINES.filter((x) => !lines.includes(x))
+  if (!missing.length) return null
   const head = current && !current.endsWith('\n') ? `${current}\n` : current
-  return `${head}# OpenPBS Toolkit (Orca plugin): the dashboard's placeholder file\n${EXCLUDE_LINE}\n`
+  return `${head}# OpenPBS Toolkit (Orca plugin): the dashboard's placeholder files\n${missing.join('\n')}\n`
 }
 
 function gitPath(root: string, name: string): Promise<string | null> {
@@ -84,8 +88,9 @@ export async function excludeFromGit(root: string): Promise<boolean> {
   let current = ''
   try {
     current = readFileSync(file, 'utf8')
-  } catch {
-    /* none yet */
+  } catch (err) {
+    // Only a missing file is empty: one that cannot be read is never replaced.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return false
   }
   const next = withExcludeLine(current)
   if (next === null) return true
@@ -120,6 +125,29 @@ function bounded<T>(p: Promise<T>, what: string, ms: number): Promise<T> {
 
 /** One open at a time: two opens never share (or clean up) each other's half-made placeholder. */
 let opening: Promise<unknown> = Promise.resolve()
+
+/**
+ * Per workspace folder: an open's placeholder work (create, editor, rollback) and a background
+ * ensure in the same folder take turns, so neither removes what the other made; work in other
+ * folders does not wait for them.
+ */
+const folderLocks = new Map<string, Promise<unknown>>()
+function inFolder<T>(folder: string, work: () => Promise<T>): Promise<T> {
+  // One lock per physical folder, whatever path (a link, another spelling) names it.
+  let root = folder
+  try {
+    root = realpathSync(folder)
+  } catch {
+    /* gone: the work itself reports it */
+  }
+  const run = (folderLocks.get(root) ?? Promise.resolve()).then(work)
+  const tail = run.catch(() => {})
+  folderLocks.set(root, tail)
+  void tail.then(() => {
+    if (folderLocks.get(root) === tail) folderLocks.delete(root)
+  })
+  return run
+}
 
 export function openDashboard(host: DashboardHost): Promise<DashboardOpened> {
   // What is focused is read now, at the click: a request waiting behind another open must not
@@ -171,18 +199,13 @@ async function openNow(host: DashboardHost, ctx: Awaited<ReturnType<DashboardHos
   return { ...opened, workspace: local.name, project, note: `Opened the dashboard in ${local.name} (on this computer), showing ${start.name}: ${why}, and its tab needs a file here.` }
 }
 
-/**
- * Create the placeholder `rel` (with `content`) when missing and open it in a local workspace.
- * An existing file is opened as it is, never rewritten. Everything is checked before anything is
- * written; a link or folder in the file's place is refused; what this call created is removed
- * again if Orca cannot open it.
- */
-async function openIn(host: DashboardHost, w: WorkspaceRow, rel: string, content: string): Promise<{ path: string; created: boolean }> {
-  const path = join(w.path, rel)
+/** Create `rel` under `root` with `content` when missing (never rewritten), kept out of Git; what it made, for a rollback. */
+async function makePlaceholder(root: string, rel: string, content: string): Promise<{ path: string; created: boolean; made: string[]; excluded: boolean }> {
+  const path = join(root, rel)
   const made: string[] = []
   // Each folder on the way (inside the workspace) must be a real folder; missing ones are made.
   const dirs: string[] = []
-  for (let d = dirname(rel); d && d !== '.' && d !== '/'; d = dirname(d)) dirs.unshift(join(w.path, d))
+  for (let d = dirname(rel); d && d !== '.' && d !== '/'; d = dirname(d)) dirs.unshift(join(root, d))
   for (const dir of dirs) {
     try {
       if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`)
@@ -200,11 +223,43 @@ async function openIn(host: DashboardHost, w: WorkspaceRow, rel: string, content
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
     if (!lstatSync(path).isFile()) throw new Error(`${path} exists but is not a regular file (a link or folder?); remove it and try again`)
   }
+  let excluded = false
   try {
-    await excludeFromGit(w.path)
+    excluded = await excludeFromGit(root)
   } catch {
     /* not fatal: the file holds nothing secret */
   }
+  return { path, created, made, excluded }
+}
+
+/**
+ * Make sure a workspace on this computer has the dashboard's placeholder, so the dashboard can
+ * open in it from any computer showing it (another computer's plugin cannot create files here).
+ * Done where PBS work happens: when an agent starts in the workspace, or a job is submitted from
+ * it. Whether it was kept out of Git when the file was created now; null when it existed or the
+ * workspace is not local.
+ * Takes turns with an open in the same folder, so it never races that open's rollback.
+ */
+export function ensureDashboardFile(w: WorkspaceRow): Promise<{ excluded: boolean } | null> {
+  if (!isLocalWorkspace(w) || !isAbsolute(w.path) || !existsSync(w.path)) return Promise.resolve(null)
+  return inFolder(w.path, async () => {
+    const r = await makePlaceholder(w.path, DASHBOARD_FILE, '')
+    return r.created ? { excluded: r.excluded } : null
+  })
+}
+
+/**
+ * Create the placeholder `rel` (with `content`) when missing and open it in a local workspace.
+ * An existing file is opened as it is, never rewritten. Everything is checked before anything is
+ * written; a link or folder in the file's place is refused; what this call created is removed
+ * again if Orca cannot open it.
+ */
+function openIn(host: DashboardHost, w: WorkspaceRow, rel: string, content: string): Promise<{ path: string; created: boolean }> {
+  return inFolder(w.path, () => openInNow(host, w, rel, content))
+}
+
+async function openInNow(host: DashboardHost, w: WorkspaceRow, rel: string, content: string): Promise<{ path: string; created: boolean }> {
+  const { path, created, made } = await makePlaceholder(w.path, rel, content)
   try {
     await host.openEditor(w.id, rel)
   } catch (err) {

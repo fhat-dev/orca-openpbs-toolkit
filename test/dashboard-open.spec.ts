@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dashboardProject, focusedWorkspace, openDashboard, withExcludeLine, type DashboardHost } from '../src/worker/dashboard.ts'
+import { dashboardProject, ensureDashboardFile, focusedWorkspace, openDashboard, withExcludeLine, type DashboardHost } from '../src/worker/dashboard.ts'
 
 function fakeHost(path: string, extra: Partial<{ hostId: string | null; focused: string | null; failOpen: boolean }> = {}) {
   const opened: [string, string][] = []
@@ -33,11 +33,11 @@ test('opens the placeholder by its workspace-relative path, kept out of git stat
   assert.equal(r.path, join(dir, '.openpbs', 'dashboard.opbs'))
   assert.deepEqual(opened, [['w1', '.openpbs/dashboard.opbs']], 'Orca takes a path relative to the workspace')
   assert.equal(readFileSync(r.path, 'utf8'), '', 'an empty placeholder')
-  assert.match(readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8'), /^\/\.openpbs\/$/m)
+  assert.match(readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8'), /^\/\.openpbs\/dashboard\.opbs$/m)
   assert.equal(execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' }), '', 'nothing shows in git status')
   const again = await openDashboard(host)
   assert.equal(again.created, false, 'a second open just opens')
-  assert.equal(readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8').match(/\.openpbs/g)!.length, 1, 'the exclude line is not repeated')
+  assert.equal(readFileSync(join(dir, '.git', 'info', 'exclude'), 'utf8').match(/\.openpbs/g)!.length, 2, 'the exclude lines are not repeated')
 })
 
 test('outside a git checkout it still opens, and touches no git file', async () => {
@@ -130,7 +130,11 @@ test('a link or folder in the placeholder\'s place is refused; a failed open cle
 })
 
 test('exclude lines: added once, after existing content, recognised in any common form', () => {
-  assert.equal(withExcludeLine('*.log'), '*.log\n# OpenPBS Toolkit (Orca plugin): the dashboard\'s placeholder file\n/.openpbs/\n')
+  assert.equal(withExcludeLine('*.log'), '*.log\n# OpenPBS Toolkit (Orca plugin): the dashboard\'s placeholder files\n/.openpbs/dashboard.opbs\n/.openpbs/start-*/dashboard.opbs\n')
+  assert.equal(withExcludeLine('/.openpbs/dashboard.opbs\n'), '/.openpbs/dashboard.opbs\n# OpenPBS Toolkit (Orca plugin): the dashboard\'s placeholder files\n/.openpbs/start-*/dashboard.opbs\n')
+  assert.equal(withExcludeLine('/.openpbs/dashboard.opbs\n/.openpbs/start-*/dashboard.opbs\n'), null)
+  // The whole folder, as earlier versions wrote it.
+  assert.equal(withExcludeLine('/.openpbs/\n'), null)
   assert.equal(withExcludeLine('.openpbs/\n'), null)
   assert.equal(withExcludeLine('/.openpbs\n'), null)
 })
@@ -238,4 +242,77 @@ test('a read that times out behind a slow open is told at once, and the slow ope
   assert.ok(Date.now() - t0 < 1000, 'not held until the first open ends')
   finish()
   assert.equal((await first).workspace, 'l')
+})
+
+test('a workspace where PBS work happens is given the dashboard file once, kept out of git; never on another host', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'opbs-dash-ensure-'))
+  execFileSync('git', ['init', '-q', dir])
+  const w = { id: 'W', name: 'w', path: dir, hostId: 'local' }
+  assert.deepEqual(await ensureDashboardFile(w), { excluded: true })
+  const file = join(dir, '.openpbs', 'dashboard.opbs')
+  assert.equal(readFileSync(file, 'utf8'), '')
+  assert.equal(execFileSync('git', ['-C', dir, 'status', '--porcelain'], { encoding: 'utf8' }), '', 'kept out of git')
+  writeFileSync(file, '{"startProject":{"key":"*","name":"All projects"}}')
+  assert.equal(await ensureDashboardFile(w), null, 'already there: left as it is')
+  assert.match(readFileSync(file, 'utf8'), /startProject/)
+  assert.equal(await ensureDashboardFile({ id: 'R', name: 'r', path: dir, hostId: 'runtime:vega' }), null, 'not on this computer')
+  assert.equal(await ensureDashboardFile({ id: 'G', name: 'g', path: join(dir, 'gone'), hostId: 'local' }), null, 'a folder that is gone')
+})
+
+test('the background file: other files in .openpbs stay visible to git, and an exclude file it cannot read is left alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'opbs-dash-vis-'))
+  execFileSync('git', ['init', '-q', dir])
+  mkdirSync(join(dir, '.openpbs'))
+  writeFileSync(join(dir, '.openpbs', 'notes.txt'), 'mine')
+  assert.ok(await ensureDashboardFile({ id: 'W', name: 'w', path: dir, hostId: 'local' }))
+  assert.match(execFileSync('git', ['-C', dir, 'status', '--porcelain', '-uall'], { encoding: 'utf8' }), /\.openpbs\/notes\.txt/)
+  assert.doesNotMatch(execFileSync('git', ['-C', dir, 'status', '--porcelain', '-uall'], { encoding: 'utf8' }), /dashboard\.opbs/)
+  if (process.getuid?.() !== 0) {
+    const other = mkdtempSync(join(tmpdir(), 'opbs-dash-unread-'))
+    execFileSync('git', ['init', '-q', other])
+    const ex = join(other, '.git', 'info', 'exclude')
+    writeFileSync(ex, 'keep-me\n')
+    chmodSync(ex, 0o200) // write-only
+    try {
+      assert.deepEqual(await ensureDashboardFile({ id: 'O', name: 'o', path: other, hostId: 'local' }), { excluded: false }, 'not claimed as kept out of git')
+    } finally {
+      chmodSync(ex, 0o600)
+    }
+    assert.equal(readFileSync(ex, 'utf8'), 'keep-me\n', 'never replaced')
+  }
+})
+
+test('an editor open waiting in one workspace does not hold up the background file in another', async () => {
+  const a = mkdtempSync(join(tmpdir(), 'opbs-dash-a-'))
+  const b = mkdtempSync(join(tmpdir(), 'opbs-dash-b-'))
+  let finish!: () => void
+  const host: DashboardHost = {
+    readContext: async () => ({ workspaceId: 'A' }),
+    listWorkspaces: async () => [{ id: 'A', name: 'a', path: a, hostId: 'local' }],
+    openEditor: () => new Promise<void>((r) => (finish = r))
+  }
+  const pending = openDashboard(host)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.ok(await ensureDashboardFile({ id: 'B', name: 'b', path: b, hostId: 'local' }), 'not held up')
+  finish()
+  await pending
+})
+
+test('an open and the background file take turns in one folder even when it is named through a link', async () => {
+  const real = mkdtempSync(join(tmpdir(), 'opbs-dash-real-'))
+  const link = join(mkdtempSync(join(tmpdir(), 'opbs-dash-link-')), 'ws')
+  symlinkSync(real, link)
+  let fail!: (e: Error) => void
+  const host: DashboardHost = {
+    readContext: async () => ({ workspaceId: 'R' }),
+    listWorkspaces: async () => [{ id: 'R', name: 'r', path: real, hostId: 'local' }],
+    openEditor: () => new Promise<void>((_, reject) => (fail = reject))
+  }
+  const pending = openDashboard(host)
+  await new Promise((r) => setTimeout(r, 10))
+  const ensured = ensureDashboardFile({ id: 'L', name: 'l', path: link, hostId: 'local' })
+  fail(new Error('editor refused'))
+  await assert.rejects(pending, /editor refused/)
+  assert.ok(await ensured, 'made after the failed open cleaned up')
+  assert.ok(existsSync(join(real, '.openpbs', 'dashboard.opbs')), 'and it is still there')
 })

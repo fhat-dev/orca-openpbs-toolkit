@@ -83,6 +83,7 @@ const secrets = new Map<string, string>()
 const chats: { sessionId: string; text: string }[] = []
 /** Holds every Orca-project lookup until it resolves (to rename a profile mid-submit). */
 let originGate: Promise<void> = Promise.resolve()
+const dashboardFiles: string[] = []
 /** Holds every secret deletion (to act while a rename is still finishing). */
 let passwordGate: Promise<void> = Promise.resolve()
 /** Holds every secret write (to act while a rename copies the password). */
@@ -113,6 +114,7 @@ const tk = new Toolkit({
         { id: 'ws-2', name: 'plots', project: 'analysis', projectId: 'proj-2', path: join(root, 'nowhere'), branch: null, hostId: 'local' }
       ]
     })),
+  dashboardFile: (o) => void dashboardFiles.push(o.workspace),
   log: () => {}
 })
 await tk.start()
@@ -407,6 +409,7 @@ test('a job carries its Orca project: a computer with no record of it (the lapto
   const snap = await tk.refresh('tagged')
   const j = snap.jobs.find((x) => x.id === r.jobId)!
   assert.equal(j.orca?.project, 'analysis', 'from the job itself')
+  assert.ok(dashboardFiles.includes('plots'), 'the workspace it came from is given the dashboard file')
   // A script that sets its own -v gets no tag (a command-line -v would replace it).
   const own = await tk.submit({ profile: 'tagged', script: '#!/bin/bash\n#PBS -N own\n#PBS -v FOO=1\necho hi\n', watch: false, caller: { workspaceId: 'ws-2' } })
   assert.equal(own.ok, true, own.stderr)

@@ -210,7 +210,9 @@ this computer it is `.openpbs/dashboard.opbs`, kept out of Git. With a workspace
 focused (SSH or a remote Orca server), the dashboard opens there when that workspace already has
 the file, else in the local workspace used most recently, in a placeholder of its own for that
 project (`.openpbs/start-…/dashboard.opbs`, written once) that names the project to start on (all
-projects when Orca names a focus this computer cannot find).
+projects when Orca names a focus this computer cannot find). The toolkit on a remote Orca server
+creates that file itself in its workspaces where PBS work happens (when an agent starts in one, or
+a job is submitted from one), so the dashboard opens right there from the computer showing it.
 
 </details>
 

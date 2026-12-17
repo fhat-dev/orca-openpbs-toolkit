@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { Toolkit, type HostAdapter, type ToolkitSettings } from './service.ts'
 import { ensureDir, toolkitHome } from '../core/paths.ts'
 import { readLatest } from '../core/store.ts'
-import { dashboardProject, isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
+import { dashboardProject, ensureDashboardFile, isLocalWorkspace, openDashboard as openDashboardIn } from './dashboard.ts'
 import { projectSnapshot } from '../core/store.ts'
 import type { ProfileInput } from '../core/profiles.ts'
 import '../panel/protocol.ts'
 import { bundledSkillDir, findPluginRoot, updateInstalledSkills } from '../core/skill.ts'
 import { checkChatCli, describeSession, findOrcaCli, sendToChat } from './chat.ts'
 import { passwordFileWarning, passwordStore } from './passwords.ts'
-import { resolveOrigin } from '../core/origins.ts'
+import { resolveOrigin, workspaceById, type WorkspaceRow } from '../core/origins.ts'
 import { launchEnv } from './launch.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
@@ -156,7 +156,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         signal
       ),
     projects: async () => (await host.call('project.list', {})).projects,
+    dashboardFile: (o) =>
+      void (async () => {
+        const rows = (await host.call('workspace.list', {})).workspaces
+        await giveDashboardFile(workspaceById(o.workspaceId, rows, isLocalWorkspace))
+      })().catch((err: Error) => orca.log(`dashboard: could not prepare its file for ${o.workspace}: ${err.message}`)),
     log: (m) => orca.log(m)
+  }
+
+  // The dashboard's placeholder in a workspace on this computer where PBS work happens, so the
+  // dashboard can open there from another computer showing it (whose plugin cannot create it).
+  async function giveDashboardFile(w: WorkspaceRow | undefined): Promise<void> {
+    const made = w ? await ensureDashboardFile(w) : null
+    if (w && made) orca.log(`dashboard: created .openpbs/dashboard.opbs in ${w.name}${made.excluded ? ' (kept out of Git)' : ''}, so the dashboard can open there from any computer`)
   }
 
   toolkit = new Toolkit(adapter)
@@ -183,7 +195,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (!event.workspaceId) return next(event)
     let add: Record<string, string> | null
     try {
-      add = launchEnv(event, (await host.call('workspace.list', {})).workspaces, { home: toolkitHome(), binDir })
+      const rows = (await host.call('workspace.list', {})).workspaces
+      add = launchEnv(event, rows, { home: toolkitHome(), binDir })
+      // In the background: the launch never waits for it.
+      if (add) void giveDashboardFile(workspaceById(event.workspaceId, rows, isLocalWorkspace)).catch((err: Error) => orca.log(`dashboard: could not prepare its file: ${err.message}`))
     } catch {
       return next(event)
     }
