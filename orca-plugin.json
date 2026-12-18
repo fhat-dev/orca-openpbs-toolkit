@@ -2,12 +2,13 @@
   "manifestVersion": 2,
   "id": "openpbs-toolkit",
   "name": "OpenPBS Toolkit",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "PBS Pro / OpenPBS clusters for agents in Orca: saved cluster profiles with unattended SSH (keys or a stored password), job monitor, live job logs, and job-finished events posted to chat-view agents and desktop notifications.",
   "author": { "name": "miaopas" },
   "repository": "https://github.com/fhat-dev/orca-openpbs-toolkit",
   "homepage": "https://github.com/fhat-dev/orca-openpbs-toolkit",
   "license": "MIT",
+  "icon": "images/icon.png",
   "cover": { "path": "images/store/cover.png", "alt": "The OpenPBS dashboard in Orca: a running fine-tuning job selected among recent jobs, with its live log" },
   "screenshots": [
     { "path": "images/store/log.png", "alt": "The dashboard: jobs with state, resources and walltime, and a running job's live log", "caption": "Every job, with a live log" },
@@ -31,7 +32,7 @@
       { "id": "pbs", "title": "OpenPBS", "icon": "gauge", "entry": "src/panel/panel.tsx", "ui": "components" }
     ],
     "customEditors": [
-      { "id": "dashboard", "title": "OpenPBS dashboard", "filenames": ["dashboard.opbs"], "icon": "images/dashboard-tab.png", "entry": "editor/main.ts", "frame": "isolated" }
+      { "id": "dashboard", "title": "OpenPBS dashboard", "filenames": ["dashboard.opbs"], "icon": "images/icon.png", "entry": "editor/main.ts", "frame": "isolated" }
     ],
     "commands": [
       { "id": "openpbs.refresh", "title": "OpenPBS: Refresh all profiles now" },
