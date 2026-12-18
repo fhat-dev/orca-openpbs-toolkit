@@ -6,7 +6,7 @@ import { openDashboardTab, parseCliJson, tabSelector, type TabHost } from '../sr
 
 function fakeHost() {
   const calls: [string, unknown][] = []
-  const store = new Map<string, unknown>([['dashboard.profile', 'aspire'], ['web.server', { token: 'secret' }]])
+  const store = new Map<string, unknown>([['dashboard.profile', 'hpc'], ['web.server', { token: 'secret' }]])
   const host: WebDashHost = {
     request: async (m, a) => {
       calls.push([m, a])
@@ -90,7 +90,7 @@ test('reads and writes only the dashboard\'s own storage keys', async (t) => {
   const web = await startWebDash(host)
   t.after(() => web.stop())
   const base = `/${web.token}/storage`
-  assert.deepEqual(JSON.parse((await jsonPost(web.port, `${base}/get`, { key: 'dashboard.profile' })).body), { ok: true, result: 'aspire' })
+  assert.deepEqual(JSON.parse((await jsonPost(web.port, `${base}/get`, { key: 'dashboard.profile' })).body), { ok: true, result: 'hpc' })
   assert.equal((await jsonPost(web.port, `${base}/get`, { key: 'web.server' })).status, 403)
   assert.equal((await jsonPost(web.port, `${base}/set`, { key: 'lockedProfiles', value: 'x' })).status, 403)
   assert.equal((await jsonPost(web.port, `${base}/set`, { key: 'dashboard.profile', value: { not: 'a string' } })).status, 403)
@@ -106,11 +106,11 @@ test('passes worker events and storage changes to open pages', async (t) => {
   t.after(() => web.stop())
   const got = call(web.port, `/${web.token}/events`, { readMs: 300 })
   await new Promise((r) => setTimeout(r, 100))
-  web.post('state.changed', { profile: 'aspire' })
+  web.post('state.changed', { profile: 'hpc' })
   web.storageChanged('dashboard.profile')
   web.storageChanged('lockedProfiles') // not the page's: not told
   const r = await got
-  assert.match(r.body, /event: plugin\ndata: {"event":"state.changed","payload":{"profile":"aspire"}}/)
+  assert.match(r.body, /event: plugin\ndata: {"event":"state.changed","payload":{"profile":"hpc"}}/)
   assert.match(r.body, /event: storage\ndata: {"key":"dashboard.profile"}/)
   assert.doesNotMatch(r.body, /lockedProfiles/)
   // Another site's page cannot listen.
