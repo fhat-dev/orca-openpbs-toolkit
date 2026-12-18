@@ -393,20 +393,6 @@ test('profiles tab: Export all offers a file without machine settings; Import…
   await view.unmount()
 })
 
-test('opens the dashboard page in the person\'s browser straight from the press', async () => {
-  const url = 'http://127.0.0.1:4321/key/'
-  const host = mockHost({
-    requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => ({ url }) },
-    results: { 'shell.openExternal': { opened: true } }
-  })
-  const view = await mount(panel, { host })
-  await view.press({ label: 'Open dashboard in your browser' })
-  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url }])
-  assert.deepEqual(view.refusals, [])
-  assert.deepEqual(view.errors, [])
-  await view.unmount()
-})
-
 test('with the page served, the dashboard is an Orca link to it, opened by the person and not through the worker', async () => {
   const url = 'http://127.0.0.1:4321/key/'
   const asked: unknown[] = []
@@ -416,7 +402,7 @@ test('with the page served, the dashboard is an Orca link to it, opened by the p
   })
   const view = await mount(panel, { host })
   assert.equal(view.find({ label: 'Open dashboard' }), null, 'no worker button while the page is served')
-  await view.press({ text: 'Dashboard' })
+  await view.press({ text: '↗' })
   await view.press({ text: 'Full view' })
   assert.deepEqual(host.callsOf('shell.openExternal'), [{ url }, { url }])
   assert.deepEqual(asked, [], 'the worker (Orca CLI) is not asked')
@@ -435,10 +421,9 @@ test('says once where Orca\'s link setting is, and stays quiet once dismissed', 
   await view.unmount()
 })
 
-test('no browser button when the worker serves no dashboard page', async () => {
+test('without the page, the worker\'s button opens the dashboard', async () => {
   const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => null } })
   const view = await mount(panel, { host })
-  assert.equal(view.find({ label: 'Open dashboard in your browser' }), null)
   assert.ok(view.find({ label: 'Open dashboard' }))
   assert.equal(view.find({ text: /Link routing/ }), null, 'no tip without the page')
   await view.unmount()

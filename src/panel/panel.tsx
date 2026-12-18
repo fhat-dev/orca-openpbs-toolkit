@@ -24,7 +24,6 @@ import {
   Row,
   Select,
   set,
-  shell,
   Spinner,
   Stack,
   Switch,
@@ -128,7 +127,8 @@ async function act<T>(label: string, fn: () => Promise<T>, done?: (v: T) => stri
  */
 function DashboardLink({ label, icon }: { label: string; icon?: boolean }) {
   const url = read(webUrl)
-  if (url) return <Link href={url}>{label}</Link>
+  // The panel UI has icons only on buttons, which do not follow the link setting: an arrow glyph stands in.
+  if (url) return <Link href={url}>{icon ? '↗' : label}</Link>
   return icon ? (
     <IconButton icon="open-external" label="Open dashboard" tooltip="Open the full-page dashboard" disabled={!!read(busy)} onPress={() => void openDashboard()} />
   ) : (
@@ -159,16 +159,6 @@ function LinkTip() {
 /** The full-page dashboard, for the focused project, in a tab of Orca's browser in the focused workspace. */
 async function openDashboard(): Promise<void> {
   await act('Opening the dashboard…', () => plugin.request('dashboard.open', null))
-}
-
-/** The dashboard page in the person's own browser (Orca asks once before opening 127.0.0.1). */
-async function openInBrowser(url: string): Promise<void> {
-  try {
-    const r = await shell.openExternal(url)
-    if (!r.opened) set(notice, r.reason === 'consent-unavailable' ? "Orca's window must be showing to open your browser." : 'Not opened.')
-  } catch (err) {
-    set(error, (err as Error).message)
-  }
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -1170,7 +1160,6 @@ export default function Panel() {
         <Row gap="xs" align="center">
           {p ? connBadge(p) : null}
           {p ? <DashboardLink label="Dashboard" icon /> : null}
-          {p && read(webUrl) ? <IconButton icon="globe" label="Open dashboard in your browser" tooltip="Open the full-page dashboard in your own web browser" onPress={() => void openInBrowser(read(webUrl)!)} /> : null}
           {p ? <IconButton icon="refresh" label="Refresh now" disabled={!!b} onPress={() => void act('Refreshing…', () => plugin.request('refresh', { name: p.name }))} /> : null}
         </Row>
       </Row>

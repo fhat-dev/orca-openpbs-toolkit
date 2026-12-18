@@ -33,7 +33,7 @@ declare module 'orca' {
     'snapshot.get': { input: { profile: string; orcaProject?: string; currentProject?: string }; output: (Snapshot & { orcaSummary?: ProjectSummary }) | null }
     /** Open the dashboard in a tab of Orca's browser in the focused workspace (or show the one there); `url` is its address. */
     'dashboard.open': { input: Record<string, never> | null; output: { workspace: string; url: string; reused: boolean } }
-    /** The dashboard page's address, for "Open in your browser"; null when the page is not served. */
+    /** The dashboard page's address, for the sidebar's link; null when the page is not served. */
     'dashboard.url': { input: Record<string, never> | null; output: { url: string } | null }
     /** The Orca project of the focused workspace, or null when Orca names none. */
     'orca.current': { input: Record<string, never> | null; output: { projectId: string | null; project: string; workspaceId: string; workspace: string } | null }
