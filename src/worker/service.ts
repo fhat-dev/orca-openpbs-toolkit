@@ -126,8 +126,6 @@ export interface HostAdapter {
   describeSession?(sessionId: string): Promise<SessionInfo | null>
   /** Whether chat delivery can work here, and why not; for `opbs doctor` and watch replies. */
   chatStatus?(): { ok: boolean; message: string; /** A send has gone through, so the running Orca (not only its CLI) supports it. */ verified?: boolean; /** A check of the launcher is still running; `ok` is the previous result. */ checking?: boolean }
-  /** A job was submitted from this Orca workspace: give it the dashboard's placeholder (in the background). */
-  dashboardFile?(o: OrcaOrigin): void
   /** The Orca workspace and project a caller is in, or null when it is in none Orca knows. */
   orcaOrigin?(caller: Caller, signal: AbortSignal): Promise<OrcaOrigin | null>
   /** Orca's projects on every host it reaches (`project.list`), to match a job's carried project to this computer's id for it. */
@@ -1251,7 +1249,6 @@ export class Toolkit {
   private async recordOrigin(p: Profile, ticket: { profile: string }, jobId: string, lookup: Promise<OrcaOrigin | null>): Promise<{ orca: OrcaOrigin | null; warning?: string }> {
     const o = await lookup
     if (!o) return { orca: null }
-    this.host.dashboardFile?.(o)
     // Read the name now: the profile may have been renamed while qsub or the lookup ran.
     const name = ticket.profile
     if (!this.current(name, p.uid)) return { orca: null, warning: `profile ${name} was removed meanwhile, so its Orca project was not saved` }

@@ -9,7 +9,7 @@ import { Toolkit, type HostAdapter, type ToolkitSettings } from './service.ts'
 import { ensureDir, toolkitHome } from '../core/paths.ts'
 import { readLatest } from '../core/store.ts'
 import { findJob } from '../core/events.ts'
-import { dashboardProject, ensureDashboardFile, isLocalWorkspace, openDashboard as openDashboardIn, readFocus } from './dashboard.ts'
+import { dashboardProject, isLocalWorkspace, readFocus } from './dashboard.ts'
 import { projectSnapshot } from '../core/store.ts'
 import { connectionPin, loadProfiles, type ProfileInput } from '../core/profiles.ts'
 import { liveLogDir } from '../core/livelog.ts'
@@ -171,19 +171,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         signal
       ),
     projects: async () => (await host.call('project.list', {})).projects,
-    dashboardFile: (o) =>
-      void (async () => {
-        const rows = (await host.call('workspace.list', {})).workspaces
-        await giveDashboardFile(workspaceById(o.workspaceId, rows, isLocalWorkspace))
-      })().catch((err: Error) => orca.log(`dashboard: could not prepare its file for ${o.workspace}: ${err.message}`)),
     log: (m) => orca.log(m)
-  }
-
-  // The dashboard's placeholder in a workspace on this computer where PBS work happens, so the
-  // dashboard can open there from another computer showing it (whose plugin cannot create it).
-  async function giveDashboardFile(w: WorkspaceRow | undefined): Promise<void> {
-    const made = w ? await ensureDashboardFile(w) : null
-    if (w && made) orca.log(`dashboard: created .openpbs/dashboard.opbs in ${w.name}${made.excluded ? ' (kept out of Git)' : ''}, so the dashboard can open there from any computer`)
   }
 
   toolkit = new Toolkit(adapter)
@@ -212,8 +200,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       const rows = (await host.call('workspace.list', {})).workspaces
       add = launchEnv(event, rows, { home: toolkitHome(), binDir })
-      // In the background: the launch never waits for it.
-      if (add) void giveDashboardFile(workspaceById(event.workspaceId, rows, isLocalWorkspace)).catch((err: Error) => orca.log(`dashboard: could not prepare its file: ${err.message}`))
     } catch {
       return next(event)
     }
@@ -241,8 +227,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     listProjects: shared(async () => (await host.call('project.list', {})).projects),
     log: (m: string) => orca.log(m)
   }
-  const openDashboard = (focus?: ReturnType<typeof readFocus>) =>
-    openDashboardIn({ ...focusHost, openEditor: async (workspaceId, path) => void (await host.call('editor.open', { workspaceId, path })) }, focus)
 
   orca.commands.register('openpbs.installSkill', async () => {
     const r = tk.installSkillForAgents()
@@ -262,52 +246,46 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
     return a
   }
-  /** In Orca's browser (the default), else (or when that fails) as an editor tab on a placeholder file. */
+  /** In Orca's browser, as a tab of the focused workspace (the dashboard's only full-page view). */
   let tabOpening: Promise<unknown> = Promise.resolve()
-  const openAnyDashboard = async (): Promise<{ path: string; created: boolean; workspace: string; note?: string; inBrowser?: boolean }> => {
-    // Read now, at the click (before anything else is awaited): an open queued behind another,
-    // or behind a slow settings read, keeps the workspace it was asked for.
+  const openAnyDashboard = async (): Promise<{ workspace: string; url: string; reused: boolean }> => {
+    // Read now, at the click: an open queued behind another keeps the workspace it was asked for.
     const focus = readFocus(focusHost)
     focus.catch(() => {})
-    const mode = (await orca.settings.get().catch(() => ({}) as Record<string, unknown>)).dashboardOpensIn
     const web = webDash
-    if (mode === 'editor' || !web) return openDashboard(focus)
+    if (!web) throw new Error("the dashboard's page is not being served (see the plugin's log); restart the plugin and try again")
     const cli = chatCli()
+    if (!cli) throw new Error("Orca's CLI was not found, and the dashboard opens through it; see the plugin's log")
     // The page's key never goes into a message or the log.
     const redact = (t: string) => t.split(web.token).join('<key>')
-    try {
-      if (!cli) throw new Error("Orca's CLI was not found")
-      const run = tabOpening.then(() =>
-        openDashboardTab(
-          {
-            ...focusHost,
-            cli: async (args) => {
-              const r = await runOrca(cli, args, 30_000)
-              if (r.launchFailed) return { ok: false, error: redact(r.error ?? 'could not start the Orca CLI') }
-              const a = parseCliJson(r.stdout, r.stderr.trim() || r.error || 'no answer', redact, r.exitOk)
-              return a.ok ? a : { ok: false, error: a.error, uncertain: a.uncertain || !r.ran }
-            },
-            url: (start) => web.url(start),
-            base: web.base
+    const run = tabOpening.then(() =>
+      openDashboardTab(
+        {
+          ...focusHost,
+          cli: async (args) => {
+            const r = await runOrca(cli, args, 30_000)
+            if (r.launchFailed) return { ok: false, error: redact(r.error ?? 'could not start the Orca CLI') }
+            const a = parseCliJson(r.stdout, r.stderr.trim() || r.error || 'no answer', redact, r.exitOk)
+            return a.ok ? a : { ok: false, error: a.error, uncertain: a.uncertain || !r.ran }
           },
-          focus
-        )
+          url: (start) => web.url(start),
+          base: web.base
+        },
+        focus
       )
-      tabOpening = run.catch(() => {})
+    )
+    tabOpening = run.catch(() => {})
+    try {
       const t = await run
-      return { path: t.url, created: false, workspace: t.workspace, inBrowser: true }
+      return { workspace: t.workspace, url: t.url, reused: t.reused }
     } catch (err) {
-      const why = redact((err as Error).message)
-      if (err instanceof TabUncertain) throw new Error(why)
-      orca.log(`dashboard: not opened in Orca's browser (${why}); opening it as an editor tab`)
-      const r = await openDashboard(focus)
-      return { ...r, note: [`Orca's browser could not open the dashboard (${why}), so it opened as an editor tab.`, r.note].filter(Boolean).join(' ') }
+      throw new Error(redact((err as Error).message))
     }
   }
 
   orca.commands.register('openpbs.dashboard', async () => {
     const r = await openAnyDashboard()
-    return r.note ?? (r.inBrowser ? `Opened the dashboard in Orca's browser, in ${r.workspace}` : r.created ? `Created ${r.path}` : `Opened ${r.path}`)
+    return `${r.reused ? 'Showed' : 'Opened'} the dashboard in Orca's browser, in ${r.workspace}`
   })
 
   orca.commands.register('openpbs.refresh', async () => {

@@ -33,7 +33,7 @@ declare module 'orca' {
     'snapshot.get': { input: { profile: string; orcaProject?: string; currentProject?: string }; output: (Snapshot & { orcaSummary?: ProjectSummary }) | null }
     /** Open (creating if missing) the focused workspace's .cluster.opbs in the dashboard. */
     /** Open the dashboard: in Orca's browser (the default; `path` is then its address), else as an editor tab. */
-    'dashboard.open': { input: Record<string, never> | null; output: { path: string; created: boolean; workspace: string; note?: string; inBrowser?: boolean } }
+    'dashboard.open': { input: Record<string, never> | null; output: { workspace: string; url: string; reused: boolean } }
     /** The dashboard page's address, for "Open in your browser"; null when the page is not served. */
     'dashboard.url': { input: Record<string, never> | null; output: { url: string } | null }
     /** The Orca project of the focused workspace, or null when Orca names none. */

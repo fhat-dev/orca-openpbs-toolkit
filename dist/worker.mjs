@@ -6538,7 +6538,7 @@ var require_keyParser = __commonJS({
     var {
       createDecipheriv,
       createECDH,
-      createHash: createHash4,
+      createHash: createHash3,
       createHmac,
       createSign,
       createVerify,
@@ -7226,11 +7226,11 @@ ${formatted}-----END ${type} KEY-----`;
                 );
               }
               const ivSlice = bufferSlice(cipherIV, 0, 8);
-              let cipherKey = createHash4("md5").update(passphrase).update(ivSlice).digest();
+              let cipherKey = createHash3("md5").update(passphrase).update(ivSlice).digest();
               while (cipherKey.length < encInfo.keyLen) {
                 cipherKey = combineBuffers(
                   cipherKey,
-                  createHash4("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
+                  createHash3("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
                 );
               }
               if (cipherKey.length > encInfo.keyLen)
@@ -7395,8 +7395,8 @@ ${formatted}-----END ${type} KEY-----`;
         if (encrypted) {
           const encInfo = CIPHER_INFO[cipherName];
           let cipherKey = combineBuffers(
-            createHash4("sha1").update(PPK_PP1).update(passphrase).digest(),
-            createHash4("sha1").update(PPK_PP2).update(passphrase).digest()
+            createHash3("sha1").update(PPK_PP1).update(passphrase).digest(),
+            createHash3("sha1").update(PPK_PP2).update(passphrase).digest()
           );
           if (cipherKey.length > encInfo.keyLen)
             cipherKey = bufferSlice(cipherKey, 0, encInfo.keyLen);
@@ -7436,7 +7436,7 @@ ${formatted}-----END ${type} KEY-----`;
           passphrase = EMPTY_PASSPHRASE;
         const calcMAC = createHmac(
           "sha1",
-          createHash4("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
+          createHash3("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
         ).update(macData).digest("hex");
         if (calcMAC !== mac) {
           if (encrypted) {
@@ -7780,7 +7780,7 @@ var require_agent = __commonJS({
     var { Duplex } = __require("stream");
     var { resolve } = __require("path");
     var { readFile: readFile2 } = __require("fs");
-    var { execFile: execFile4, spawn } = __require("child_process");
+    var { execFile: execFile3, spawn } = __require("child_process");
     var { isParsedKey, parseKey } = require_keyParser();
     var {
       makeBufferParser,
@@ -8001,7 +8001,7 @@ var require_agent = __commonJS({
             if (err) {
               if (triedCygpath)
                 return cb(new Error("Invalid cygwin unix socket path"));
-              execFile4("cygpath", ["-w", socketPath], (err2, stdout, stderr) => {
+              execFile3("cygpath", ["-w", socketPath], (err2, stdout, stderr) => {
                 if (err2 || stdout.length === 0)
                   return cb(new Error("Invalid cygwin unix socket path"));
                 triedCygpath = true;
@@ -9758,7 +9758,7 @@ var require_kex = __commonJS({
       createDiffieHellman,
       createDiffieHellmanGroup,
       createECDH,
-      createHash: createHash4,
+      createHash: createHash3,
       createPublicKey,
       diffieHellman,
       generateKeyPairSync,
@@ -10184,7 +10184,7 @@ var require_kex = __commonJS({
               DISCONNECT_REASON.KEY_EXCHANGE_FAILED
             );
           }
-          const hash = createHash4(this.hashName);
+          const hash = createHash3(this.hashName);
           hashString(hash, isServer ? this._remoteIdentRaw : this._identRaw);
           hashString(hash, isServer ? this._identRaw : this._remoteIdentRaw);
           hashString(hash, isServer ? this._remoteKexinit : this._kexinit);
@@ -11192,9 +11192,9 @@ var require_kex = __commonJS({
     function generateKEXVal(len, hashName, secret, exchangeHash, sessionID, char) {
       let ret;
       if (len) {
-        let digest = createHash4(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
+        let digest = createHash3(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
         while (digest.length < len) {
-          const chunk = createHash4(hashName).update(secret).update(exchangeHash).update(digest).digest();
+          const chunk = createHash3(hashName).update(secret).update(exchangeHash).update(digest).digest();
           const extended = Buffer.allocUnsafe(digest.length + chunk.length);
           extended.set(digest, 0);
           extended.set(chunk, digest.length);
@@ -16629,7 +16629,7 @@ var require_client = __commonJS({
   "node_modules/ssh2/lib/client.js"(exports, module) {
     "use strict";
     var {
-      createHash: createHash4,
+      createHash: createHash3,
       getHashes,
       randomFillSync
     } = __require("crypto");
@@ -16851,7 +16851,7 @@ var require_client = __commonJS({
           }
           hostVerifier2 = (key, verify) => {
             if (hashAlgo)
-              key = createHash4(hashAlgo).update(key).digest("hex");
+              key = createHash3(hashAlgo).update(key).digest("hex");
             const ret = hashCb(key, verify);
             if (ret !== void 0)
               verify(ret);
@@ -20152,9 +20152,9 @@ var require_lib2 = __commonJS({
 });
 
 // src/worker/main.ts
-import { chmodSync as chmodSync2, existsSync as existsSync12, readFileSync as readFileSync9, writeFileSync as writeFileSync5 } from "node:fs";
+import { chmodSync as chmodSync2, existsSync as existsSync11, readFileSync as readFileSync8, writeFileSync as writeFileSync4 } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { dirname as dirname5, join as join7 } from "node:path";
+import { dirname as dirname4, join as join6 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/core/origins.ts
@@ -25003,7 +25003,6 @@ var Toolkit = class {
   async recordOrigin(p, ticket, jobId, lookup) {
     const o = await lookup;
     if (!o) return { orca: null };
-    this.host.dashboardFile?.(o);
     const name = ticket.profile;
     if (!this.current(name, p.uid)) return { orca: null, warning: `profile ${name} was removed meanwhile, so its Orca project was not saved` };
     try {
@@ -25604,17 +25603,6 @@ function notificationTitle(e) {
 }
 
 // src/worker/dashboard.ts
-import { execFile as execFile2 } from "node:child_process";
-import { existsSync as existsSync10, lstatSync, mkdirSync as mkdirSync3, readFileSync as readFileSync8, realpathSync as realpathSync2, rmSync as rmSync6, rmdirSync, writeFileSync as writeFileSync4 } from "node:fs";
-import { basename as basename3, dirname as dirname4, isAbsolute, join as join6 } from "node:path";
-import { createHash as createHash3 } from "node:crypto";
-
-// src/core/projectfile.ts
-var DASHBOARD_DIR = ".openpbs";
-var DASHBOARD_NAME = "dashboard.opbs";
-var DASHBOARD_FILE = `${DASHBOARD_DIR}/${DASHBOARD_NAME}`;
-
-// src/worker/dashboard.ts
 function unlistedProject(ctx, projects) {
   const id = ctx?.workspaceId;
   const cut = id ? id.indexOf("::") : -1;
@@ -25625,7 +25613,6 @@ function unlistedProject(ctx, projects) {
 function isLocalWorkspace(w) {
   return (w.hostId === "local" || w.hostId === null) && !/^(\\\\wsl(\.localhost|\$)\\|\/\/wsl\.localhost\/)/i.test(w.path);
 }
-var EXCLUDE_LINES = [`/${DASHBOARD_FILE}`, `/${DASHBOARD_DIR}/start-*/${basename3(DASHBOARD_FILE)}`];
 function focusedWorkspace(ctx, rows) {
   if (!ctx) return void 0;
   const byId = workspaceById(ctx.workspaceId, rows, isLocalWorkspace);
@@ -25635,43 +25622,6 @@ function focusedWorkspace(ctx, rows) {
   const ofProject = cut > 0 ? ctx.workspaceId.slice(0, cut) : null;
   const byName = rows.filter((r) => r.name === ctx.displayName && (r.branch ?? "") === (ctx.branch ?? "") && (ofProject === null || r.projectId === ofProject));
   return byName.length === 1 ? byName[0] : void 0;
-}
-function withExcludeLine(current) {
-  const lines = current.split(/\r?\n/).map((l) => l.trim());
-  if (lines.some((l) => l === `/${DASHBOARD_DIR}/` || l === `${DASHBOARD_DIR}/` || l === DASHBOARD_DIR || l === `/${DASHBOARD_DIR}`)) return null;
-  const missing = EXCLUDE_LINES.filter((x) => !lines.includes(x));
-  if (!missing.length) return null;
-  const head = current && !current.endsWith("\n") ? `${current}
-` : current;
-  return `${head}# OpenPBS Toolkit (Orca plugin): the dashboard's placeholder files
-${missing.join("\n")}
-`;
-}
-function gitPath(root, name) {
-  return new Promise((resolve) => {
-    execFile2("git", ["-C", root, "rev-parse", "--git-path", name], { timeout: 1e4, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout.trim() || null));
-  });
-}
-async function excludeFromGit(root) {
-  try {
-    lstatSync(join6(root, ".git"));
-  } catch {
-    return false;
-  }
-  const reported = await gitPath(root, "info/exclude");
-  if (!reported) return false;
-  const file = isAbsolute(reported) ? reported : join6(root, reported);
-  let current = "";
-  try {
-    current = readFileSync8(file, "utf8");
-  } catch (err) {
-    if (err.code !== "ENOENT") return false;
-  }
-  const next = withExcludeLine(current);
-  if (next === null) return true;
-  mkdirSync3(dirname4(file), { recursive: true });
-  writeFileSync4(file, next);
-  return true;
 }
 function projectOf(w) {
   const o = originOf(w);
@@ -25685,23 +25635,6 @@ function bounded(p, what, ms) {
   });
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
-var opening = Promise.resolve();
-var folderLocks = /* @__PURE__ */ new Map();
-function inFolder(folder, work) {
-  let root = folder;
-  try {
-    root = realpathSync2(folder);
-  } catch {
-  }
-  const run = (folderLocks.get(root) ?? Promise.resolve()).then(work);
-  const tail = run.catch(() => {
-  });
-  folderLocks.set(root, tail);
-  void tail.then(() => {
-    if (folderLocks.get(root) === tail) folderLocks.delete(root);
-  });
-  return run;
-}
 function readFocus(host) {
   const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS;
   const seen = Promise.all([bounded(host.readContext(), "which workspace is focused", ms), bounded(host.listWorkspaces(), "the workspace list", ms)]);
@@ -25711,124 +25644,25 @@ function readFocus(host) {
     return [ctx, rows, list];
   });
 }
-function openDashboard(host, focus) {
-  const withProjects = focus ?? readFocus(host);
-  withProjects.catch(() => {
-  });
-  const run = opening.then(() => withProjects).then(([ctx, rows, list]) => openNow(host, ctx, rows, list));
-  opening = run.catch(() => {
-  });
-  return withProjects.then(() => run);
-}
-async function openNow(host, ctx, rows, projects) {
-  const w = focusedWorkspace(ctx, rows);
-  const project = w ? projectOf(w) : unlistedProject(ctx, projects);
-  if (w && isLocalWorkspace(w) && isAbsolute(w.path)) {
-    if (!existsSync10(w.path)) throw new Error(`${w.name}'s folder ${w.path} no longer exists (moved or renamed?); open the project from its new place`);
-    return { ...await openIn(host, w, DASHBOARD_FILE, ""), workspace: w.name, project };
-  }
-  if (w) {
-    try {
-      await host.openEditor(w.id, DASHBOARD_FILE);
-      return { path: `${w.path.replace(/\/+$/, "")}/${DASHBOARD_FILE}`, created: false, workspace: w.name, project };
-    } catch (err) {
-      host.log?.(`dashboard: ${w.name} is on another host and has no placeholder there (${err.message}); opening it in a workspace on this computer`);
-    }
-  } else if (ctx?.workspaceId || ctx?.displayName) {
-    const hosts = [...new Set(rows.map((r) => r.hostId ?? "none"))].join(", ");
-    const named = rows.filter((r) => r.name === ctx.displayName).length;
-    host.log?.(`dashboard: Orca's focused workspace ${JSON.stringify({ workspaceId: ctx.workspaceId ?? null, displayName: ctx.displayName ?? null, branch: ctx.branch ?? null })} matches none of the ${rows.length} it lists (hosts: ${hosts}; ${named} named like it; project ${project ? "found" : "not found"} in Orca's project list)`);
-    if (ctx.workspaceId) {
-      try {
-        await host.openEditor(ctx.workspaceId, DASHBOARD_FILE);
-        return { path: DASHBOARD_FILE, created: false, workspace: ctx.displayName || ctx.workspaceId, project };
-      } catch (err) {
-        host.log?.(`dashboard: could not open it there by that id (${err.message}); opening in a workspace on this computer`);
-      }
-    }
-  }
-  const local = rows.filter((r) => isLocalWorkspace(r) && isAbsolute(r.path) && existsSync10(r.path)).sort((a, b) => (b.status?.lastActivityAt ?? 0) - (a.status?.lastActivityAt ?? 0))[0];
-  if (!local) throw new Error(ctx ? "the dashboard opens as a tab in a project or folder on this computer; add one to Orca (any folder will do)" : "open a project or folder in Orca first: the dashboard opens as a tab in it");
-  const start = project ? { key: projectKey(project), name: project.project } : { key: ALL_PROJECTS, name: "All projects" };
-  const rel = `${DASHBOARD_DIR}/start-${createHash3("sha256").update(start.key).digest("hex").slice(0, 12)}/${basename3(DASHBOARD_FILE)}`;
-  const opened = await openIn(host, local, rel, JSON.stringify({ startProject: start }) + "\n");
-  const why = w ? `${w.name} is not on this computer` : "Orca did not say which workspace is focused in a way this computer could find";
-  return { ...opened, workspace: local.name, project, note: `Opened the dashboard in ${local.name} (on this computer), showing ${start.name}: ${why}, and its tab needs a file here.` };
-}
-async function makePlaceholder(root, rel, content) {
-  const path2 = join6(root, rel);
-  const made = [];
-  const dirs = [];
-  for (let d = dirname4(rel); d && d !== "." && d !== "/"; d = dirname4(d)) dirs.unshift(join6(root, d));
-  for (const dir of dirs) {
-    try {
-      if (!lstatSync(dir).isDirectory()) throw new Error(`${dir} exists but is not a folder; remove it and try again`);
-    } catch (err) {
-      if (err.code !== "ENOENT") throw err;
-      mkdirSync3(dir);
-      made.push(dir);
-    }
-  }
-  let created = false;
-  try {
-    writeFileSync4(path2, content, { flag: "wx" });
-    created = true;
-  } catch (err) {
-    if (err.code !== "EEXIST") throw err;
-    if (!lstatSync(path2).isFile()) throw new Error(`${path2} exists but is not a regular file (a link or folder?); remove it and try again`);
-  }
-  let excluded = false;
-  try {
-    excluded = await excludeFromGit(root);
-  } catch {
-  }
-  return { path: path2, created, made, excluded };
-}
-function ensureDashboardFile(w) {
-  if (!isLocalWorkspace(w) || !isAbsolute(w.path) || !existsSync10(w.path)) return Promise.resolve(null);
-  return inFolder(w.path, async () => {
-    const r = await makePlaceholder(w.path, DASHBOARD_FILE, "");
-    return r.created ? { excluded: r.excluded } : null;
-  });
-}
-function openIn(host, w, rel, content) {
-  return inFolder(w.path, () => openInNow(host, w, rel, content));
-}
-async function openInNow(host, w, rel, content) {
-  const { path: path2, created, made } = await makePlaceholder(w.path, rel, content);
-  try {
-    await host.openEditor(w.id, rel);
-  } catch (err) {
-    if (created) rmSync6(path2, { force: true });
-    for (const dir of made.reverse()) {
-      try {
-        rmdirSync(dir);
-      } catch {
-      }
-    }
-    throw err;
-  }
-  return { path: path2, created };
-}
 function dashboardProject(ctx, rows, projects = []) {
   const w = focusedWorkspace(ctx, rows);
   return w ? projectOf(w) : unlistedProject(ctx, projects);
 }
 
 // src/worker/chat.ts
-import { execFile as execFile3 } from "node:child_process";
-import { accessSync, constants, existsSync as existsSync11, realpathSync as realpathSync3 } from "node:fs";
+import { execFile as execFile2 } from "node:child_process";
+import { accessSync, constants, existsSync as existsSync10, realpathSync as realpathSync2 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import path from "node:path";
 function realOrSame(p) {
   try {
-    return realpathSync3(p);
+    return realpathSync2(p);
   } catch {
     return p;
   }
 }
 var IN_ORCA_INSTALL = /[\\/][Rr]esources[\\/]bin[\\/]orca(-ide)?(\.exe|\.cmd)?$/;
-function findOrcaCli(env = process.env, platform = process.platform, exists = existsSync11, home = homedir4(), execPath = process.execPath, resolve = realOrSame) {
+function findOrcaCli(env = process.env, platform = process.platform, exists = existsSync10, home = homedir4(), execPath = process.execPath, resolve = realOrSame) {
   const win = platform === "win32";
   const mac = platform === "darwin";
   const j = win ? path.win32.join : path.posix.join;
@@ -25909,7 +25743,7 @@ function runOrca(cli, args, timeoutMs) {
   }
   const q = (a) => `"${a}"`;
   return new Promise((resolve) => {
-    execFile3(viaCmd ? q(cli) : cli, viaCmd ? args.map(q) : args, { timeout: timeoutMs, windowsHide: true, shell: viaCmd, maxBuffer: 1 << 20, env: localEnv() }, (err, stdout, stderr) => {
+    execFile2(viaCmd ? q(cli) : cli, viaCmd ? args.map(q) : args, { timeout: timeoutMs, windowsHide: true, shell: viaCmd, maxBuffer: 1 << 20, env: localEnv() }, (err, stdout, stderr) => {
       const e = err;
       const launchFailed = !!e && (e.code === "ENOENT" || e.code === "EACCES" || e.code === "EPERM");
       const ran = !e || typeof e.code === "number" && !e.killed && !e.signal;
@@ -26223,10 +26057,10 @@ function objectArgs(a) {
 }
 function installShims(log) {
   try {
-    const here = dirname5(fileURLToPath(import.meta.url));
-    const cli = join7(here, "opbs.mjs");
-    if (!existsSync12(cli)) return null;
-    const bin2 = join7(toolkitHome(), "bin");
+    const here = dirname4(fileURLToPath(import.meta.url));
+    const cli = join6(here, "opbs.mjs");
+    if (!existsSync11(cli)) return null;
+    const bin2 = join6(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtime2 = process.execPath;
     const sh = `#!/bin/sh
@@ -26242,15 +26076,15 @@ set ELECTRON_RUN_AS_NODE=1\r
 if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
 `;
     const write = (file, text2, mode2) => {
-      if (existsSync12(file) && readFileSync9(file, "utf8") === text2) return;
-      writeFileSync5(file, text2);
+      if (existsSync11(file) && readFileSync8(file, "utf8") === text2) return;
+      writeFileSync4(file, text2);
       try {
         chmodSync2(file, mode2);
       } catch {
       }
     };
-    write(join7(bin2, "opbs"), sh, 493);
-    write(join7(bin2, "opbs.cmd"), cmd, 420);
+    write(join6(bin2, "opbs"), sh, 493);
+    write(join6(bin2, "opbs.cmd"), cmd, 420);
     return bin2;
   } catch (err) {
     log(`could not install the opbs CLI shim: ${err.message}`);
@@ -26350,19 +26184,11 @@ async function activate(orca) {
       signal
     ),
     projects: async () => (await host.call("project.list", {})).projects,
-    dashboardFile: (o) => void (async () => {
-      const rows = (await host.call("workspace.list", {})).workspaces;
-      await giveDashboardFile(workspaceById(o.workspaceId, rows, isLocalWorkspace));
-    })().catch((err) => orca.log(`dashboard: could not prepare its file for ${o.workspace}: ${err.message}`)),
     log: (m) => orca.log(m)
   };
-  async function giveDashboardFile(w) {
-    const made = w ? await ensureDashboardFile(w) : null;
-    if (w && made) orca.log(`dashboard: created .openpbs/dashboard.opbs in ${w.name}${made.excluded ? " (kept out of Git)" : ""}, so the dashboard can open there from any computer`);
-  }
   toolkit = new Toolkit(adapter);
   const tk = toolkit;
-  const pluginRoot = findPluginRoot(dirname5(fileURLToPath(import.meta.url)));
+  const pluginRoot = findPluginRoot(dirname4(fileURLToPath(import.meta.url)));
   if (pluginRoot) {
     tk.skillBundle = bundledSkillDir(pluginRoot);
     try {
@@ -26381,7 +26207,6 @@ async function activate(orca) {
     try {
       const rows = (await host.call("workspace.list", {})).workspaces;
       add = launchEnv(event, rows, { home: toolkitHome(), binDir });
-      if (add) void giveDashboardFile(workspaceById(event.workspaceId, rows, isLocalWorkspace)).catch((err) => orca.log(`dashboard: could not prepare its file: ${err.message}`));
     } catch {
       return next(event);
     }
@@ -26405,18 +26230,17 @@ async function activate(orca) {
     listProjects: shared(async () => (await host.call("project.list", {})).projects),
     log: (m) => orca.log(m)
   };
-  const openDashboard2 = (focus) => openDashboard({ ...focusHost, openEditor: async (workspaceId, path2) => void await host.call("editor.open", { workspaceId, path: path2 }) }, focus);
   orca.commands.register("openpbs.installSkill", async () => {
     const r = tk.installSkillForAgents();
     const done = r.installed.length ? `Agent skill installed for ${r.installed.join(" and ")}; new agent sessions use it.` : "Agent skill not installed.";
     return [done, ...r.skipped].join(" ");
   });
-  const here = dirname5(fileURLToPath(import.meta.url));
+  const here = dirname4(fileURLToPath(import.meta.url));
   const assets = /* @__PURE__ */ new Map();
   const asset = (name) => {
     let a = assets.get(name);
     if (!a) {
-      a = readFile(join7(here, name === "shim.js" ? "webshim.js" : "dashboard.js"), "utf8");
+      a = readFile(join6(here, name === "shim.js" ? "webshim.js" : "dashboard.js"), "utf8");
       a.catch(() => assets.delete(name));
       assets.set(name, a);
     }
@@ -26427,44 +26251,39 @@ async function activate(orca) {
     const focus = readFocus(focusHost);
     focus.catch(() => {
     });
-    const mode2 = (await orca.settings.get().catch(() => ({}))).dashboardOpensIn;
     const web = webDash;
-    if (mode2 === "editor" || !web) return openDashboard2(focus);
+    if (!web) throw new Error("the dashboard's page is not being served (see the plugin's log); restart the plugin and try again");
     const cli = chatCli();
+    if (!cli) throw new Error("Orca's CLI was not found, and the dashboard opens through it; see the plugin's log");
     const redact = (t) => t.split(web.token).join("<key>");
-    try {
-      if (!cli) throw new Error("Orca's CLI was not found");
-      const run = tabOpening.then(
-        () => openDashboardTab(
-          {
-            ...focusHost,
-            cli: async (args) => {
-              const r = await runOrca(cli, args, 3e4);
-              if (r.launchFailed) return { ok: false, error: redact(r.error ?? "could not start the Orca CLI") };
-              const a = parseCliJson(r.stdout, r.stderr.trim() || r.error || "no answer", redact, r.exitOk);
-              return a.ok ? a : { ok: false, error: a.error, uncertain: a.uncertain || !r.ran };
-            },
-            url: (start) => web.url(start),
-            base: web.base
+    const run = tabOpening.then(
+      () => openDashboardTab(
+        {
+          ...focusHost,
+          cli: async (args) => {
+            const r = await runOrca(cli, args, 3e4);
+            if (r.launchFailed) return { ok: false, error: redact(r.error ?? "could not start the Orca CLI") };
+            const a = parseCliJson(r.stdout, r.stderr.trim() || r.error || "no answer", redact, r.exitOk);
+            return a.ok ? a : { ok: false, error: a.error, uncertain: a.uncertain || !r.ran };
           },
-          focus
-        )
-      );
-      tabOpening = run.catch(() => {
-      });
+          url: (start) => web.url(start),
+          base: web.base
+        },
+        focus
+      )
+    );
+    tabOpening = run.catch(() => {
+    });
+    try {
       const t = await run;
-      return { path: t.url, created: false, workspace: t.workspace, inBrowser: true };
+      return { workspace: t.workspace, url: t.url, reused: t.reused };
     } catch (err) {
-      const why = redact(err.message);
-      if (err instanceof TabUncertain) throw new Error(why);
-      orca.log(`dashboard: not opened in Orca's browser (${why}); opening it as an editor tab`);
-      const r = await openDashboard2(focus);
-      return { ...r, note: [`Orca's browser could not open the dashboard (${why}), so it opened as an editor tab.`, r.note].filter(Boolean).join(" ") };
+      throw new Error(redact(err.message));
     }
   };
   orca.commands.register("openpbs.dashboard", async () => {
     const r = await openAnyDashboard();
-    return r.note ?? (r.inBrowser ? `Opened the dashboard in Orca's browser, in ${r.workspace}` : r.created ? `Created ${r.path}` : `Opened ${r.path}`);
+    return `${r.reused ? "Showed" : "Opened"} the dashboard in Orca's browser, in ${r.workspace}`;
   });
   orca.commands.register("openpbs.refresh", async () => {
     const names = (await tk.panelState()).profiles.map((p) => p.name);
