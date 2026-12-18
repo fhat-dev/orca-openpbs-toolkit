@@ -407,6 +407,24 @@ test('opens the dashboard page in the person\'s browser straight from the press'
   await view.unmount()
 })
 
+test('with the page served, the dashboard is an Orca link to it, opened by the person and not through the worker', async () => {
+  const url = 'http://127.0.0.1:4321/key/'
+  const asked: unknown[] = []
+  const host = mockHost({
+    requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => ({ url }), 'dashboard.open': (i) => (asked.push(i), { workspace: 'w', url, reused: false }) },
+    results: { 'shell.openExternal': { opened: true } }
+  })
+  const view = await mount(panel, { host })
+  assert.equal(view.find({ label: 'Open dashboard' }), null, 'no worker button while the page is served')
+  await view.press({ text: 'Dashboard' })
+  await view.press({ text: 'Full view' })
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url }, { url }])
+  assert.deepEqual(asked, [], 'the worker (Orca CLI) is not asked')
+  assert.deepEqual(view.refusals, [])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('no browser button when the worker serves no dashboard page', async () => {
   const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => null } })
   const view = await mount(panel, { host })

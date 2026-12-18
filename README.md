@@ -181,12 +181,20 @@ amber status bar until you acknowledge it. Limits that name other users are neve
 <details>
 <summary><b>The dashboard, and which Orca project a job came from</b></summary>
 
-Open the dashboard from the status-bar item, the sidebar (the ↗ button, or **Full view**) or the command
-**OpenPBS: Open dashboard**. It opens as a tab of Orca's built-in browser in the focused
-workspace, on any host (a paired Orca server's included), and keeps running there: a job's live
-log goes on while you work in another workspace. Opening it again shows that tab rather than
-another. The sidebar's globe button opens the same page in your own web browser (Orca asks once
-before it opens `127.0.0.1`).
+Open the dashboard from the sidebar's **Dashboard** or **Full view** link, the status-bar item or
+the command **OpenPBS: Open dashboard**. It keeps running in its tab: a job's live log goes on
+while you work in another workspace. The page is the same whichever way it opens; Orca asks once
+before it opens `127.0.0.1`.
+
+- **The sidebar's links** are ordinary links, so they follow Orca's setting for opening links: with
+  "open links in Orca" on, a tab of Orca's browser in the focused workspace; off, your own browser
+  (Shift-click opens the other). In a workspace on another host, your own browser (a remote
+  workspace's browser cannot reach this computer's `127.0.0.1`).
+- **The status-bar item and the command** open it as a tab of Orca's browser in the focused
+  workspace (a paired Orca server's included), and show that tab again rather than open another.
+  The plugin API has no call for Orca's browser, so these go through Orca's CLI, and Orca marks
+  the tab "An agent is using this page" for about 20 seconds; the sidebar's links do not.
+- **The globe button** always opens it in your own web browser.
 
 The page is served by the plugin on this computer, at `http://127.0.0.1:<port>/<key>/`: the key
 is random (256 bits), kept in the plugin's storage with its port so a tab Orca restores still

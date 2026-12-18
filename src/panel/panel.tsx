@@ -16,6 +16,7 @@ import {
   IconButton,
   Input,
   KeyValue,
+  Link,
   plugin,
   RadioGroup,
   read,
@@ -115,6 +116,24 @@ async function act<T>(label: string, fn: () => Promise<T>, done?: (v: T) => stri
   } finally {
     set(busy, null)
   }
+}
+
+/**
+ * The full-page dashboard as a link to its page: a click on Orca's own Link is the person's, so
+ * it opens where Orca's "open links in Orca" setting says (a tab of Orca's browser, or with the
+ * setting off, the person's browser; Shift flips it), with no "agent is using this page" mark.
+ * Without a served page, a button asks the worker instead (Orca's CLI, which Orca marks as an agent).
+ */
+function DashboardLink({ label, icon }: { label: string; icon?: boolean }) {
+  const url = read(webUrl)
+  if (url) return <Link href={url}>{label}</Link>
+  return icon ? (
+    <IconButton icon="open-external" label="Open dashboard" tooltip="Open the full-page dashboard" disabled={!!read(busy)} onPress={() => void openDashboard()} />
+  ) : (
+    <Button size="sm" variant="ghost" icon="open-external" onPress={() => void openDashboard()}>
+      {label}
+    </Button>
+  )
 }
 
 /** The full-page dashboard, for the focused project, in a tab of Orca's browser in the focused workspace. */
@@ -246,9 +265,7 @@ function JobsTab({ snap, profile }: { snap: Snapshot | null; profile: string }) 
     <Stack gap="md">
       <Row justify="between" align="center" gap="xs" wrap>
         <Text muted size="xs">{`Snapshot ${new Date(snap.collectedAt).toLocaleTimeString()} · ${snap.durationMs} ms${snap.ok ? '' : ` · ${snap.errors.length} error(s)`}`}</Text>
-        <Button size="sm" variant="ghost" icon="open-external" onPress={() => void openDashboard()}>
-          Full view
-        </Button>
+        <DashboardLink label="Full view" />
       </Row>
       {!snap.ok ? (
         <Callout tone="warning" title="Collection errors">
@@ -1132,7 +1149,7 @@ export default function Panel() {
         )}
         <Row gap="xs" align="center">
           {p ? connBadge(p) : null}
-          {p ? <IconButton icon="open-external" label="Open dashboard" tooltip="Open the full-page dashboard" disabled={!!b} onPress={() => void openDashboard()} /> : null}
+          {p ? <DashboardLink label="Dashboard" icon /> : null}
           {p && read(webUrl) ? <IconButton icon="globe" label="Open dashboard in your browser" tooltip="Open the full-page dashboard in your own web browser" onPress={() => void openInBrowser(read(webUrl)!)} /> : null}
           {p ? <IconButton icon="refresh" label="Refresh now" disabled={!!b} onPress={() => void act('Refreshing…', () => plugin.request('refresh', { name: p.name }))} /> : null}
         </Row>
