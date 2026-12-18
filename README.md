@@ -114,6 +114,11 @@ job about its walltime.
   removal was cut short, and a command still running for the old profile (`opbs wait`,
   `opbs log -f`) stops instead of reading the new one's jobs. Password profiles made with
   version 0.1.1 or earlier ask for their password once more after this update.
+- A profile is one account on one cluster. Editing its login to another login node of the same
+  cluster keeps everything; to use another cluster (or another account), add a new profile
+  instead of editing this one: its jobs, watches, history and cluster facts belong to the
+  account they came from. (Until the next poll after a login edit, logs open only for jobs
+  that poll lists.)
 - Logins that need a second factor (a one-time code after the key or password) are not
   supported yet.
 
