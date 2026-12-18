@@ -1,5 +1,5 @@
 // Facts: rules from the cluster poll, change detection, FACTS.md, and routing advice, against
-// the scrubbed Aspire dumps (two PBS servers, a cross-server route, generic per-user limits).
+// scrubbed dumps from a real cluster (two PBS servers, a cross-server route, generic per-user limits).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
