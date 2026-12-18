@@ -45,6 +45,7 @@
       { "id": "pbs", "text": "PBS", "icon": "gauge", "tooltip": "PBS jobs: open the dashboard", "command": "openpbs.dashboard", "alignment": "right" }
     ],
     "settings": [
+      { "key": "dashboardOpensIn", "title": "Open the dashboard in", "description": "Orca's browser: a tab that keeps running, in any workspace (also on a paired server). Editor tab: a tab on a placeholder file, .openpbs/dashboard.opbs, which the toolkit creates in the workspace.", "type": "string", "default": "browser", "enum": ["browser", "editor"], "enumLabels": ["Orca's browser", "An editor tab"] },
       { "key": "pollMinutes", "title": "Poll my jobs every (minutes)", "type": "integer", "default": 3, "minimum": 1, "maximum": 60 },
       { "key": "watchPollSeconds", "title": "Poll while a job is watched (seconds)", "description": "Faster polling while any agent waits on a job.", "type": "integer", "default": 60, "minimum": 30, "maximum": 600 },
       { "key": "clusterEveryMinutes", "title": "Collect queues and nodes every (minutes)", "type": "integer", "default": 15, "minimum": 5, "maximum": 240 },

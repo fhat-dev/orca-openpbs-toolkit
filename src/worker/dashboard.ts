@@ -169,21 +169,27 @@ function inFolder<T>(folder: string, work: () => Promise<T>): Promise<T> {
   return run
 }
 
-export function openDashboard(host: DashboardHost): Promise<DashboardOpened> {
+/**
+ * The focus, the workspace list and (only when the focus is missing from that list) the project
+ * list, each bounded: a request Orca never answers fails instead of holding the caller.
+ */
+export function readFocus(host: Pick<DashboardHost, 'readContext' | 'listWorkspaces' | 'listProjects' | 'readTimeoutMs'>): Promise<readonly [FocusContext, WorkspaceRow[], ProjectRow[]]> {
+  const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS
+  const seen = Promise.all([bounded(host.readContext(), 'which workspace is focused', ms), bounded(host.listWorkspaces(), 'the workspace list', ms)])
+  return seen.then(async ([ctx, rows]) => {
+    const need = host.listProjects && !focusedWorkspace(ctx, rows) && (ctx?.workspaceId ?? '').indexOf('::') > 0
+    const list = need ? await bounded(host.listProjects!(), 'the project list', ms).catch(() => [] as ProjectRow[]) : []
+    return [ctx, rows, list] as const
+  })
+}
+
+export function openDashboard(host: DashboardHost, focus?: ReturnType<typeof readFocus>): Promise<DashboardOpened> {
   // What is focused is read now, at the click: a request waiting behind another open must not
   // pick up a focus that changed meanwhile (by a later click, or by the earlier open itself).
   // Bounded: a request Orca never answers must not hold every later open behind it. (Only these
   // reads are; the editor call is not, since timing out on it while it may still act would let
   // the next open run alongside it.)
-  const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS
-  const seen = Promise.all([bounded(host.readContext(), 'which workspace is focused', ms), bounded(host.listWorkspaces(), 'the workspace list', ms)])
-  seen.catch(() => {})
-  // The project list only when the focus is missing from the workspace list (bounded; none on error).
-  const withProjects = seen.then(async ([ctx, rows]) => {
-    const need = host.listProjects && !focusedWorkspace(ctx, rows) && (ctx?.workspaceId ?? '').indexOf('::') > 0
-    const list = need ? await bounded(host.listProjects!(), 'the project list', ms).catch(() => [] as ProjectRow[]) : []
-    return [ctx, rows, list] as const
-  })
+  const withProjects = focus ?? readFocus(host)
   withProjects.catch(() => {})
   const run = opening.then(() => withProjects).then(([ctx, rows, list]) => openNow(host, ctx, rows, list))
   opening = run.catch(() => {})

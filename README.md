@@ -40,7 +40,7 @@ with `--approve <fingerprint>`; run that to install. It asks for:
 
 - its own storage, encrypted secrets (for a saved password) and settings;
 - desktop notifications;
-- reading and opening your workspaces (the dashboard opens in a project tab);
+- reading and opening your workspaces (the dashboard opens in a tab of the focused workspace);
 - a hook on agent launch, which tells agents where the `opbs` command is.
 
 Update later with `orca plugin update fhat-dev.openpbs-toolkit`. Works on macOS, Linux and
@@ -134,7 +134,9 @@ agent registers a watch (is it in the chat view?), and
 agent. It uses only the session id the agent's `opbs submit`/`opbs watch` recorded, and sends
 nothing but job events. The CLI is found through `ORCA_CLI_BIN_DIR`, beside the running Orca,
 in Orca's install folder, or on Linux as `orca-ide` on `PATH` (a bare `orca` there only when it
-links into Orca, never GNOME's screen reader); `opbs doctor` says whether it works.
+links into Orca, never GNOME's screen reader); `opbs doctor` says whether it works. The same
+CLI opens the dashboard in Orca's browser (`orca tab list|show|create`), for which the plugin
+API has no call either.
 
 Events sent to agents carry only ids, states and numbers: job names and PBS comments come from
 the cluster and could read as instructions, so they stay in `opbs job` and the desktop
@@ -174,11 +176,28 @@ amber status bar until you acknowledge it. Limits that name other users are neve
 <details>
 <summary><b>The dashboard, and which Orca project a job came from</b></summary>
 
-Open the dashboard from the status-bar item, the sidebar (the ↗ button, or **Full view**) or the
-command **OpenPBS: Open dashboard**. Orca shows plugin pages only as editors for a file, so the
-tab opens on an empty placeholder, `.openpbs/dashboard.opbs`, created in the project on first
-open and added to the checkout's local `.git/info/exclude`: it never shows in `git status`,
-holds nothing and sets no defaults.
+Open the dashboard from the status-bar item, the sidebar (the ↗ button, or **Full view**) or the command
+**OpenPBS: Open dashboard**. It opens as a tab of Orca's built-in browser in the focused
+workspace, on any host (a paired Orca server's included), and keeps running there: a job's live
+log goes on while you work in another workspace. Opening it again shows that tab rather than
+another. The sidebar's globe button opens the same page in your own web browser (Orca asks once
+before it opens `127.0.0.1`).
+
+The page is served by the plugin on this computer, at `http://127.0.0.1:<port>/<key>/`: the key
+is random (256 bits), kept in the plugin's storage with its port so a tab Orca restores still
+works after a restart (if the port is taken by then, the new one gets a new key), and anything
+without it gets nothing. Logs open only for jobs the dashboard lists. The server answers only this computer, only its
+own address (another host name, as a DNS-rebinding page would send, is refused), only
+same-origin JSON requests, and only what the dashboard reads (state, jobs, logs, Refresh and its
+own two settings): it cannot add, change or remove profiles. Anyone with the address can see
+your jobs and logs, as in the sidebar, so do not share it.
+
+To open it as an editor tab instead (as before 0.1.7), set **Open the dashboard in** to **An
+editor tab** in the plugin's settings; it also opens that way when Orca's browser cannot (no
+Orca CLI found, or Orca refuses). Orca shows plugin pages only as editors for a file, so that tab
+opens on an empty placeholder, `.openpbs/dashboard.opbs`, created in the project on first open
+and added to the checkout's local `.git/info/exclude`: it never shows in `git status`, holds
+nothing and sets no defaults.
 
 `opbs submit` records which Orca project and workspace the job came from: the workspace Orca
 launched the agent in, else the local workspace that contains the current directory. PBS has no
@@ -203,9 +222,10 @@ stops before qsub (the script stays uploaded) rather than log in again. When the
 project of that name on another host, if exactly one; otherwise the job keeps its own entry.
 
 The dashboard starts on the project of the workspace focused when its tab opens, on whatever
-host that workspace is, and remembers the last choice per project (Orca does not tell a plugin
-page which workspace its tab belongs to, so a tab restored while another workspace is focused
-starts on that one's project; the dropdown says which). Its tab needs a file: in a workspace on
+host that workspace is, and remembers the last choice per project. In Orca's browser the address
+names that project; as an editor tab (Orca does not tell a plugin page which workspace its tab
+belongs to) a tab restored while another workspace is focused starts on that one's project; the
+dropdown says which. The editor tab needs a file: in a workspace on
 this computer it is `.openpbs/dashboard.opbs`, kept out of Git. With a workspace on another host
 focused (SSH or a remote Orca server), the dashboard opens there when that workspace already has
 the file, else in the local workspace used most recently, in a placeholder of its own for that
@@ -255,7 +275,8 @@ orca plugin test .                # panel tests in Orca's runtime
 orca plugin check .               # render the panel in each scenario of src/panel/panel.check.ts
 ```
 
-`npm run build` bundles `dist/worker.mjs`, `dist/opbs.mjs` and `dist/dashboard.js`; commit
+`npm run build` bundles `dist/worker.mjs`, `dist/opbs.mjs`, `dist/dashboard.js` and
+`dist/webshim.js` (the dashboard's stand-in for Orca when it runs as a web page); commit
 `dist/`, since Orca installs straight from the repository.
 
 `test/e2e.spec.ts` runs the whole chain without a cluster: an in-process SSH server (password
@@ -274,7 +295,8 @@ and screenshots in `images/store/` (named in `orca-plugin.json`).
 Layout: `src/core/` (pure logic: SSH, route, discovery, PBS parsers, collector, events, store,
 broker), `src/worker/` (Orca worker), `src/panel/` (sidebar panel, no build step),
 `src/dashboard/` (the full-page dashboard: Preact, bundled to `dist/dashboard.js` and loaded by
-`editor/main.ts`), `src/cli/`.
+`editor/main.ts`, or served as a web page by `src/worker/webdash.ts` with `src/web/shim.ts`),
+`src/cli/`.
 
 ## License
 

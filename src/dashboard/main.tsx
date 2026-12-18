@@ -30,18 +30,29 @@ function useDocumentHandshake(): void {
 /** The profile picked in the dashboard ('' = the default profile), remembered across tabs. */
 function useChosenProfile(): [string | null, (name: string) => void] {
   const [chosen, setChosen] = useState<string | null>(null)
+  // Each read or choice takes a number; a read's answer counts only if nothing came after it.
+  const gen = useRef(0)
   useEffect(() => {
     let live = true
+    const first = ++gen.current
     void orca.storage
       .get(PROFILE_KEY)
-      .then((v) => live && setChosen(typeof v === 'string' ? v : ''))
-      .catch(() => live && setChosen(''))
+      .then((v) => live && gen.current === first && setChosen(typeof v === 'string' ? v : ''))
+      .catch(() => live && gen.current === first && setChosen(''))
     const sub = orca.storage.onDidChange((c) => {
-      if ((c as { key?: string }).key === PROFILE_KEY) void orca.storage.get(PROFILE_KEY).then((v) => live && setChosen(typeof v === 'string' ? v : ''))
+      const key = (c as { key?: string }).key
+      // '*': the web page reconnected and anything may have changed meanwhile.
+      if (key !== PROFILE_KEY && key !== '*') return
+      const mine = ++gen.current
+      void orca.storage
+        .get(PROFILE_KEY)
+        .then((v) => live && gen.current === mine && setChosen(typeof v === 'string' ? v : ''))
+        .catch(() => {}) // keep what is shown
     })
     return () => ((live = false), sub.dispose())
   }, [])
   const choose = (name: string) => {
+    gen.current++
     setChosen(name)
     void orca.storage.set(PROFILE_KEY, name).catch(() => {})
   }
@@ -71,8 +82,28 @@ function useProjectFilter(): ProjectFilter {
   const [value, setValue] = useState<string | null>(null)
   const storeKey = useRef(filterStorageKey(null))
   const ready = useRef(false)
+  /** Opened for a named project: it shows that one until a choice is made or changed elsewhere. */
+  const fromStart = useRef(false)
+  const currentKey = useRef<string | null>(null)
+  // Each reread or choice takes a number; a reread's answer counts only if nothing came after it.
+  const gen = useRef(0)
   useEffect(() => {
     let live = true
+    // Another tab of this project picked another filter, or (`*`) the web page reconnected and
+    // may have missed that (or its first read failed): read the remembered choice again.
+    const sub = orca.storage.onDidChange((c) => {
+      const key = (c as { key?: string }).key
+      if (!ready.current || !(key === storeKey.current || (key === '*' && !fromStart.current))) return
+      const mine = ++gen.current
+      void orca.storage
+        .get(storeKey.current)
+        .then((v) => {
+          if (!live || gen.current !== mine || (typeof v !== 'string' && key === '*')) return
+          fromStart.current = false
+          setValue(initialProjectFilter(v, currentKey.current))
+        })
+        .catch(() => {})
+    })
     void (async () => {
       let cur: ProjectFilter['current'] = null
       // Opened in another workspace than the focused one (that one was not on this computer):
@@ -87,6 +118,8 @@ function useProjectFilter(): ProjectFilter {
         if (!live) return
         cur = start.key === ALL_PROJECTS ? null : start
         storeKey.current = filterStorageKey(cur?.key ?? null)
+        currentKey.current = cur?.key ?? null
+        fromStart.current = true
         ready.current = true
         setCurrent(cur)
         setValue(start.key)
@@ -107,16 +140,19 @@ function useProjectFilter(): ProjectFilter {
       }
       if (!live) return
       storeKey.current = k
+      currentKey.current = cur?.key ?? null
       ready.current = true
       setCurrent(cur)
       setValue(initialProjectFilter(remembered, cur?.key ?? null))
     })()
-    return () => void (live = false)
+    return () => ((live = false), sub.dispose())
   }, [])
   // Before the remembered choice is read the dropdown is disabled; a choice is stored only once
   // the key is known, and only when the person picks one (never automatically).
   const set = (v: string) => {
     if (!ready.current) return
+    gen.current++
+    fromStart.current = false
     setValue(v)
     void orca.storage.set(storeKey.current, v).catch(() => {})
   }

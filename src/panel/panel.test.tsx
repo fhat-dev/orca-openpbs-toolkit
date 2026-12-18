@@ -393,3 +393,25 @@ test('profiles tab: Export all offers a file without machine settings; Import…
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
+
+test('opens the dashboard page in the person\'s browser straight from the press', async () => {
+  const url = 'http://127.0.0.1:4321/key/'
+  const host = mockHost({
+    requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => ({ url }) },
+    results: { 'shell.openExternal': { opened: true } }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ label: 'Open dashboard in your browser' })
+  assert.deepEqual(host.callsOf('shell.openExternal'), [{ url }])
+  assert.deepEqual(view.refusals, [])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('no browser button when the worker serves no dashboard page', async () => {
+  const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => null } })
+  const view = await mount(panel, { host })
+  assert.equal(view.find({ label: 'Open dashboard in your browser' }), null)
+  assert.ok(view.find({ label: 'Open dashboard' }))
+  await view.unmount()
+})

@@ -247,6 +247,9 @@ export function factsView(profile: string, now = Date.now()): FactsView {
   return { facts: loadFacts(profile), unacked: unackedChanges(profile), recent: readChanges(profile, now - 7 * 86400_000).reverse(), mdPath: files.md, notesPath: files.notes }
 }
 
+/** A PBS job id: `123`, `123.server`, `123[].server`, `123[4].server.domain` (no slash, no `..` path part). */
+export const PBS_JOB_ID = /^\d+(\[\d*\])?(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$/
+
 export class Toolkit {
   readonly pool: SshPool
   private locks = new Set<string>()
@@ -1105,10 +1108,14 @@ export class Toolkit {
   // ------------------------------------------------------------ logs & submit
 
   /** Last `lines` of a job's live log (or its PBS output once it ended), or bytes after `offset`. */
-  async tailLog(profile: string | undefined, jobId: string, lines = 200, offset?: number, stream: 'out' | 'err' = 'out', bytes?: { fromEnd?: number; chunk?: number }): Promise<LogRead & { jobId: string; state: string | null }> {
+  /** `seen`: the job's output paths when it was listed, used only when the snapshot no longer has it. */
+  async tailLog(profile: string | undefined, jobId: string, lines = 200, offset?: number, stream: 'out' | 'err' = 'out', bytes?: { fromEnd?: number; chunk?: number }, seen?: { outputPath?: string | null; errorPath?: string | null }): Promise<LogRead & { jobId: string; state: string | null }> {
     const p = this.profile(profile)
-    const job = findJob(readLatest(p.name)?.jobs ?? [], jobId)
+    const listed = findJob(readLatest(p.name)?.jobs ?? [], jobId)
+    const job = listed ?? (seen ? { id: jobId, state: null, outputPath: seen.outputPath ?? null, errorPath: seen.errorPath ?? null } : undefined)
     const id = job?.id ?? normalizeJobId(jobId)
+    // The id becomes part of a remote path: only a PBS job id, never a path (`../x`, `a/b`).
+    if (!PBS_JOB_ID.test(id)) throw new RpcError('bad_request', `not a PBS job id: ${JSON.stringify(jobId.slice(0, 80))}`, 400)
     const fromEnd = offset === undefined ? bytes?.fromEnd : undefined
     const r = await this.pool.get(p).runScript(logReadScript(p, id, { lines, offset, fromEnd, chunk: bytes?.chunk, outputPath: job?.outputPath, errorPath: job?.errorPath, stream }), { timeoutMs: 60_000 })
     return { ...parseLogRead(r.stdout, offset !== undefined || fromEnd !== undefined), jobId: id, state: job?.state ?? null }

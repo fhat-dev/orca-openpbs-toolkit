@@ -36,4 +36,16 @@ await build({
   legalComments: 'none',
   logLevel: 'warning'
 })
-console.log('built dist/worker.mjs, dist/opbs.mjs and dist/dashboard.js')
+// The stand-in for `orca` when the dashboard runs as a web page (src/worker/webdash.ts).
+await build({
+  entryPoints: ['src/web/shim.ts'],
+  outfile: 'dist/webshim.js',
+  bundle: true,
+  platform: 'browser',
+  format: 'esm',
+  target: 'es2022',
+  minify: true,
+  legalComments: 'none',
+  logLevel: 'warning'
+})
+console.log('built dist/worker.mjs, dist/opbs.mjs, dist/dashboard.js and dist/webshim.js')

@@ -23,6 +23,7 @@ import {
   Row,
   Select,
   set,
+  shell,
   Spinner,
   Stack,
   Switch,
@@ -82,6 +83,8 @@ const FINISHED = new Set(['F', 'X'])
 
 /** Reading the state failed: kept apart from an action's error, which stays until dismissed. */
 const loadError = atom<string | null>(null)
+/** The dashboard page's address, read ahead: opening the person's browser must follow the press at once. */
+const webUrl = atom<string | null>(null)
 
 async function load(): Promise<void> {
   try {
@@ -89,6 +92,12 @@ async function load(): Promise<void> {
     set(loadError, null)
   } catch (err) {
     set(loadError, (err as Error).message)
+  }
+  // Each load: the worker may have restarted on another address.
+  try {
+    set(webUrl, (await plugin.request('dashboard.url', null))?.url ?? null)
+  } catch {
+    set(webUrl, null) // an older worker, or none: no web page
   }
 }
 
@@ -108,9 +117,19 @@ async function act<T>(label: string, fn: () => Promise<T>, done?: (v: T) => stri
   }
 }
 
-/** The full-page dashboard, in a tab of the focused project (on an empty placeholder file, created when missing). */
+/** The full-page dashboard, for the focused project: in Orca's browser, or as an editor tab (on a placeholder file, created when missing). */
 async function openDashboard(): Promise<void> {
-  await act('Opening the dashboard…', () => plugin.request('dashboard.open', null), (r) => [r.note, r.created ? `Its tab needs a file, so ${r.workspace} now has ${r.path}, which holds at most the project to start on and is kept out of Git.` : ''].filter(Boolean).join(' ') || undefined)
+  await act('Opening the dashboard…', () => plugin.request('dashboard.open', null), (r) => [r.note, !r.inBrowser && r.created ? `Its tab needs a file, so ${r.workspace} now has ${r.path}, which holds at most the project to start on and is kept out of Git.` : ''].filter(Boolean).join(' ') || undefined)
+}
+
+/** The dashboard page in the person's own browser (Orca asks once before opening 127.0.0.1). */
+async function openInBrowser(url: string): Promise<void> {
+  try {
+    const r = await shell.openExternal(url)
+    if (!r.opened) set(notice, r.reason === 'consent-unavailable' ? "Orca's window must be showing to open your browser." : 'Not opened.')
+  } catch (err) {
+    set(error, (err as Error).message)
+  }
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -1114,6 +1133,7 @@ export default function Panel() {
         <Row gap="xs" align="center">
           {p ? connBadge(p) : null}
           {p ? <IconButton icon="open-external" label="Open dashboard" tooltip="Open the full-page dashboard" disabled={!!b} onPress={() => void openDashboard()} /> : null}
+          {p && read(webUrl) ? <IconButton icon="globe" label="Open dashboard in your browser" tooltip="Open the full-page dashboard in your own web browser" onPress={() => void openInBrowser(read(webUrl)!)} /> : null}
           {p ? <IconButton icon="refresh" label="Refresh now" disabled={!!b} onPress={() => void act('Refreshing…', () => plugin.request('refresh', { name: p.name }))} /> : null}
         </Row>
       </Row>

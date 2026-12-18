@@ -5216,7 +5216,7 @@ var require_crypto = __commonJS({
       createDecipheriv,
       createHmac,
       randomFillSync,
-      timingSafeEqual: timingSafeEqual2
+      timingSafeEqual: timingSafeEqual3
     } = __require("crypto");
     var { readUInt32BE, writeUInt32BE } = require_utils();
     var FastBuffer = Buffer[Symbol.species];
@@ -5802,7 +5802,7 @@ var require_crypto = __commonJS({
             ),
             0
           );
-          if (!timingSafeEqual2(this._calcMac, this._mac))
+          if (!timingSafeEqual3(this._calcMac, this._mac))
             throw new Error("Invalid MAC");
           POLY1305_OUT_COMPUTE[0] = 1;
           const packet = createDecipheriv("chacha20", this._decKeyMain, POLY1305_OUT_COMPUTE).update(this._packet);
@@ -6425,10 +6425,10 @@ var require_crypto = __commonJS({
     })();
     function timingSafeEquals(a, b) {
       if (a.length !== b.length) {
-        timingSafeEqual2(a, a);
+        timingSafeEqual3(a, a);
         return false;
       }
-      return timingSafeEqual2(a, b);
+      return timingSafeEqual3(a, b);
     }
     function createCipher(config) {
       if (typeof config !== "object" || config === null)
@@ -7779,7 +7779,7 @@ var require_agent = __commonJS({
     var { Socket } = __require("net");
     var { Duplex } = __require("stream");
     var { resolve } = __require("path");
-    var { readFile } = __require("fs");
+    var { readFile: readFile2 } = __require("fs");
     var { execFile: execFile4, spawn } = __require("child_process");
     var { isParsedKey, parseKey } = require_keyParser();
     var {
@@ -7997,7 +7997,7 @@ var require_agent = __commonJS({
           cb = once(cb);
           let socketPath = this.socketPath;
           let triedCygpath = false;
-          readFile(socketPath, function readCygsocket(err, data) {
+          readFile2(socketPath, function readCygsocket(err, data) {
             if (err) {
               if (triedCygpath)
                 return cb(new Error("Invalid cygwin unix socket path"));
@@ -8006,7 +8006,7 @@ var require_agent = __commonJS({
                   return cb(new Error("Invalid cygwin unix socket path"));
                 triedCygpath = true;
                 socketPath = stdout.toString().replace(/[\r\n]/g, "");
-                readFile(socketPath, readCygsocket);
+                readFile2(socketPath, readCygsocket);
               });
               return;
             }
@@ -19690,7 +19690,7 @@ var require_keygen = __commonJS({
       generateKeyPair: generateKeyPair_,
       generateKeyPairSync: generateKeyPairSync_,
       getCurves,
-      randomBytes: randomBytes3
+      randomBytes: randomBytes4
     } = __require("crypto");
     var { Ber } = require_lib();
     var bcrypt_pbkdf = require_bcrypt_pbkdf().pbkdf;
@@ -19954,7 +19954,7 @@ var require_keygen = __commonJS({
                 rounds = opts.rounds;
             }
             const gen = Buffer.allocUnsafe(cipher.keyLen + cipher.ivLen);
-            const salt = randomBytes3(SALT_LEN);
+            const salt = randomBytes4(SALT_LEN);
             const r = bcrypt_pbkdf(
               passphrase,
               passphrase.length,
@@ -19993,7 +19993,7 @@ var require_keygen = __commonJS({
           const kdfOptions = encrypted ? encrypted.kdfOptions : Buffer.alloc(0);
           const blockLen = encrypted ? encrypted.cipher.blockLen : 8;
           const parsed = parseDERs(keyType, pub, priv);
-          const checkInt = randomBytes3(4);
+          const checkInt = randomBytes4(4);
           const commentBin = Buffer.from(comment);
           const privBlobLen = 4 + 4 + parsed.priv.length + 4 + commentBin.length;
           let padding = [];
@@ -20153,6 +20153,7 @@ var require_lib2 = __commonJS({
 
 // src/worker/main.ts
 import { chmodSync as chmodSync2, existsSync as existsSync12, readFileSync as readFileSync9, writeFileSync as writeFileSync5 } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { dirname as dirname5, join as join7 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23360,7 +23361,7 @@ async function startBroker(handlers, log = () => {
   const tokenBuf = Buffer.from(`Bearer ${token2}`);
   let port = 0;
   const server = createServer(async (req, res) => {
-    const send = (status, value) => {
+    const send2 = (status, value) => {
       const body = JSON.stringify(value);
       res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(body);
@@ -23376,12 +23377,12 @@ async function startBroker(handlers, log = () => {
       if (!handler || req.method !== "POST") throw new RpcError("unknown_method", `no such method: ${req.method} ${req.url}`, 404);
       const raw = await readBody(req);
       const body = raw ? JSON.parse(raw) : {};
-      send(200, { ok: true, result: await handler(body) ?? null });
+      send2(200, { ok: true, result: await handler(body) ?? null });
     } catch (err) {
       const e = err;
       const code = e instanceof RpcError ? e.code : e.category ?? e.code ?? "error";
       if (!(e instanceof RpcError)) log(`broker: ${req.url}: ${e.message}`);
-      send(e instanceof RpcError ? e.status : 500, { ok: false, error: { code, message: e.message } });
+      send2(e instanceof RpcError ? e.status : 500, { ok: false, error: { code, message: e.message } });
     }
   });
   await new Promise((resolve, reject) => {
@@ -24123,6 +24124,7 @@ function factsView(profile, now = Date.now()) {
   const files2 = factsFiles(profile);
   return { facts: loadFacts(profile), unacked: unackedChanges(profile), recent: readChanges(profile, now - 7 * 864e5).reverse(), mdPath: files2.md, notesPath: files2.notes };
 }
+var PBS_JOB_ID = /^\d+(\[\d*\])?(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$/;
 var Toolkit = class {
   pool;
   locks = /* @__PURE__ */ new Set();
@@ -24882,10 +24884,13 @@ var Toolkit = class {
   }
   // ------------------------------------------------------------ logs & submit
   /** Last `lines` of a job's live log (or its PBS output once it ended), or bytes after `offset`. */
-  async tailLog(profile, jobId, lines = 200, offset, stream = "out", bytes) {
+  /** `seen`: the job's output paths when it was listed, used only when the snapshot no longer has it. */
+  async tailLog(profile, jobId, lines = 200, offset, stream = "out", bytes, seen) {
     const p = this.profile(profile);
-    const job = findJob(readLatest(p.name)?.jobs ?? [], jobId);
+    const listed = findJob(readLatest(p.name)?.jobs ?? [], jobId);
+    const job = listed ?? (seen ? { id: jobId, state: null, outputPath: seen.outputPath ?? null, errorPath: seen.errorPath ?? null } : void 0);
     const id = job?.id ?? normalizeJobId(jobId);
+    if (!PBS_JOB_ID.test(id)) throw new RpcError("bad_request", `not a PBS job id: ${JSON.stringify(jobId.slice(0, 80))}`, 400);
     const fromEnd = offset === void 0 ? bytes?.fromEnd : void 0;
     const r = await this.pool.get(p).runScript(logReadScript(p, id, { lines, offset, fromEnd, chunk: bytes?.chunk, outputPath: job?.outputPath, errorPath: job?.errorPath, stream }), { timeoutMs: 6e4 });
     return { ...parseLogRead(r.stdout, offset !== void 0 || fromEnd !== void 0), jobId: id, state: job?.state ?? null };
@@ -25366,8 +25371,8 @@ var Toolkit = class {
       for (const item of this.pending) if (item.route === "chat") bySession.set(item.sessionId, [...bySession.get(item.sessionId) ?? [], item]);
       for (const [id, items] of bySession) if (items.some((i) => !this.due(i))) bySession.delete(id);
       if (!bySession.size) return;
-      const send = this.host.sendToChat?.bind(this.host);
-      if (!send) {
+      const send2 = this.host.sendToChat?.bind(this.host);
+      if (!send2) {
         this.host.log(`push: this plugin host cannot post to chats; ${[...bySession.values()].flat().length} event(s) left to the desktop notification`);
         this.settle([...bySession.values()].flat());
         return;
@@ -25378,7 +25383,7 @@ var Toolkit = class {
           rest = rest.filter((i) => this.sendable(i));
           if (!rest.length) return;
           const batch = packEvents(rest);
-          const r = await send(sessionId, typedLine(batch.text)).catch((err) => ({ status: "uncertain", message: err.message }));
+          const r = await send2(sessionId, typedLine(batch.text)).catch((err) => ({ status: "uncertain", message: err.message }));
           if (r.status === "sent" || r.status === "uncertain") {
             if (r.status === "uncertain") this.host.log(`push: chat ${sessionId}: ${r.message}; the message may have arrived, so it is not sent again (${batch.items.length} event(s))`);
             this.settle(batch.items);
@@ -25697,16 +25702,17 @@ function inFolder(folder, work) {
   });
   return run;
 }
-function openDashboard(host) {
+function readFocus(host) {
   const ms = host.readTimeoutMs ?? READ_TIMEOUT_MS;
   const seen = Promise.all([bounded(host.readContext(), "which workspace is focused", ms), bounded(host.listWorkspaces(), "the workspace list", ms)]);
-  seen.catch(() => {
-  });
-  const withProjects = seen.then(async ([ctx, rows]) => {
+  return seen.then(async ([ctx, rows]) => {
     const need = host.listProjects && !focusedWorkspace(ctx, rows) && (ctx?.workspaceId ?? "").indexOf("::") > 0;
     const list = need ? await bounded(host.listProjects(), "the project list", ms).catch(() => []) : [];
     return [ctx, rows, list];
   });
+}
+function openDashboard(host, focus) {
+  const withProjects = focus ?? readFocus(host);
   withProjects.catch(() => {
   });
   const run = opening.then(() => withProjects).then(([ctx, rows, list]) => openNow(host, ctx, rows, list));
@@ -25934,6 +25940,267 @@ async function checkChatCli(cli) {
   return r.exitOk ? { ok: true, message: cli } : { ok: false, message: `${cli} does not support \`agent send\` (${(r.error ?? r.stderr).trim().slice(0, 120)})` };
 }
 
+// src/worker/webdash.ts
+import { createServer as createServer2 } from "node:http";
+import { randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+var WEB_METHODS = /* @__PURE__ */ new Set(["state.get", "snapshot.get", "refresh", "log.tail", "orca.current"]);
+function webStorageKey(key) {
+  return typeof key === "string" && key.length <= 600 && (key === "dashboard.profile" || key === "dashboard.orcaProject" || key.startsWith("dashboard.orcaProject:"));
+}
+var MAX_BODY = 64 * 1024;
+var MAX_PAGES = 32;
+var HEARTBEAT_MS = 25e3;
+var LANES = { rpc: 16, storage: 8 };
+var LIMITS = { answerMs: 75e3, refreshMs: 24e4, storageMs: 15e3 };
+var MAX_QUEUED = 1 << 20;
+function within2(p, ms) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(ms / 1e3)} s; try again`)), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+var Busy = class extends Error {
+};
+var HEADERS = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Cross-Origin-Opener-Policy": "same-origin"
+};
+var CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+var PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPBS dashboard</title>
+<script type="module" src="shim.js"></script>
+<script type="module" src="dashboard.js"></script>
+</head>
+<body></body>
+</html>
+`;
+function encodeStart(start) {
+  return Buffer.from(JSON.stringify({ key: start.key, name: start.name }), "utf8").toString("base64url");
+}
+function sameToken(given, token2) {
+  const a = Buffer.from(given);
+  const b = Buffer.from(token2);
+  return a.length === b.length && timingSafeEqual2(a, b);
+}
+function readBody2(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        reject(new Error("request too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+function send(res, status, type, body, extra = {}) {
+  res.writeHead(status, { ...HEADERS, "Content-Type": type, ...extra });
+  res.end(body);
+}
+var json = (res, status, v) => send(res, status, "application/json; charset=utf-8", JSON.stringify(v));
+async function startWebDash(host, prefer = {}, limits = {}) {
+  const lim = { ...LIMITS, ...limits };
+  let token2 = randomBytes3(32).toString("base64url");
+  const pages = /* @__PURE__ */ new Set();
+  let port = 0;
+  const pending = { rpc: 0, storage: 0 };
+  const run = (lane, ms, call) => {
+    if (pending[lane] >= LANES[lane]) return Promise.reject(new Busy());
+    pending[lane]++;
+    let p;
+    try {
+      p = Promise.resolve(call());
+    } catch (err) {
+      p = Promise.reject(err);
+    }
+    p.then(
+      () => pending[lane]--,
+      () => pending[lane]--
+    );
+    return within2(p, ms);
+  };
+  const handle = async (req, res) => {
+    if (req.headers.host !== `127.0.0.1:${port}`) return send(res, 421, "text/plain", "wrong host");
+    const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+    const parts = url.pathname.split("/");
+    if (parts.length < 3 || !sameToken(parts[1] ?? "", token2)) return send(res, 404, "text/plain", "not found");
+    const rest = parts.slice(2).join("/");
+    if (req.method === "GET" || req.method === "HEAD") {
+      if (rest === "") return send(res, 200, "text/html; charset=utf-8", PAGE, { "Content-Security-Policy": CSP });
+      if (rest === "dashboard.js" || rest === "shim.js") return send(res, 200, "text/javascript; charset=utf-8", await host.asset(rest));
+      if (rest === "events" && req.method === "GET") return openEvents(req, res);
+      return send(res, 404, "text/plain", "not found");
+    }
+    if (req.method !== "POST") return send(res, 405, "text/plain", "method not allowed", { Allow: "GET, POST" });
+    if (req.headers.origin !== `http://127.0.0.1:${port}`) return send(res, 403, "text/plain", "cross-origin request refused");
+    if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(res, 415, "text/plain", "JSON only");
+    let body;
+    try {
+      body = JSON.parse(await readBody2(req));
+      if (!body || typeof body !== "object") throw new Error("not an object");
+    } catch (err) {
+      return json(res, 400, { ok: false, error: `bad request: ${err.message}` });
+    }
+    try {
+      if (rest === "rpc") {
+        if (typeof body.method !== "string" || !WEB_METHODS.has(body.method)) return json(res, 404, { ok: false, error: "unknown request" });
+        const method = body.method;
+        const result = await run("rpc", method === "refresh" ? lim.refreshMs : lim.answerMs, () => host.request(method, body.args ?? null));
+        return json(res, 200, { ok: true, result: result ?? null });
+      }
+      if (rest === "storage/get") {
+        const key = body.key;
+        if (!webStorageKey(key)) return json(res, 403, { ok: false, error: "not a dashboard key" });
+        return json(res, 200, { ok: true, result: await run("storage", lim.storageMs, () => host.storageGet(key)) ?? null });
+      }
+      if (rest === "storage/set") {
+        const { key, value } = body;
+        if (!webStorageKey(key) || typeof value !== "string" || value.length > 600) return json(res, 403, { ok: false, error: "not a dashboard setting" });
+        await run("storage", lim.storageMs, () => host.storageSet(key, value));
+        return json(res, 200, { ok: true, result: null });
+      }
+      return json(res, 404, { ok: false, error: "not found" });
+    } catch (err) {
+      if (err instanceof Busy) return json(res, 503, { ok: false, error: "the plugin is still busy with earlier dashboard requests; try again shortly" });
+      return json(res, 200, { ok: false, error: err.message });
+    }
+  };
+  const openEvents = (req, res) => {
+    const site = req.headers["sec-fetch-site"];
+    if (site && site !== "same-origin") return send(res, 403, "text/plain", "cross-origin request refused");
+    if (pages.size >= MAX_PAGES) return send(res, 503, "text/plain", "too many dashboard pages open");
+    res.writeHead(200, { ...HEADERS, "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive" });
+    res.write("retry: 3000\n\n");
+    pages.add(res);
+    res.on("close", () => pages.delete(res));
+  };
+  const write = (p, text2) => {
+    if (p.writableLength > MAX_QUEUED) {
+      pages.delete(p);
+      p.destroy();
+      return;
+    }
+    p.write(text2);
+  };
+  const server = createServer2((req, res) => {
+    handle(req, res).catch((err) => {
+      host.log?.(`dashboard page: ${err.message}`);
+      if (!res.headersSent) send(res, 500, "text/plain", "internal error");
+      else res.end();
+    });
+  });
+  server.requestTimeout = 3e4;
+  server.headersTimeout = 15e3;
+  const listen = (p) => new Promise((resolve, reject) => {
+    const onError = (err) => reject(err);
+    server.once("error", onError);
+    server.listen(p, "127.0.0.1", () => {
+      server.off("error", onError);
+      const a = server.address();
+      resolve(typeof a === "object" && a ? a.port : p);
+    });
+  });
+  const wanted = prefer.port && Number.isInteger(prefer.port) && prefer.port > 1024 && prefer.port < 65536 ? prefer.port : 0;
+  try {
+    port = await listen(wanted);
+    if (wanted && prefer.token && /^[A-Za-z0-9_-]{43}$/.test(prefer.token)) token2 = prefer.token;
+  } catch (err) {
+    if (!wanted) throw err;
+    port = await listen(0);
+  }
+  const beat = setInterval(() => {
+    for (const p of [...pages]) write(p, ": keep-alive\n\n");
+  }, HEARTBEAT_MS);
+  beat.unref?.();
+  const broadcast = (event, data) => {
+    const line = `event: ${event}
+data: ${JSON.stringify(data)}
+
+`;
+    for (const p of [...pages]) write(p, line);
+  };
+  const base = `http://127.0.0.1:${port}/${token2}/`;
+  return {
+    port,
+    token: token2,
+    base,
+    url: (start) => start ? `${base}?start=${encodeStart(start)}` : base,
+    post: (event, payload) => broadcast("plugin", { event, payload }),
+    storageChanged: (key) => {
+      if (webStorageKey(key)) broadcast("storage", { key });
+    },
+    stop: () => {
+      clearInterval(beat);
+      for (const p of pages) p.end();
+      pages.clear();
+      server.close();
+      server.closeAllConnections?.();
+    }
+  };
+}
+
+// src/worker/webtab.ts
+var TabUncertain = class extends Error {
+};
+function tabSelector(workspaceId) {
+  return workspaceId.startsWith("identity:") ? workspaceId : `id:${workspaceId}`;
+}
+async function openDashboardTab(host, focus) {
+  const [ctx, rows, projects] = await (focus ?? readFocus(host));
+  const w = focusedWorkspace(ctx, rows);
+  const id = w?.id ?? ctx?.workspaceId;
+  if (!id) throw new Error("open a project or folder in Orca first: the dashboard opens as a browser tab in the focused workspace");
+  const project = dashboardProject(ctx, rows, projects);
+  const workspace = w?.name ?? (ctx?.displayName || id);
+  const url = host.url(project ? { key: projectKey(project), name: project.project } : null);
+  const selector = tabSelector(id);
+  const listed = await host.cli(["tab", "list", "--environment", "local", "--worktree", selector, "--json"]);
+  if (listed.ok) {
+    const tabs = (listed.result?.tabs ?? []).filter((t) => typeof t.url === "string" && t.url.startsWith(host.base) && typeof t.browserPageId === "string");
+    const tab = tabs[0];
+    if (tab) {
+      const shown = await host.cli(["tab", "show", "--environment", "local", "--page", tab.browserPageId, "--worktree", selector, "--json"]);
+      if (shown.ok) return { workspace, project, reused: true, url: tab.url };
+      if (shown.uncertain) throw new TabUncertain(`Orca did not answer in time while showing the dashboard's tab in ${workspace}; it may show in a moment`);
+      host.log?.(`dashboard: could not show its open tab in ${workspace} (${shown.error}); opening another`);
+    }
+  }
+  const made = await host.cli(["tab", "create", "--environment", "local", "--url", url, "--worktree", selector, "--focus", "--json"]);
+  if (!made.ok && made.uncertain) throw new TabUncertain(`Orca did not answer in time while opening the dashboard in ${workspace}; it may still appear, so wait a moment before opening it again`);
+  if (!made.ok) throw new Error(`Orca's browser could not open it in ${workspace}: ${made.error}`);
+  return { workspace, project, reused: false, url };
+}
+var MAYBE_DONE = /* @__PURE__ */ new Set(["runtime_timeout", "runtime_unavailable", "operation_unknown"]);
+function parseCliJson(stdout, fallback, clean = (t) => t, exitOk = false) {
+  const r = (() => {
+    try {
+      return JSON.parse(stdout);
+    } catch {
+      return null;
+    }
+  })();
+  if (r && typeof r === "object" && r.ok === true) return { ok: true, result: r.result ?? null };
+  if (!r || typeof r !== "object" || r.ok !== false) return { ok: false, error: clean(stdout.trim() || fallback).slice(0, 300), uncertain: exitOk };
+  const code = typeof r.error === "object" ? r.error?.code : void 0;
+  const e = typeof r.error === "string" ? r.error : r.error?.message ?? code;
+  return { ok: false, error: clean(String(e ?? fallback)).slice(0, 300), uncertain: !!code && MAYBE_DONE.has(code) };
+}
+
 // src/worker/launch.ts
 function launchEnv(event, rows, o) {
   const w = event.workspaceId ? workspaceById(event.workspaceId, rows, isLocalWorkspace) : void 0;
@@ -25949,6 +26216,11 @@ function launchEnv(event, rows, o) {
 var LOCKS_KEY = "lockedProfiles";
 var FRAME_BYTES = 512 * 1024;
 var toolkit = null;
+var webDash = null;
+var WEB_KEY = "web.server";
+function objectArgs(a) {
+  return a && typeof a === "object" && !Array.isArray(a) ? a : {};
+}
 function installShims(log) {
   try {
     const here = dirname5(fileURLToPath(import.meta.url));
@@ -26039,7 +26311,10 @@ async function activate(orca) {
     }),
     statusBar: (text2, tone, tooltip) => void host.call("statusBar.update", { id: "pbs", text: text2, tone, tooltip: tooltip.slice(0, 500) }).catch(() => {
     }),
-    changed: (profile) => orca.panels.post("state.changed", { profile }),
+    changed: (profile) => {
+      orca.panels.post("state.changed", { profile });
+      webDash?.post("state.changed", { profile });
+    },
     sendToChat: async (sessionId, text2) => {
       const cli = chatCli();
       if (!cli) return { status: "failed", message: "Orca's CLI was not found: looked beside Orca, in its install folders and, on Linux, for orca-ide on PATH (set ORCA_CLI_BIN_DIR to its folder)" };
@@ -26112,27 +26387,142 @@ async function activate(orca) {
     }
     return add ? next({ ...event, env: { ...event.env, ...add } }) : next(event);
   });
-  const openDashboard2 = () => openDashboard({
-    readContext: () => host.call("workspace.readContext", {}),
-    listWorkspaces: async () => (await host.call("workspace.list", { includeStatus: true })).workspaces,
-    listProjects: async () => (await host.call("project.list", {})).projects,
-    openEditor: async (workspaceId, path2) => void await host.call("editor.open", { workspaceId, path: path2 }),
+  const shared = (call) => {
+    let open = null;
+    return () => {
+      if (!open) {
+        const p = call();
+        open = p;
+        const done = () => void (open === p && (open = null));
+        p.then(done, done);
+      }
+      return open;
+    };
+  };
+  const focusHost = {
+    readContext: shared(() => host.call("workspace.readContext", {})),
+    listWorkspaces: shared(async () => (await host.call("workspace.list", { includeStatus: true })).workspaces),
+    listProjects: shared(async () => (await host.call("project.list", {})).projects),
     log: (m) => orca.log(m)
-  });
+  };
+  const openDashboard2 = (focus) => openDashboard({ ...focusHost, openEditor: async (workspaceId, path2) => void await host.call("editor.open", { workspaceId, path: path2 }) }, focus);
   orca.commands.register("openpbs.installSkill", async () => {
     const r = tk.installSkillForAgents();
     const done = r.installed.length ? `Agent skill installed for ${r.installed.join(" and ")}; new agent sessions use it.` : "Agent skill not installed.";
     return [done, ...r.skipped].join(" ");
   });
+  const here = dirname5(fileURLToPath(import.meta.url));
+  const assets = /* @__PURE__ */ new Map();
+  const asset = (name) => {
+    let a = assets.get(name);
+    if (!a) {
+      a = readFile(join7(here, name === "shim.js" ? "webshim.js" : "dashboard.js"), "utf8");
+      a.catch(() => assets.delete(name));
+      assets.set(name, a);
+    }
+    return a;
+  };
+  let tabOpening = Promise.resolve();
+  const openAnyDashboard = async () => {
+    const focus = readFocus(focusHost);
+    focus.catch(() => {
+    });
+    const mode2 = (await orca.settings.get().catch(() => ({}))).dashboardOpensIn;
+    const web = webDash;
+    if (mode2 === "editor" || !web) return openDashboard2(focus);
+    const cli = chatCli();
+    const redact = (t) => t.split(web.token).join("<key>");
+    try {
+      if (!cli) throw new Error("Orca's CLI was not found");
+      const run = tabOpening.then(
+        () => openDashboardTab(
+          {
+            ...focusHost,
+            cli: async (args) => {
+              const r = await runOrca(cli, args, 3e4);
+              if (r.launchFailed) return { ok: false, error: redact(r.error ?? "could not start the Orca CLI") };
+              const a = parseCliJson(r.stdout, r.stderr.trim() || r.error || "no answer", redact, r.exitOk);
+              return a.ok ? a : { ok: false, error: a.error, uncertain: a.uncertain || !r.ran };
+            },
+            url: (start) => web.url(start),
+            base: web.base
+          },
+          focus
+        )
+      );
+      tabOpening = run.catch(() => {
+      });
+      const t = await run;
+      return { path: t.url, created: false, workspace: t.workspace, inBrowser: true };
+    } catch (err) {
+      const why = redact(err.message);
+      if (err instanceof TabUncertain) throw new Error(why);
+      orca.log(`dashboard: not opened in Orca's browser (${why}); opening it as an editor tab`);
+      const r = await openDashboard2(focus);
+      return { ...r, note: [`Orca's browser could not open the dashboard (${why}), so it opened as an editor tab.`, r.note].filter(Boolean).join(" ") };
+    }
+  };
   orca.commands.register("openpbs.dashboard", async () => {
-    const r = await openDashboard2();
-    return r.note ?? (r.created ? `Created ${r.path}` : `Opened ${r.path}`);
+    const r = await openAnyDashboard();
+    return r.note ?? (r.inBrowser ? `Opened the dashboard in Orca's browser, in ${r.workspace}` : r.created ? `Created ${r.path}` : `Opened ${r.path}`);
   });
   orca.commands.register("openpbs.refresh", async () => {
     const names = (await tk.panelState()).profiles.map((p) => p.name);
     const results = await Promise.allSettled(names.map((n) => tk.refresh(n, { cluster: true })));
     return results.map((r, i) => `${names[i]}: ${r.status === "fulfilled" ? `${r.value.jobs.length} jobs` : r.reason.message}`).join("\n") || "No profiles yet.";
   });
+  const orcaCurrent = async () => {
+    const [ctx, rows, projects] = await readFocus(focusHost);
+    return dashboardProject(ctx, rows, projects);
+  };
+  const refreshOne = async ({ name }) => {
+    await tk.refresh(name, { cluster: true });
+    return tk.panelState();
+  };
+  const logTail = async ({ profile, jobId, lines, offset, fromEnd, stream }, seen) => {
+    const r = await tk.tailLog(profile, jobId, lines ?? 200, offset, stream ?? "out", { fromEnd: fromEnd === void 0 ? void 0 : Math.min(fromEnd, FRAME_BYTES), chunk: FRAME_BYTES }, seen);
+    return r.text.length > FRAME_BYTES ? { ...r, text: r.text.slice(-FRAME_BYTES) } : r;
+  };
+  const snapshotGet = async ({ profile, orcaProject, currentProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024, currentProject ? [currentProject] : []);
+  const known = async (a, key) => {
+    const o = objectArgs(a);
+    const name = o[key];
+    if (typeof name !== "string" || !(await tk.panelState()).profiles.some((p) => p.name === name)) throw new Error(`no profile named ${JSON.stringify(String(name)).slice(0, 80)}`);
+    for (const k of ["jobId", "orcaProject", "currentProject"]) if (o[k] !== void 0 && typeof o[k] !== "string") throw new Error(`bad ${k}`);
+    if (o.stream !== void 0 && o.stream !== "out" && o.stream !== "err") throw new Error("bad stream");
+    for (const k of ["lines", "offset", "fromEnd"]) if (o[k] !== void 0 && !(Number.isSafeInteger(o[k]) && o[k] >= 0)) throw new Error(`bad ${k}`);
+    return o;
+  };
+  const tailing = /* @__PURE__ */ new Map();
+  const webHandlers = {
+    "state.get": async () => tk.panelState(),
+    "snapshot.get": async (a) => snapshotGet(await known(a, "profile")),
+    refresh: async (a) => refreshOne(await known(a, "name")),
+    // Only a job the dashboard lists (the profile's latest snapshot, array subjobs included), by
+    // its own id; a log already open keeps reading after its job leaves the snapshot.
+    "log.tail": async (a) => {
+      const o = await known(a, "profile");
+      if (typeof o.jobId !== "string") throw new Error("bad jobId");
+      const prof = loadProfiles().profiles.find((p) => p.name === o.profile);
+      if (!prof) throw new Error(`no profile named ${JSON.stringify(String(o.profile)).slice(0, 80)}`);
+      const pin = JSON.stringify([connectionPin(prof), liveLogDir(prof)]);
+      const pass = `${o.profile}
+${o.jobId}`;
+      const job = findJob(readLatest(o.profile)?.jobs ?? [], o.jobId);
+      let grant = job ? { pin, jobId: job.id, outputPath: job.outputPath, errorPath: job.errorPath } : tailing.get(pass);
+      if (grant && grant.pin !== pin) grant = void 0;
+      if (!grant) {
+        tailing.delete(pass);
+        throw new Error("no such job in this profile's jobs; refresh and pick it again");
+      }
+      const r = await logTail({ ...o, jobId: grant.jobId }, grant);
+      tailing.delete(pass);
+      tailing.set(pass, grant);
+      if (tailing.size > 200) tailing.delete(tailing.keys().next().value);
+      return r;
+    },
+    "orca.current": async () => orcaCurrent()
+  };
   orca.panels.handle("state.get", async () => tk.panelState());
   orca.panels.handle("profile.save", async ({ profile, password, expectUid }) => {
     await tk.saveProfile(profile, password || void 0, expectUid);
@@ -26166,27 +26556,12 @@ async function activate(orca) {
     const results = await tk.importProfiles(profiles);
     return { ...await tk.panelState(), results };
   });
-  orca.panels.handle("refresh", async ({ name }) => {
-    await tk.refresh(name, { cluster: true });
-    return tk.panelState();
-  });
-  orca.panels.handle("log.tail", async ({ profile, jobId, lines, offset, fromEnd, stream }) => {
-    const r = await tk.tailLog(profile, jobId, lines ?? 200, offset, stream ?? "out", { fromEnd: fromEnd === void 0 ? void 0 : Math.min(fromEnd, FRAME_BYTES), chunk: FRAME_BYTES });
-    return r.text.length > FRAME_BYTES ? { ...r, text: r.text.slice(-FRAME_BYTES) } : r;
-  });
-  orca.panels.handle("snapshot.get", async ({ profile, orcaProject, currentProject }) => projectSnapshot(readLatest(profile), orcaProject, 880 * 1024, currentProject ? [currentProject] : []));
-  orca.panels.handle("dashboard.open", async () => openDashboard2());
-  orca.panels.handle("orca.current", async () => {
-    const ctx = await host.call("workspace.readContext", {});
-    const rows = (await host.call("workspace.list", {})).workspaces;
-    const found = dashboardProject(ctx, rows);
-    if (found || (ctx?.workspaceId ?? "").indexOf("::") <= 0) return found;
-    const projects = await Promise.race([
-      host.call("project.list", {}).then((r) => r.projects, () => []),
-      new Promise((r) => setTimeout(() => r([]), 5e3))
-    ]);
-    return dashboardProject(ctx, rows, projects);
-  });
+  orca.panels.handle("refresh", refreshOne);
+  orca.panels.handle("log.tail", (a) => logTail(a));
+  orca.panels.handle("snapshot.get", snapshotGet);
+  orca.panels.handle("dashboard.open", async () => openAnyDashboard());
+  orca.panels.handle("dashboard.url", async () => webDash ? { url: webDash.url(null) } : null);
+  orca.panels.handle("orca.current", orcaCurrent);
   orca.panels.handle("watch.remove", async ({ profile, jobId }) => {
     await tk.brokerHandlers().unwatch({ profile, jobId });
     return tk.panelState();
@@ -26199,8 +26574,32 @@ async function activate(orca) {
     tk.acknowledgeFacts(profile);
     return tk.panelState();
   });
+  const before = await orca.storage.get(WEB_KEY).catch(() => null);
+  try {
+    webDash = await startWebDash(
+      {
+        request: (method, args) => webHandlers[method](args),
+        storageGet: (k) => orca.storage.get(k),
+        storageSet: (k, v) => orca.storage.set(k, v),
+        asset,
+        log: (m) => orca.log(m)
+      },
+      before && typeof before === "object" ? before : {}
+    );
+  } catch (err) {
+    orca.log(`dashboard: could not start its web page (${err.message}); it opens as an editor tab`);
+  }
+  if (webDash) {
+    const web = webDash;
+    orca.storage.onDidChange((c) => webDash?.storageChanged(c.key));
+    orca.panels.post("state.changed", { profile: null });
+    if (before?.port !== web.port || before?.token !== web.token)
+      await orca.storage.set(WEB_KEY, { port: web.port, token: web.token }).catch((err) => orca.log(`dashboard: could not save the page's address (${err.message}); after a restart, open tabs need opening again`));
+  }
 }
 function deactivate() {
+  webDash?.stop();
+  webDash = null;
   toolkit?.stop();
   toolkit = null;
 }

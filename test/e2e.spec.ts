@@ -339,6 +339,17 @@ test('opbs log -f streams a running job and drains to its last line after it end
   assert.match(r.stderr, /stopped following/)
 })
 
+test('a log read names a PBS job, never a path: nothing is run for one', async () => {
+  const before = authAttempts
+  for (const bad of ['../../etc/passwd', '123/../../x', '123.pbs101/../../x', '..', 'a b', '']) {
+    await assert.rejects(tk.tailLog('fake', bad, 10), /not a PBS job id/, bad)
+  }
+  assert.equal(authAttempts, before)
+  const r = await cli(['log', '../secret'])
+  assert.notEqual(r.code, 0)
+  assert.match(r.stderr + r.stdout, /not a PBS job id/)
+})
+
 test('key login: nothing stored, no password sent, and the PBS setup is discovered', async () => {
   const keyFile = join(root, 'id_test')
   writeFileSync(keyFile, userKey.private, { mode: 0o600 })
