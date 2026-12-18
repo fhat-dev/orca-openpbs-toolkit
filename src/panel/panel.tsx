@@ -50,6 +50,8 @@ const profileSel = atom('profile', '', { persist: 'plugin' })
 const selectedJob = atom<string | null>(null)
 // Profile cards start folded to their name and status; these are the unfolded ones.
 const openCards = atom<string[]>('openCards', [], { persist: 'plugin' })
+/** The tip on where Orca's link setting is, once dismissed. */
+const linkTipSeen = atom('linkTipSeen', false, { persist: 'plugin' })
 const log = atom<LogView | null>(null)
 
 // Profile form: closed (the list), or open to add (editing null) or edit a profile.
@@ -133,6 +135,24 @@ function DashboardLink({ label, icon }: { label: string; icon?: boolean }) {
     <Button size="sm" variant="ghost" icon="open-external" onPress={() => void openDashboard()}>
       {label}
     </Button>
+  )
+}
+
+/**
+ * Where the Dashboard link opens is Orca's setting, which a plugin can neither read nor open
+ * (no API, no orca:// link to Settings), so the panel says once where to find it.
+ */
+function LinkTip() {
+  if (!read(webUrl) || read(linkTipSeen)) return null
+  return (
+    <Callout tone="neutral" icon="info">
+      <Row justify="between" align="start" gap="xs">
+        <Text size="sm">
+          To open the Dashboard link inside Orca rather than your web browser, turn on Orca Settings → Browser → Link routing (or search Settings for "link routing"). ⇧⌘-click opens it in the other one.
+        </Text>
+        <IconButton icon="close" label="Dismiss the link tip" size="sm" variant="ghost" onPress={() => set(linkTipSeen, true)} />
+      </Row>
+    </Callout>
   )
 }
 
@@ -1156,6 +1176,7 @@ export default function Panel() {
       </Row>
       <Nav current={view} hasProfile={!!p} />
       <Feedback p={p} />
+      {p ? <LinkTip /> : null}
       {view === 'jobs' && p ? <JobsTab snap={snap} profile={p.name} /> : null}
       {view === 'cluster' && p ? <ClusterTab snap={snap} /> : null}
       {view === 'facts' && p ? <FactsTab s={s} profile={p} /> : null}

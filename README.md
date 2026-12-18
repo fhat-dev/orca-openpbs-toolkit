@@ -187,9 +187,10 @@ while you work in another workspace. The page is the same whichever way it opens
 before it opens `127.0.0.1`.
 
 - **The sidebar's links** are ordinary links, so they follow Orca's setting for opening links: with
-  "open links in Orca" on, a tab of Orca's browser in the focused workspace; off, your own browser
-  (Shift-click opens the other). In a workspace on another host, your own browser (a remote
-  workspace's browser cannot reach this computer's `127.0.0.1`).
+  **Link routing** on (Orca Settings → Browser), a tab of Orca's browser in the focused workspace;
+  off, your own browser (⇧⌘-click opens the other). In a workspace on another host, your own
+  browser (a remote workspace's browser cannot reach this computer's `127.0.0.1`). The sidebar
+  says once where the setting is: a plugin can neither read it nor open Settings.
 - **The status-bar item and the command** open it as a tab of Orca's browser in the focused
   workspace (a paired Orca server's included), and show that tab again rather than open another.
   The plugin API has no call for Orca's browser, so these go through Orca's CLI, and Orca marks

@@ -425,10 +425,21 @@ test('with the page served, the dashboard is an Orca link to it, opened by the p
   await view.unmount()
 })
 
+test('says once where Orca\'s link setting is, and stays quiet once dismissed', async () => {
+  const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => ({ url: 'http://127.0.0.1:4321/key/' }) } })
+  const view = await mount(panel, { host })
+  assert.ok(view.find({ text: /Link routing/ }))
+  await view.press({ label: 'Dismiss the link tip' })
+  assert.equal(view.find({ text: /Link routing/ }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('no browser button when the worker serves no dashboard page', async () => {
   const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.url': () => null } })
   const view = await mount(panel, { host })
   assert.equal(view.find({ label: 'Open dashboard in your browser' }), null)
   assert.ok(view.find({ label: 'Open dashboard' }))
+  assert.equal(view.find({ text: /Link routing/ }), null, 'no tip without the page')
   await view.unmount()
 })
