@@ -31,8 +31,7 @@ declare module 'orca' {
     /** `orcaProject`: only that Orca project's jobs (a key, or ALL_PROJECTS / NO_PROJECT); `orcaSummary` counts the whole snapshot. */
     /** `currentProject`: the dashboard's own project, kept in the dropdown list like the chosen one. */
     'snapshot.get': { input: { profile: string; orcaProject?: string; currentProject?: string }; output: (Snapshot & { orcaSummary?: ProjectSummary }) | null }
-    /** Open (creating if missing) the focused workspace's .cluster.opbs in the dashboard. */
-    /** Open the dashboard: in Orca's browser (the default; `path` is then its address), else as an editor tab. */
+    /** Open the dashboard in a tab of Orca's browser in the focused workspace (or show the one there); `url` is its address. */
     'dashboard.open': { input: Record<string, never> | null; output: { workspace: string; url: string; reused: boolean } }
     /** The dashboard page's address, for "Open in your browser"; null when the page is not served. */
     'dashboard.url': { input: Record<string, never> | null; output: { url: string } | null }

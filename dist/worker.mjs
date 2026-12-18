@@ -26406,7 +26406,7 @@ ${o.jobId}`;
       before && typeof before === "object" ? before : {}
     );
   } catch (err) {
-    orca.log(`dashboard: could not start its web page (${err.message}); it opens as an editor tab`);
+    orca.log(`dashboard: could not start its web page (${err.message}); the dashboard cannot open until the plugin restarts`);
   }
   if (webDash) {
     const web = webDash;
