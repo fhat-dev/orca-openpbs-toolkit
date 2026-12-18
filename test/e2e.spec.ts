@@ -718,3 +718,25 @@ test('cancel: qdel reaches the job, the watch goes, PBS reports 271; exec --stdi
   const back = await cli(['exec', '--in', 'work', '--', 'cat note.txt'])
   assert.equal(back.stdout, 'lr: 0.001\nüñí\n')
 })
+
+test('a snapshot of another login never lists the profile\'s jobs: not for logs, not carried into a poll', async () => {
+  const { ownSnapshot } = await import('../src/worker/service.ts')
+  const { loadProfiles } = await import('../src/core/profiles.ts')
+  const { readLatest, writeLatest } = await import('../src/core/store.ts')
+  await tk.saveProfile({ ...profile, name: 'moving' }, PASSWORD)
+  const snap = await tk.refresh('moving')
+  assert.ok(snap.jobs.length, 'the fake cluster lists jobs')
+  const cur = () => loadProfiles().profiles.find((p) => p.name === 'moving')!
+  assert.ok(ownSnapshot(cur()), 'collected by this login')
+  // A snapshot from before the field existed says nothing about whose jobs it holds.
+  const { account, ...legacy } = readLatest('moving')!
+  writeLatest(legacy)
+  assert.equal(ownSnapshot(cur()), null)
+  writeLatest({ ...legacy, account })
+  // The login is pointed at another host: the old rows stay on disk until a poll replaces them,
+  // but grant nothing.
+  await tk.saveProfile({ ...profile, name: 'moving', host: 'localhost' }, PASSWORD)
+  assert.ok(readLatest('moving')?.jobs.length)
+  assert.equal(ownSnapshot(cur()), null)
+  await tk.deleteProfile('moving')
+})

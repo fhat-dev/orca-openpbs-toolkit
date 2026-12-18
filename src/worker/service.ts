@@ -246,6 +246,12 @@ export function factsView(profile: string, now = Date.now()): FactsView {
 }
 
 /** A PBS job id: `123`, `123.server`, `123[].server`, `123[4].server.domain` (no slash, no `..` path part). */
+/** The profile's latest snapshot, only when its current account collected it (else null). */
+export function ownSnapshot(p: Profile): Snapshot | null {
+  const s = readLatest(p.name)
+  return s && s.account === loginIdentity(p) ? s : null
+}
+
 export const PBS_JOB_ID = /^\d+(\[\d*\])?(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$/
 
 export class Toolkit {
@@ -961,7 +967,8 @@ export class Toolkit {
     if (!p.pbsServers.length) throw new RpcError('no_servers', `${name}: no PBS server known; press Test on the profile, or set PBS servers`)
     const s = this.settings
     const now = Date.now()
-    const prev = readLatest(name)
+    // Only this account's own earlier snapshot fills in what this poll skips or cannot reach.
+    const prev = ownSnapshot(p)
     const plan: CollectPlan = {
       jobs: true,
       cluster: force.cluster ?? now - (this.lastCluster.get(name) ?? 0) >= s.clusterEveryMinutes * 60_000,
@@ -977,6 +984,7 @@ export class Toolkit {
       this.host.log(`job origins ${name}: ${(err as Error).message}`)
     }
     await this.alignTags(snap.jobs)
+    snap.account = loginIdentity(p)
     writeLatest(snap)
     try {
       recordHistory(snap, s.historyMode, plan.cluster)
@@ -1109,7 +1117,8 @@ export class Toolkit {
   /** `seen`: the job's output paths when it was listed, used only when the snapshot no longer has it. */
   async tailLog(profile: string | undefined, jobId: string, lines = 200, offset?: number, stream: 'out' | 'err' = 'out', bytes?: { fromEnd?: number; chunk?: number }, seen?: { outputPath?: string | null; errorPath?: string | null }): Promise<LogRead & { jobId: string; state: string | null }> {
     const p = this.profile(profile)
-    const listed = findJob(readLatest(p.name)?.jobs ?? [], jobId)
+    // Paths come only from a job this account's own snapshot lists.
+    const listed = findJob(ownSnapshot(p)?.jobs ?? [], jobId)
     const job = listed ?? (seen ? { id: jobId, state: null, outputPath: seen.outputPath ?? null, errorPath: seen.errorPath ?? null } : undefined)
     const id = job?.id ?? normalizeJobId(jobId)
     // The id becomes part of a remote path: only a PBS job id, never a path (`../x`, `a/b`).

@@ -5,7 +5,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Toolkit, type HostAdapter, type ToolkitSettings } from './service.ts'
+import { ownSnapshot, Toolkit, type HostAdapter, type ToolkitSettings } from './service.ts'
 import { ensureDir, toolkitHome } from '../core/paths.ts'
 import { readLatest } from '../core/store.ts'
 import { findJob } from '../core/events.ts'
@@ -347,7 +347,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       if (!prof) throw new Error(`no profile named ${JSON.stringify(String(o.profile)).slice(0, 80)}`)
       const pin = JSON.stringify([connectionPin(prof), liveLogDir(prof)])
       const pass = `${o.profile}\n${o.jobId}`
-      const job = findJob(readLatest(o.profile)?.jobs ?? [], o.jobId)
+      // Only from a snapshot this login collected: an earlier host's or user's rows grant nothing.
+      const job = findJob(ownSnapshot(prof)?.jobs ?? [], o.jobId)
       let grant: Grant | undefined = job ? { pin, jobId: job.id, outputPath: job.outputPath, errorPath: job.errorPath } : tailing.get(pass)
       // Removed, replaced, or pointed elsewhere since: what was allowed then is not allowed now.
       if (grant && grant.pin !== pin) grant = undefined

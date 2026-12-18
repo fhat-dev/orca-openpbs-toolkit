@@ -24124,6 +24124,10 @@ function factsView(profile, now = Date.now()) {
   const files2 = factsFiles(profile);
   return { facts: loadFacts(profile), unacked: unackedChanges(profile), recent: readChanges(profile, now - 7 * 864e5).reverse(), mdPath: files2.md, notesPath: files2.notes };
 }
+function ownSnapshot(p) {
+  const s = readLatest(p.name);
+  return s && s.account === loginIdentity(p) ? s : null;
+}
 var PBS_JOB_ID = /^\d+(\[\d*\])?(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$/;
 var Toolkit = class {
   pool;
@@ -24751,7 +24755,7 @@ var Toolkit = class {
     if (!p.pbsServers.length) throw new RpcError("no_servers", `${name}: no PBS server known; press Test on the profile, or set PBS servers`);
     const s = this.settings;
     const now = Date.now();
-    const prev = readLatest(name);
+    const prev = ownSnapshot(p);
     const plan = {
       jobs: true,
       cluster: force.cluster ?? now - (this.lastCluster.get(name) ?? 0) >= s.clusterEveryMinutes * 6e4,
@@ -24767,6 +24771,7 @@ var Toolkit = class {
       this.host.log(`job origins ${name}: ${err.message}`);
     }
     await this.alignTags(snap.jobs);
+    snap.account = loginIdentity(p);
     writeLatest(snap);
     try {
       recordHistory(snap, s.historyMode, plan.cluster);
@@ -24887,7 +24892,7 @@ var Toolkit = class {
   /** `seen`: the job's output paths when it was listed, used only when the snapshot no longer has it. */
   async tailLog(profile, jobId, lines = 200, offset, stream = "out", bytes, seen) {
     const p = this.profile(profile);
-    const listed = findJob(readLatest(p.name)?.jobs ?? [], jobId);
+    const listed = findJob(ownSnapshot(p)?.jobs ?? [], jobId);
     const job = listed ?? (seen ? { id: jobId, state: null, outputPath: seen.outputPath ?? null, errorPath: seen.errorPath ?? null } : void 0);
     const id = job?.id ?? normalizeJobId(jobId);
     if (!PBS_JOB_ID.test(id)) throw new RpcError("bad_request", `not a PBS job id: ${JSON.stringify(jobId.slice(0, 80))}`, 400);
@@ -26327,7 +26332,7 @@ async function activate(orca) {
       const pin = JSON.stringify([connectionPin(prof), liveLogDir(prof)]);
       const pass = `${o.profile}
 ${o.jobId}`;
-      const job = findJob(readLatest(o.profile)?.jobs ?? [], o.jobId);
+      const job = findJob(ownSnapshot(prof)?.jobs ?? [], o.jobId);
       let grant = job ? { pin, jobId: job.id, outputPath: job.outputPath, errorPath: job.errorPath } : tailing.get(pass);
       if (grant && grant.pin !== pin) grant = void 0;
       if (!grant) {

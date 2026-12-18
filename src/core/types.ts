@@ -359,6 +359,12 @@ export interface Snapshot {
   profile: string
   /** Login host the snapshot came from. */
   host: string
+  /**
+   * The account that collected it (`user@host:port`). A snapshot of another account (the
+   * profile's login was edited since, or one written before this field) never says which jobs
+   * are the profile's: its rows are not carried into the next poll, nor used to find a log.
+   */
+  account?: string
   collectedAt: Millis
   durationMs: number
   ok: boolean
