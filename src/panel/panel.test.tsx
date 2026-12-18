@@ -253,11 +253,10 @@ test('a new profile leaves its folders to the first connect', async () => {
 
 test('the sidebar opens the full-page dashboard for this project', async () => {
   const asked: unknown[] = []
-  const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.open': (i) => (asked.push(i), { path: '/w/.openpbs/dashboard.opbs', created: true, workspace: 'w' }) } })
+  const host = mockHost({ requests: { 'state.get': () => sampleState(1), 'dashboard.open': (i) => (asked.push(i), { workspace: 'w', url: 'http://127.0.0.1:1/k/', reused: false }) } })
   const view = await mount(panel, { host })
   await view.press({ label: 'Open dashboard' })
-  assert.deepEqual(asked, [null], 'the dashboard file carries no settings, so nothing is sent')
-  assert.ok(view.find({ text: /\/w\/\.openpbs\/dashboard\.opbs, which holds at most the project to start on and is kept out of Git/ }), view.summary().join('\n'))
+  assert.deepEqual(asked, [null], 'nothing is sent: the worker reads the focus itself')
   await view.press({ text: 'Full view' })
   assert.equal(asked.length, 2)
   assert.deepEqual(view.errors, [])

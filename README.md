@@ -114,6 +114,11 @@ job about its walltime.
   removal was cut short, and a command still running for the old profile (`opbs wait`,
   `opbs log -f`) stops instead of reading the new one's jobs. Password profiles made with
   version 0.1.1 or earlier ask for their password once more after this update.
+- A profile is one account on one cluster. Editing its login to another login node of the same
+  cluster keeps everything; to use another cluster (or another account), add a new profile
+  instead of editing this one: its jobs, watches, history and cluster facts belong to the
+  account they came from. (Until the next poll after a login edit, logs open only for jobs
+  that poll lists.)
 - Logins that need a second factor (a one-time code after the key or password) are not
   supported yet.
 
@@ -192,12 +197,10 @@ same-origin JSON requests, and only what the dashboard reads (state, jobs, logs,
 own two settings): it cannot add, change or remove profiles. Anyone with the address can see
 your jobs and logs, as in the sidebar, so do not share it.
 
-To open it as an editor tab instead (as before 0.1.7), set **Open the dashboard in** to **An
-editor tab** in the plugin's settings; it also opens that way when Orca's browser cannot (no
-Orca CLI found, or Orca refuses). Orca shows plugin pages only as editors for a file, so that tab
-opens on an empty placeholder, `.openpbs/dashboard.opbs`, created in the project on first open
-and added to the checkout's local `.git/info/exclude`: it never shows in `git status`, holds
-nothing and sets no defaults.
+It opens through Orca's CLI; if Orca cannot open it (no Orca CLI found, or Orca refuses), the
+sidebar says why. Before 0.1.7 the dashboard opened as an editor tab on a placeholder file,
+`.openpbs/dashboard.opbs`; the toolkit no longer creates those, and you can delete any left in
+your projects (one still opens the dashboard as before).
 
 `opbs submit` records which Orca project and workspace the job came from: the workspace Orca
 launched the agent in, else the local workspace that contains the current directory. PBS has no
@@ -222,17 +225,8 @@ stops before qsub (the script stays uploaded) rather than log in again. When the
 project of that name on another host, if exactly one; otherwise the job keeps its own entry.
 
 The dashboard starts on the project of the workspace focused when its tab opens, on whatever
-host that workspace is, and remembers the last choice per project. In Orca's browser the address
-names that project; as an editor tab (Orca does not tell a plugin page which workspace its tab
-belongs to) a tab restored while another workspace is focused starts on that one's project; the
-dropdown says which. The editor tab needs a file: in a workspace on
-this computer it is `.openpbs/dashboard.opbs`, kept out of Git. With a workspace on another host
-focused (SSH or a remote Orca server), the dashboard opens there when that workspace already has
-the file, else in the local workspace used most recently, in a placeholder of its own for that
-project (`.openpbs/start-…/dashboard.opbs`, written once) that names the project to start on (all
-projects when Orca names a focus this computer cannot find). The toolkit on a remote Orca server
-creates that file itself in its workspaces where PBS work happens (when an agent starts in one, or
-a job is submitted from one), so the dashboard opens right there from the computer showing it.
+host that workspace is (the address names that project), and remembers the last choice per
+project.
 
 </details>
 

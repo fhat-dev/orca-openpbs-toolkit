@@ -117,9 +117,9 @@ async function act<T>(label: string, fn: () => Promise<T>, done?: (v: T) => stri
   }
 }
 
-/** The full-page dashboard, for the focused project: in Orca's browser, or as an editor tab (on a placeholder file, created when missing). */
+/** The full-page dashboard, for the focused project, in a tab of Orca's browser in the focused workspace. */
 async function openDashboard(): Promise<void> {
-  await act('Opening the dashboard…', () => plugin.request('dashboard.open', null), (r) => [r.note, !r.inBrowser && r.created ? `Its tab needs a file, so ${r.workspace} now has ${r.path}, which holds at most the project to start on and is kept out of Git.` : ''].filter(Boolean).join(' ') || undefined)
+  await act('Opening the dashboard…', () => plugin.request('dashboard.open', null))
 }
 
 /** The dashboard page in the person's own browser (Orca asks once before opening 127.0.0.1). */
