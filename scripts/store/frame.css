@@ -1,0 +1,15 @@
+/* The store's screenshots: a headline and a line over an enlarged capture, in Solarized light
+   (as scripts/store/cover.html). Drawn at 800 × 500, captured at 2×. */
+* { box-sizing: border-box }
+body { margin: 0; width: 800px; height: 500px; overflow: hidden; position: relative; color: #073642;
+  font-family: -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif;
+  background: radial-gradient(900px 560px at 100% 0%, #e3f3f1 0%, #fcfbf7 62%) }
+h1 { position: absolute; left: 48px; top: 34px; margin: 0; font-size: 34px; line-height: 1.05; letter-spacing: -1.2px; font-weight: 800 }
+p { position: absolute; left: 48px; top: 80px; margin: 0; font-size: 15.5px; color: #586e75 }
+.shot { position: absolute; left: 48px; top: 124px; width: 704px; height: 420px; overflow: hidden; border-radius: 12px;
+  border: 1px solid #e7e4dc; background: #fcfbf7; box-shadow: 0 18px 44px rgba(88,110,117,.22) }
+.shot img { width: 100%; display: block }
+.row { position: absolute; left: 48px; right: 48px; top: 124px; display: flex; gap: 22px; justify-content: center }
+.panel { width: 220px; height: 420px; overflow: hidden; border-radius: 12px; border: 1px solid #e7e4dc; background: #fafafa;
+  box-shadow: 0 18px 44px rgba(88,110,117,.22) }
+.panel img { width: 100%; display: block }

@@ -1,0 +1,42 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+body{margin:0;width:800px;height:500px;overflow:hidden;font-family:-apple-system,"SF Pro Display","Inter",system-ui,sans-serif;
+ background:radial-gradient(900px 560px at 100% 0%,#e3f3f1 0%,#fcfbf7 62%);color:#073642;position:relative}
+h1{position:absolute;left:44px;top:44px;margin:0;font-size:44px;line-height:1.02;letter-spacing:-2px;font-weight:800;color:#073642}
+h1 .a{color:#1f8a82}
+.chips{position:absolute;left:44px;top:246px;display:flex;gap:8px}
+.chip{border:1px solid #e2ded4;border-radius:999px;padding:5px 12px;font-size:13.5px;font-weight:600;color:#586e75;background:#ffffff}
+.card{position:absolute;background:#fff;border:1px solid #e7e4dc;border-radius:14px;box-shadow:0 18px 44px rgba(88,110,117,.22)}
+.jobs{right:36px;top:48px;width:340px;padding:12px 16px}
+.jobs .hd{font-size:11px;font-weight:700;letter-spacing:.6px;color:#93a1a1;text-transform:uppercase;margin-bottom:4px;display:flex;justify-content:space-between}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #efece5;font-size:14.5px}
+.row:first-of-type{border-top:0}
+.id{font-family:"SF Mono",Menlo,monospace;color:#93a1a1;font-size:13px;width:46px}
+.nm{flex:1;font-weight:600;color:#073642}
+.st{font-size:12.5px;font-weight:600;border-radius:999px;padding:2px 9px;background:#fcfbf7;border:1px solid #e7e4dc;color:#586e75}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.chat{left:44px;right:36px;top:322px;padding:16px 20px}
+.ev{display:flex;align-items:center;gap:10px;font-size:15px}
+.badge{background:#859900;color:#fff;font-weight:800;border-radius:7px;padding:3px 9px;font-size:13px}
+.ev b{color:#073642}
+.ev .mono{font-family:"SF Mono",Menlo,monospace;font-size:13.5px;color:#839496}
+.reply{margin-top:12px;border-top:1px solid #efece5;padding-top:12px;font-size:15.5px;line-height:1.45;color:#073642}
+.reply .who{font-size:11px;font-weight:700;letter-spacing:.6px;color:#93a1a1;text-transform:uppercase;margin-bottom:3px}
+.reply code{font-family:"SF Mono",Menlo,monospace;font-size:13.5px;color:#1f8a82;background:#eef7f5;border-radius:4px;padding:0 4px}
+.tag{position:absolute;left:44px;top:304px;background:#268bd2;color:#fcfbf7;font-weight:800;font-size:13px;border-radius:999px;padding:4px 12px;z-index:2;box-shadow:0 6px 16px rgba(38,139,210,.3)}
+</style></head><body>
+<h1>Your HPC jobs<br>in Orca.<br><span class="a">Agents know<br>when they finish.</span></h1>
+<div class="chips"><span class="chip">PBS Pro · OpenPBS</span><span class="chip">Live job logs</span></div>
+<div class="card jobs">
+ <div class="hd"><span>Jobs · hpc</span><span style="color:#1f8a82">● connected</span></div>
+ <div class="row"><span class="id">48231</span><span class="nm">llama-ft-lr3e-5</span><span class="st"><span class="dot" style="background:#268bd2"></span>running</span></div>
+ <div class="row"><span class="id">48240</span><span class="nm">eval-mmlu</span><span class="st"><span class="dot" style="background:#b58900"></span>queued</span></div>
+ <div class="row"><span class="id">48198</span><span class="nm">tokenize-corpus</span><span class="st"><span class="dot" style="background:#859900"></span>exit 0</span></div>
+ <div class="row"><span class="id">48177</span><span class="nm">llama-ft-lr1e-4</span><span class="st"><span class="dot" style="background:#dc322f"></span>exit 1</span></div>
+</div>
+<span class="tag">Job event, sent to the agent's chat</span>
+<div class="card chat">
+ <div class="ev"><span class="badge">✓ done</span><b>llama-ft</b><span class="mono">48231.pbs1 · exit 0 · 5:12:04 · gpu</span></div>
+ <div class="reply"><div class="who">Agent reply</div>Done in 5 h 12 min. Final eval loss 1.42, down from 1.71 after epoch 1. Checkpoint in <code>/scratch/alice/llama-ft/ckpt-final</code>. Run the eval suite next?</div>
+</div>
+</body></html>

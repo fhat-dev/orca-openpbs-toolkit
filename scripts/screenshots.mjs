@@ -4,8 +4,8 @@
 // and `screenshots`); anything else goes to images/screenshots/ (git-ignored).
 //
 //   node scripts/screenshots.mjs dashboard   # images/dashboard.png, in headless Chrome
-//   node scripts/screenshots.mjs store       # images/store/: cover and screenshots at the directory's sizes
-//   node scripts/screenshots.mjs panel       # the sidebar panel, via `orca plugin shot --scenario`
+//   node scripts/screenshots.mjs store       # images/store/: cover and screenshots (Solarized light), from scripts/store/
+//   node scripts/screenshots.mjs panel       # the sidebar panel in Orca's light theme, via `orca plugin shot --scenario`
 //   node scripts/screenshots.mjs chat        # images/chat-demo.gif from scripts/chat-demo.html (needs ffmpeg)
 //
 // Panel shots draw inside Orca's window, so minimize Orca first (Orca refuses otherwise). The
@@ -60,7 +60,7 @@ if (what === 'chat') {
   }
 } else if (what === 'panel') {
   for (const s of ['jobs', 'cluster', 'facts', 'events', 'profiles']) {
-    execFileSync('orca', ['plugin', 'shot', '.', '--scenario', s, '--width', '360', '--theme', 'dark', '--out', join(out, `panel-${s}.png`)], { cwd: root, stdio: 'inherit' })
+    execFileSync('orca', ['plugin', 'shot', '.', '--scenario', s, '--width', '360', '--theme', 'light', '--out', join(out, `panel-${s}.png`)], { cwd: root, stdio: 'inherit' })
   }
 } else {
   const dir = mkdtempSync(join(tmpdir(), 'opbs-shot-'))
@@ -97,26 +97,22 @@ if (what === 'chat') {
     })
     // Each shot: the page, then presses (a button or tab whose text starts with `text`, or a
     // table row that contains `row`) once it has drawn; then a capture at width × height × scale.
+    // The store's pictures are drawn in Solarized light, then framed by scripts/store/ (a headline
+    // over an enlarged crop, as the directory's cards show them small).
     const store = join(root, 'images/store')
     mkdirSync(store, { recursive: true })
-    const shots =
-      what === 'store'
-        ? [
-            { file: join(store, 'cover.png'), press: [{ text: 'All' }, { row: 'llama-ft-lr3e-5' }], width: 1280, height: 800, scale: 1.25 },
-            { file: join(store, 'log.png'), press: [{ text: 'All' }, { row: 'llama-ft-lr3e-5' }], width: 1280, height: 800, scale: 2 },
-            { file: join(store, 'cluster.png'), press: [{ text: 'Cluster' }], width: 1280, height: 800, scale: 2 }
-          ]
-        : [{ file: join(root, 'images/dashboard.png'), press: [{ text: 'All' }], width: 1280, height: 470, scale: 2 }]
-    if (what === 'store') {
-      // The sidebar: three panel shots (from `panel`, in Orca's dark theme) side by side.
-      const panels = ['jobs', 'facts', 'events'].map((v) => `<div class="p"><img src="file://${join(out, `panel-${v}.png`)}"></div>`).join('')
-      const html = join(dir, 'sidebar.html')
-      writeFileSync(html, `<!doctype html><html><head><style>body{margin:0;width:1280px;height:800px;background:#002b36;display:flex;gap:36px;justify-content:center;align-items:flex-start;padding-top:40px;box-sizing:border-box}.p{width:360px;height:720px;overflow:hidden;border-radius:12px;border:1px solid #0e4a57;box-shadow:0 12px 32px rgba(0,0,0,.35);background:#171717}.p img{width:360px;display:block}</style></head><body>${panels}</body></html>`)
-      execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2', '--window-size=1280,800', '--allow-file-access-from-files', `--screenshot=${join(store, 'sidebar.png')}`, `file://${html}`], { stdio: 'ignore' })
-    }
-    // Orca passes a theme to editor frames as --orca-* tokens and a `dark` class; this is Solarized
-    // dark, as in the chat.
-    const theme = ':root{--orca-background:#002b36;--orca-foreground:#eee8d5;--orca-card:#073642;--orca-muted:#073642;--orca-muted-foreground:#839496;--orca-accent:#0e4a57;--orca-border:#0e4a57;--orca-input:#0e4a57;--orca-ring:#2aa198;--orca-primary:#2aa198;--orca-primary-foreground:#002b36;--orca-destructive:#dc322f}'
+    const light = true // every picture is Solarized light now; the dark tokens stay for a dark variant
+    const shots = what === 'store'
+      ? [
+          { file: join(dir, 'log.png'), press: [{ text: 'All' }, { row: 'llama-ft-lr3e-5' }], width: 1180, height: 760, scale: 2 },
+          { file: join(dir, 'cluster.png'), press: [{ text: 'Cluster' }], width: 1180, height: 760, scale: 2 }
+        ]
+      : [{ file: join(root, 'images/dashboard.png'), press: [{ text: 'All' }], width: 1280, height: 470, scale: 2 }]
+    // Orca passes a theme to editor frames as --orca-* tokens and a `dark` class; these are
+    // Solarized light (every picture, as the chat demo) and dark.
+    const theme = light
+      ? ':root{--orca-background:#fcfbf7;--orca-foreground:#073642;--orca-card:#ffffff;--orca-muted:#f4f2ec;--orca-muted-foreground:#657b83;--orca-accent:#f1efe9;--orca-border:#e7e4dc;--orca-input:#dcd8ce;--orca-ring:#2aa198;--orca-primary:#1f8a82;--orca-primary-foreground:#fcfbf7;--orca-destructive:#dc322f}'
+      : ':root{--orca-background:#002b36;--orca-foreground:#eee8d5;--orca-card:#073642;--orca-muted:#073642;--orca-muted-foreground:#839496;--orca-accent:#0e4a57;--orca-border:#0e4a57;--orca-input:#0e4a57;--orca-ring:#2aa198;--orca-primary:#2aa198;--orca-primary-foreground:#002b36;--orca-destructive:#dc322f}'
     for (const [i, shot] of shots.entries()) {
       const html = join(dir, `shot${i}.html`)
       const press = `
@@ -125,8 +121,26 @@ if (what === 'chat') {
           ? [...document.querySelectorAll('tr')].find((r) => r.textContent.includes(s.row))
           : [...document.querySelectorAll('button,[role=tab]')].find((b) => b.textContent.trim().startsWith(s.text))
         steps.forEach((s, i) => setTimeout(() => find(s)?.click(), 800 + i * 500))`
-      writeFileSync(html, `<!doctype html><html class="dark"><head><meta charset="utf-8"><style>${theme}</style></head><body><script type="module" src="page.js"></script><script>${press}</script></body></html>`)
+      writeFileSync(html, `<!doctype html><html${light ? '' : ' class="dark"'}><head><meta charset="utf-8"><style>${theme}</style></head><body><script type="module" src="page.js"></script><script>${press}</script></body></html>`)
       execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', `--force-device-scale-factor=${shot.scale}`, `--window-size=${shot.width},${shot.height}`, '--virtual-time-budget=5000', '--allow-file-access-from-files', `--screenshot=${shot.file}`, `file://${html}`], { stdio: 'ignore' })
+    }
+    if (what === 'store') {
+      // The framed pictures, 1600 × 1000: the cover is drawn whole; each screenshot is a headline
+      // and a line over one capture. The sidebar's come from `panel` (Orca's light theme).
+      const frame = (title, line, body) =>
+        `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="file://${join(root, 'scripts/store/frame.css')}"></head><body><h1>${title}</h1><p>${line}</p>${body}</body></html>`
+      const img = (f, cls = 'shot') => `<div class="${cls}"><img src="file://${f}"></div>`
+      const pages = [
+        { file: 'cover.png', src: join(root, 'scripts/store/cover.html') },
+        { file: 'log.png', html: frame('Every job, with a live log', 'State, resources and walltime for each job, and the log of the one you pick, as it is written.', img(join(dir, 'log.png'))) },
+        { file: 'cluster.png', html: frame('Where a job will land', 'Free GPUs and CPUs per node pool, queue limits and backlog, and reservations.', img(join(dir, 'cluster.png'))) },
+        { file: 'sidebar.png', html: frame('The sidebar keeps watch', 'Your jobs, the cluster’s rules and job events, beside your code.', `<div class="row">${['jobs', 'facts', 'events'].map((v) => img(join(out, `panel-${v}.png`), 'panel')).join('')}</div>`) }
+      ]
+      for (const pg of pages) {
+        let src = pg.src
+        if (!src) writeFileSync((src = join(dir, pg.file.replace('.png', '.html'))), pg.html)
+        execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2', '--window-size=800,500', '--allow-file-access-from-files', `--screenshot=${join(store, pg.file)}`, `file://${src}`], { stdio: 'ignore' })
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })

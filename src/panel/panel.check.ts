@@ -4,9 +4,10 @@ import { defineCheck } from 'orca/testing'
 import { demoState } from './demo.ts'
 
 const state = demoState()
+// The link tip counts as seen, so the pictures show the views rather than the one-time note.
 const on = (tab: string, extra: Record<string, unknown> = {}) => ({
   requests: { 'state.get': () => state },
-  persisted: { plugin: { tab, ...extra } }
+  persisted: { plugin: { tab, linkTipSeen: true, ...extra } }
 })
 
 export default defineCheck({

@@ -21,7 +21,7 @@ import { SkillError, bundledSkillDir, chooseTargets, findPluginRoot, installSkil
 import { fileURLToPath } from 'node:url'
 import type { FactsView } from '../worker/service.ts'
 
-const VERSION = '0.1.8'
+const VERSION = '0.1.9'
 
 // ---------------------------------------------------------------- arg parsing
 
