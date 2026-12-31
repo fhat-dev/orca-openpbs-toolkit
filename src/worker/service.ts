@@ -14,6 +14,7 @@ import { addOrcaTag } from '../core/orcatag.ts'
 import { describeImport, parseProfileExport, takenMessage, takenNames, type ImportResult } from '../core/profileio.ts'
 
 import { Pushes, remoteQ, type PushStatus } from './push.ts'
+import { beginSubmission, earlierSubmission, forgetSubmissions, renameSubmissions, requestHash, settleSubmission, type Submission } from '../core/submissions.ts'
 import { folderAllowed, folderFor, resolveIn, scratchFor, suggestedFolders } from '../core/profiles.ts'
 import { ensureDir, paths, readJson, writeJsonAtomic } from '../core/paths.ts'
 import { existsSync, renameSync, rmSync, statSync } from 'node:fs'
@@ -21,7 +22,7 @@ import { basename, dirname, isAbsolute } from 'node:path'
 import { addWatch, agentEventText, detectEvents, forgetEvents, renameEvents, renamedText, recoveredText, type Recovered, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, sameJob, saveWatches } from '../core/events.ts'
 import { pruneHistory, readLatest, readSummary, recordHistory, writeLatest, type HistoryMode } from '../core/store.ts'
 import { RpcError, startBroker, type Handler } from '../core/broker.ts'
-import { isFinished } from '../core/pbs/parse.ts'
+import { loadJobsDocument, isFinished } from '../core/pbs/parse.ts'
 import { ackFacts, advise, factsFiles, loadFacts, readChanges, renderAdvice, requestFromScript, unackedChanges, updateFacts, type Advice, type AdviseRequest } from '../core/facts.ts'
 import type { ClusterFacts, FactChange, FactChangeSet } from '../core/types.ts'
 import type { ChatSendResult, SessionInfo } from './chat.ts'
@@ -73,6 +74,12 @@ export interface SubmitRequest {
   tee?: boolean
   /** Watch the job for the caller; false to skip. */
   watch?: false | (Partial<Pick<Watch, 'terminalId' | 'sessionId' | 'push' | 'cwd' | 'note'>> & { chat?: boolean })
+  /** Sent with the job (`opbs push` into a snapshot): the project's folder, and what it held. */
+  pushed?: { of: string; digest: string }
+  /** Also refuse a repeat of a request submitted in the last ten minutes (`opbs run`). */
+  noRepeat?: boolean
+  /** Submit even if it repeats an earlier request. */
+  force?: boolean
   /** Where the caller runs, to record the Orca project the job came from (default: the watch's fields). */
   caller?: Caller
 }
@@ -249,11 +256,18 @@ export function ownSnapshot(p: Profile): Snapshot | null {
   return s && s.account === loginIdentity(p) ? s : null
 }
 
+/** What qsub prints for a job it took. */
+const JOB_ID_LINE = /^\d+(\[\])?\.\S+$/
+
 export const PBS_JOB_ID = /^\d+(\[\d*\])?(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$/
 
 export class Toolkit {
   readonly pool: SshPool
   readonly pushes = new Pushes()
+  /** Submissions whose qsub is being waited for right now. */
+  private readonly openSubmits = new Set<string>()
+  /** Waits before each look for a job whose qsub gave no answer. */
+  lookupDelays = [0, 5_000, 15_000]
   private locks = new Set<string>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private inflight = new Map<string, Promise<Snapshot>>()
@@ -656,6 +670,11 @@ export class Toolkit {
     } catch (err) {
       this.host.log(`rename ${from} -> ${to}: could not move its job origins (${(err as Error).message})`)
     }
+    try {
+      renameSubmissions(from, to)
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its submission records (${(err as Error).message})`)
+    }
     const w = loadWatches()
     let moved = 0
     for (const x of w.watches) if (x.profile === from) (x.profile = to), moved++
@@ -772,6 +791,7 @@ export class Toolkit {
     step('cluster facts', () => child(paths.factsDir(name)))
     step('job events', () => forgetEvents(name))
     step('job origins', () => forgetOrigins(name, true))
+    step('submission records', () => forgetSubmissions(name))
     this.lastCluster.delete(name)
     this.lastAccount.delete(name)
     return failed
@@ -1127,6 +1147,53 @@ export class Toolkit {
     return { ...parseLogRead(r.stdout, offset !== undefined || fromEnd !== undefined), jobId: id, state: job?.state ?? null }
   }
 
+  /** How long qsub may take to answer. */
+  qsubTimeoutMs = 120_000
+
+  /** Two requests with the same hash ask for the same job: same folder, script, options and project contents. */
+  private hashOf(p: Profile, b: SubmitRequest): string {
+    return requestHash([p.uid ?? p.name, b.pushed?.of ?? b.in ?? b.workdir ?? null, b.remotePath ?? null, b.script ?? null, b.qsubArgs ?? [], b.project ?? null, b.pushed?.digest ?? null])
+  }
+
+  private refuseKnown(profile: string, hash: string, b: SubmitRequest): Submission | null {
+    if (b.force) return null
+    const e = earlierSubmission(profile, hash, { recent: !!b.noRepeat, running: this.openSubmits })
+    if (!e) return null
+    const ago = `${Math.max(1, Math.round((Date.now() - e.at) / 60_000))} min ago`
+    if (e.state === 'submitted') throw new RpcError('duplicate', `this same request was submitted ${ago} as ${e.jobId}: nothing was submitted. See opbs job ${e.jobId}; --force submits it a second time.`, 409)
+    if (this.openSubmits.has(e.id)) throw new RpcError('duplicate', 'this same request is being submitted right now: nothing more was submitted', 409)
+    return e
+  }
+
+  /** As refuseKnown, after asking PBS once more about an earlier request that got no answer. */
+  private async refuseRepeat(p: Profile, profile: string, hash: string, b: SubmitRequest): Promise<void> {
+    const e = this.refuseKnown(profile, hash, b)
+    if (!e) return
+    const found = await this.findSubmitted(profile, p, e.script, [0])
+    const when = new Date(e.at).toLocaleString()
+    if (!found) throw new RpcError('outcome_unknown', `this same request was sent to qsub at ${when} and got no answer; no job from it was found in PBS now. Nothing was submitted. If you are sure it never ran (opbs status --all), --force submits it.`, 409)
+    settleSubmission(e.id, 'submitted', found)
+    throw new RpcError('duplicate', `this same request, sent at ${when}, did become a job: ${found}. Nothing was submitted now. See opbs job ${found}; --force submits it a second time.`, 409)
+  }
+
+  /** The job made from an uploaded script: PBS keeps qsub's arguments, the script's path among them. */
+  private async findSubmitted(name: string, p: Profile, script: string, delays = this.lookupDelays): Promise<string | null> {
+    const file = basename(script)
+    for (const ms of delays) {
+      if (ms) await new Promise((r) => setTimeout(r, ms))
+      for (const s of p.pbsServers.length ? p.pbsServers : ['']) {
+        try {
+          if (!this.current(name, p.uid)) return null
+          const r = await this.pool.get(p).exec(`${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qstat`)} -x -f -F json${s ? ` ${shq(`@${s}`)}` : ''}`, { timeoutMs: 60_000 })
+          for (const [id, rec] of Object.entries(loadJobsDocument(r.stdout))) if (JSON.stringify((rec as Record<string, unknown>)?.Submit_arguments ?? '').includes(file)) return id
+        } catch (err) {
+          this.host.log(`submit: could not ask ${s || p.host} about ${file}: ${(err as Error).message}`)
+        }
+      }
+    }
+    return null
+  }
+
   private pushStatus(s: PushStatus | null): PushStatus {
     if (!s) throw new RpcError('not_found', 'no such transfer (Orca or the plugin restarted?); run the same command again to continue', 404)
     return s
@@ -1220,6 +1287,8 @@ export class Toolkit {
       const dirQ = remoteQ(scriptsDir)
       const fileQ = remoteQ(remoteScript)
       const tmpQ = remoteQ(`${remoteScript}.part`)
+      const hash = this.hashOf(p, b)
+      await this.refuseRepeat(p, ticket.profile, hash, b)
       // qsub must run over the very SSH transport that wrote the script (see below).
       const transport: TransportPin = {}
       const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 60_000, transport })
@@ -1240,16 +1309,33 @@ export class Toolkit {
       const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ''}cd -- ${remoteQ(workdir)} && ` : ''}${shq(`${p.pbsBin ?? '/opt/pbs/bin'}/qsub`)} ${args.map(shq).join(' ')} ${fileQ}`
       // The same transport too: if it dropped during the wait, a new login could reach another
       // machine (an SSH alias or route changed meanwhile), so stop rather than reconnect.
+      // Once more, with nothing awaited between the check and the record: two calls at once.
+      this.refuseKnown(ticket.profile, hash, b)
+      const sub = beginSubmission({ profile: ticket.profile, hash, script: remoteScript })
+      this.openSubmits.add(sub.id)
       let r: Awaited<ReturnType<typeof conn.exec>>
       try {
-        r = await conn.exec(qsub, { timeoutMs: 120_000, transport })
+        r = await conn.exec(qsub, { timeoutMs: this.qsubTimeoutMs, transport })
+        const said = r.stdout.trim().split('\n').pop()?.trim() ?? ''
+        // No exit status: the connection went while qsub ran. Its answer may still have come.
+        if (!JOB_ID_LINE.test(said) && (r.code === null || r.code === 0)) throw new SshError('closed', r.code === null ? 'the connection dropped while qsub ran' : `qsub gave no job id: ${said.slice(0, 200)}`)
+        if (JOB_ID_LINE.test(said)) r = { ...r, code: 0 }
       } catch (err) {
         // Only the pin's own refusal proves qsub was never sent.
-        if (err instanceof TransportLost) throw new RpcError('changed', `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409)
-        throw err
+        if (err instanceof TransportLost) settleSubmission(sub.id, 'failed')
+        if (!(err instanceof TransportLost)) {
+          const found = await this.findSubmitted(ticket.profile, p, remoteScript)
+          if (!found) throw new RpcError('outcome_unknown', `qsub gave no answer (${(err as Error).message}), and no job from it was found in PBS yet. It may still have been submitted: check opbs status --refresh before sending it again. The same request is refused until then; --force overrides that. (script: ${remoteScript})`, 504)
+          this.host.log(`submit: qsub gave no answer (${(err as Error).message}); found its job ${found}`)
+          r = { code: 0, stdout: found, stderr: '' }
+        } else throw new RpcError('changed', `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409)
+      } finally {
+        this.openSubmits.delete(sub.id)
       }
       const jobId = r.stdout.trim().split('\n').pop()?.trim() ?? ''
-      if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
+      const accepted = r.code === 0 && JOB_ID_LINE.test(jobId)
+      settleSubmission(sub.id, accepted ? 'submitted' : 'failed', accepted ? jobId : undefined)
+      if (!accepted) {
         return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null }
       }
       // Removed while qsub ran (a later profile may hold the name now): leave no watch or origin
@@ -1864,6 +1950,12 @@ export class Toolkit {
         return { ...w, created: true }
       },
       submit: async (b) => this.submit(b as SubmitRequest),
+      // Before a long push: would this submit be refused as a repeat?
+      'submit.check': async (b) => {
+        const p = this.profile(b.profile)
+        await this.refuseRepeat(p, p.name, this.hashOf(p, b as SubmitRequest), b as SubmitRequest)
+        return { ok: true }
+      },
       'push.start': async (b) => this.startPush(b),
       'push.status': async (b) => this.pushStatus(this.pushes.get(String(b.id))),
       'push.cancel': async (b) => this.pushStatus(this.pushes.cancel(String(b.id))),

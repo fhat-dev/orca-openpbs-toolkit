@@ -8,12 +8,14 @@ else if (args.includes('-B')) fx('qstat_B_pbs101.json')
 else {
   const server = (args.find((a) => a.includes('@')) ?? '@pbs101').split('@')[1]
   const Jobs = {}
-  if (server === 'pbs101') {
+  if (server === 'pbs101' && !process.env.FAKE_QSTAT_HIDE) {
     for (const r of all()) {
       if (!args.includes('-x') && r.state === 'F') continue
       const rec = {
         Job_Name: r.name, Job_Owner: `${process.env.USER}@login`, job_state: r.state, queue: 'aiq1', project: r.project ?? '_pbs_project_default',
         Resource_List: { ncpus: 16, ngpus: 1, mem: '110gb', walltime: '00:10:00', select: '1:ngpus=1' },
+        Submit_arguments: r.args,
+        ...(r.array ? { array: 'True', array_indices_submitted: r.array } : {}),
         ctime: ctime(r.qtime), qtime: ctime(r.qtime), Output_Path: `login:${r.cwd}/`, Error_Path: `login:${r.cwd}/`,
         Variable_List: { PBS_O_WORKDIR: r.cwd, ...(r.vars ?? {}) }
       }

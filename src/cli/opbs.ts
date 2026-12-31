@@ -14,7 +14,7 @@ import { describeExit, formatWalltime } from '../core/pbs/units.ts'
 import type { Job, JobEvent, Profile, Snapshot, Watch } from '../core/types.ts'
 import type { SubmitResult } from '../worker/service.ts'
 import type { PushResult, PushStatus } from '../worker/push.ts'
-import { scanProject } from '../core/transfer.ts'
+import { scanDigest, scanProject } from '../core/transfer.ts'
 import { LOG_CHUNK, type LogRead } from '../core/livelog.ts'
 import { StringDecoder } from 'node:string_decoder'
 import { arraySize, factsFiles, loadFacts, readChanges, type AdviseRequest } from '../core/facts.ts'
@@ -430,7 +430,7 @@ async function cmdQueues(a: Args): Promise<void> {
 
 async function cmdSubmit(a: Args): Promise<void> {
   const target = a._[1]
-  if (!target) throw new UsageError('opbs submit <script.pbs | --remote /path/on/cluster.pbs> [--cwd REMOTE_DIR] [--project CODE] [--no-tee] [--no-watch] [--no-push] [-- extra qsub args]')
+  if (!target) throw new UsageError('opbs submit <script.pbs | --remote /path/on/cluster.pbs> [--cwd REMOTE_DIR] [--project CODE] [--push[=DIR]] [--no-tee] [--no-watch] [--no-push] [--force] [-- extra qsub args]')
   const p = resolveProfile(a)
   const remote = bool(a, 'remote')
   const req = {
@@ -447,7 +447,25 @@ async function cmdSubmit(a: Args): Promise<void> {
     watch: bool(a, 'no-watch') ? (false as const) : { ...callerIdentity(), push: bool(a, 'no-push') ? false : undefined },
     caller: { workspaceId: process.env.OPENPBS_ORCA_WORKSPACE || undefined, terminalId: callerIdentity().terminalId, cwd: process.cwd() }
   }
-  const r = await call<SubmitResult>('submit', req)
+  await submitRequest(a, p, req)
+}
+
+/** What `submit` and `run` share: the repeat check, the project's snapshot, qsub, the report. */
+async function submitRequest(a: Args, p: Profile, base: Record<string, unknown> & { in?: string }): Promise<void> {
+  let req: Record<string, unknown> = { ...base, force: bool(a, 'force') }
+  const from = a.flags.push
+  if (from !== undefined) {
+    if (str(a, 'cwd')) throw new UsageError('--push makes the folder the job runs in: use --in, not --cwd')
+    if (!base.in) throw new UsageError('--push needs --in ALIAS[/SUBDIR]: the project\'s folder on the cluster')
+    const dir = resolve(typeof from === 'string' ? from : '.')
+    // Asked before a push that may be long; the submit itself checks again.
+    await call('submit.check', { ...req, pushed: { of: base.in, digest: scanDigest(await scanProject(dir)) } })
+    const sent = await pushProject(p, { dir, in: base.in, snapshot: true, copy: bool(a, 'copy') })
+    if (!bool(a, 'json')) process.stdout.write(`snapshot   ${pushLine(sent)}\n`)
+    req = { ...req, in: undefined, workdir: sent.dir, pushed: { of: base.in, digest: sent.digest } }
+  }
+  // Longer than qsub's own limit plus the search for a job whose qsub gave no answer.
+  const r = await call<SubmitResult>('submit', req, 420_000)
   print(r, bool(a, 'json'), () => {
     if (!r.ok) return `qsub failed on ${p.name}:\n$ ${r.command}\n${(r.stderr || r.stdout).trim()}`
     return [
@@ -961,7 +979,8 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
                                          the cluster's rules for agents (FACTS.md): routing, limits, node shapes
   opbs advise [job.pbs] [--ngpus N] [--walltime T] [--select ...] [--queue Q] [--array N]
                                          which queue a request lands in, its limits, and what will slow it down
-  opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
+  opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--push[=DIR]] [--no-tee] [--no-watch] [--force] [-- qsub args]
+                                         --push: run in a snapshot of this project, so later edits cannot reach a queued job
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
   opbs push [DIR] --in ALIAS[/SUBDIR] [--dry-run]
@@ -1019,7 +1038,7 @@ main().catch((err) => {
   if (err instanceof UsageError) die(err.message, 64)
   if (err instanceof BrokerUnavailable) die(err.message, 5)
   if (err instanceof RpcError) {
-    const code = err.code === 'locked' || err.code === 'no_password' || err.code === 'no_profile' ? 5 : 1
+    const code = err.code === 'duplicate' || err.code === 'outcome_unknown' ? 3 : err.code === 'locked' || err.code === 'no_password' || err.code === 'no_profile' ? 5 : 1
     die(`${err.message}${err.code !== 'error' ? ` [${err.code}]` : ''}`, code)
   }
   die((err as Error).stack ?? String(err))

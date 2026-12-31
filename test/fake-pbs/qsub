@@ -23,11 +23,14 @@ for (;; seq++) {
     break
   } catch {}
 }
-const id = `${seq}.pbs101`
+const array = (args.includes('-J') ? args[args.indexOf('-J') + 1] : /^#PBS\s+-J\s+(\S+)/m.exec(text)?.[1]) ?? null
+const id = `${seq}${array ? '[]' : ''}.pbs101`
 const now = Date.now()
-write(seq, { id, seq, name, project, vars, state: 'Q', qtime: now, cwd: process.cwd(), script })
+write(seq, { id, seq, name, project, vars, state: 'Q', qtime: now, cwd: process.cwd(), script, args: args.join(' '), array })
 const here = dirname(fileURLToPath(import.meta.url))
 spawn(process.execPath, [join(here, 'run.mjs'), String(seq)], { detached: true, stdio: 'ignore', env: process.env }).unref()
+// Tests: a job made, but the answer long in coming.
+if (process.env.FAKE_QSUB_MUTE_MS) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_QSUB_MUTE_MS)))
 console.log(id)
 // Tests: stay running after the job exists, as a slow qsub would.
 const linger = Number(process.env.FAKE_QSUB_LINGER_MS ?? 0)
