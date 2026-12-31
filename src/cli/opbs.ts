@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { BrokerUnavailable, MAX_STDIN, RpcError, call } from '../core/broker.ts'
-import { connectionPin, getProfile, loadProfiles } from '../core/profiles.ts'
+import { connectionPin, defaultFolder, getProfile, loadProfiles, scratchFor } from '../core/profiles.ts'
 import { describeImport, exportProfiles, parseProfileExport, takenMessage, takenNames, type ExportedProfile, type ImportResult } from '../core/profileio.ts'
 import { formatJumps, parseJumpList } from '../core/route.ts'
 import { findJob, loadWatches, readEvents, sameJob, summarizeSubjobs } from '../core/events.ts'
@@ -16,6 +16,9 @@ import type { SubmitResult } from '../worker/service.ts'
 import type { PushResult, PushStatus } from '../worker/push.ts'
 import { scanDigest, scanProject } from '../core/transfer.ts'
 import { LOG_CHUNK, type LogRead } from '../core/livelog.ts'
+import { lintFile, renderFinding, type Finding, type LintOptions } from '../core/lint.ts'
+import { RunError, commandFromWords, jobName, parseCommands, renderRun, selectFor } from '../core/runner.ts'
+import { TargetError, checkTarget, findTargets, getTarget, saveTarget, type Target } from '../core/targets.ts'
 import { StringDecoder } from 'node:string_decoder'
 import { arraySize, factsFiles, loadFacts, readChanges, type AdviseRequest } from '../core/facts.ts'
 import { fmtTime } from '../core/factlabels.ts'
@@ -31,14 +34,18 @@ interface Args {
   _: string[]
   flags: Record<string, string | boolean>
   rest: string[]
+  /** Values of the flags that may be given several times (MANY). */
+  many: Record<string, string[]>
 }
 
-const BOOL_FLAGS = new Set(['force', 'stdin', 'ack', 'changes', 'path', 'stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict', 'dry-run', 'copy'])
+const BOOL_FLAGS = new Set(['force', 'stdin', 'ack', 'changes', 'path', 'stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict', 'dry-run', 'copy', 'no-snapshot'])
 /** Flags whose value is optional: `--key` alone, or `--key ~/.ssh/id_hpc`. */
 const OPTIONAL_VALUE = new Set(['key'])
+/** Flags that add up when given again. */
+const MANY = new Set(['cmd', 'setup', 'pass-env'])
 
 function parseArgs(argv: string[]): Args {
-  const out: Args = { _: [], flags: {}, rest: [] }
+  const out: Args = { _: [], flags: {}, rest: [], many: {} }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a === '--') {
@@ -47,7 +54,8 @@ function parseArgs(argv: string[]): Args {
     }
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split(/=(.*)/s, 2)
-      if (v !== undefined) out.flags[k!] = v
+      if (MANY.has(k!)) (out.many[k!] ??= []).push(v ?? argv[++i] ?? '')
+      else if (v !== undefined) out.flags[k!] = v
       else if (BOOL_FLAGS.has(k!)) out.flags[k!] = true
       else if (OPTIONAL_VALUE.has(k!) && (i + 1 >= argv.length || argv[i + 1]!.startsWith('-'))) out.flags[k!] = true
       else out.flags[k!] = argv[++i] ?? ''
@@ -85,8 +93,24 @@ function parseDuration(s: string | undefined, fallbackMs: number): number {
   return Number(m[1]) * mult
 }
 
-function resolveProfile(a: Args): Profile {
-  const name = str(a, 'profile', 'p')
+interface UsedTarget {
+  name: string
+  target: Target
+  root: string
+}
+
+/** The target a command names (--target or OPBS_TARGET), from the project `from` is in. */
+function usedTarget(a: Args, from = process.cwd()): UsedTarget | null {
+  const name = str(a, 'target') ?? (process.env.OPBS_TARGET || undefined)
+  if (name === undefined) return null
+  const t = getTarget(from, name)
+  const other = str(a, 'profile', 'p') ?? (process.env.OPBS_PROFILE || undefined)
+  if (other && t.target.profile && other !== t.target.profile) throw new UsageError(`target ${name} runs on profile ${t.target.profile}, but ${str(a, 'profile', 'p') ? '--profile' : 'OPBS_PROFILE'} says ${other}; give one`)
+  return { name, target: t.target, root: t.root }
+}
+
+function resolveProfile(a: Args, t: UsedTarget | null = null): Profile {
+  const name = str(a, 'profile', 'p') ?? t?.target.profile
   const p = getProfile(name)
   if (!p) {
     const names = loadProfiles().profiles.map((x) => x.name)
@@ -431,7 +455,8 @@ async function cmdQueues(a: Args): Promise<void> {
 async function cmdSubmit(a: Args): Promise<void> {
   const target = a._[1]
   if (!target) throw new UsageError('opbs submit <script.pbs | --remote /path/on/cluster.pbs> [--cwd REMOTE_DIR] [--project CODE] [--push[=DIR]] [--no-tee] [--no-watch] [--no-push] [--force] [-- extra qsub args]')
-  const p = resolveProfile(a)
+  const t = usedTarget(a)
+  const p = resolveProfile(a, t)
   const remote = bool(a, 'remote')
   const req = {
     profile: p.name,
@@ -440,24 +465,33 @@ async function cmdSubmit(a: Args): Promise<void> {
     remotePath: remote ? target : undefined,
     name: basename(target),
     workdir: str(a, 'cwd'),
-    in: str(a, 'in'),
+    in: str(a, 'in') ?? (str(a, 'cwd') ? undefined : t?.target.in),
     qsubArgs: a.rest,
-    project: str(a, 'project'),
+    // A charge code on qsub's own arguments is the caller's word for this one job.
+    project: str(a, 'project') ?? (a.rest.includes('-P') ? undefined : t?.target.project),
     tee: !bool(a, 'no-tee'),
     watch: bool(a, 'no-watch') ? (false as const) : { ...callerIdentity(), push: bool(a, 'no-push') ? false : undefined },
     caller: { workspaceId: process.env.OPENPBS_ORCA_WORKSPACE || undefined, terminalId: callerIdentity().terminalId, cwd: process.cwd() }
   }
-  await submitRequest(a, p, req)
+  if (!remote) warnFindings(target, lintFile(target, req.script!, lintOptions(p, t)))
+  await submitRequest(a, p, req, a.flags.push === undefined ? null : resolve(str(a, 'push') ?? '.'))
+}
+
+function lintOptions(p: Profile | null, t: UsedTarget | null): LintOptions {
+  const d = p ? defaultFolder(p) : null
+  return { home: p?.discovered?.home, scratch: !!d && d.path !== '$HOME', maxCuda: t?.target.maxCuda }
+}
+
+function warnFindings(file: string, found: Finding[]): void {
+  for (const f of found) process.stderr.write(`${renderFinding(basename(file), f)}\n`)
 }
 
 /** What `submit` and `run` share: the repeat check, the project's snapshot, qsub, the report. */
-async function submitRequest(a: Args, p: Profile, base: Record<string, unknown> & { in?: string }): Promise<void> {
+async function submitRequest(a: Args, p: Profile, base: Record<string, unknown> & { in?: string }, dir: string | null): Promise<void> {
   let req: Record<string, unknown> = { ...base, force: bool(a, 'force') }
-  const from = a.flags.push
-  if (from !== undefined) {
+  if (dir !== null) {
     if (str(a, 'cwd')) throw new UsageError('--push makes the folder the job runs in: use --in, not --cwd')
     if (!base.in) throw new UsageError('--push needs --in ALIAS[/SUBDIR]: the project\'s folder on the cluster')
-    const dir = resolve(typeof from === 'string' ? from : '.')
     // Asked before a push that may be long; the submit itself checks again.
     await call('submit.check', { ...req, pushed: { of: base.in, digest: scanDigest(await scanProject(dir)) } })
     const sent = await pushProject(p, { dir, in: base.in, snapshot: true, copy: bool(a, 'copy') })
@@ -515,8 +549,111 @@ async function pushProject(p: Profile, o: { dir: string; in?: string; snapshot?:
 
 const pushLine = (r: PushResult) => `${r.dir}   ${r.files} files, ${fmtBytes(r.bytes)}: sent ${r.sentFiles} (${fmtBytes(r.sentBytes)}), ${r.reused} already there   (skipping by ${r.ignoreFrom})`
 
+/**
+ * Run commands on the cluster without writing a job script: one is a job, several are an array.
+ * The project goes along as a snapshot, so the job runs what was there when it was submitted.
+ */
+async function cmdRun(a: Args): Promise<void> {
+  const t = usedTarget(a)
+  const p = resolveProfile(a, t)
+  const file = str(a, 'commands-file')
+  const given = [a.rest.length > 0, !!a.many.cmd, file !== undefined].filter(Boolean).length
+  if (given !== 1 || a._.length > 1) throw new UsageError(`${RUN_USAGE}\n${a._.length > 1 ? `not expected: ${a._.slice(1).join(' ')} (put the command after --)` : 'give the command after --, or --cmd (once per command), or --commands-file'}`)
+  const commands = a.rest.length ? [commandFromWords(a.rest)] : (a.many.cmd?.map((c) => c.trim()) ?? parseCommands(readFileSync(file!, 'utf8')))
+  // Checked as a target's fields are, wherever a value came from.
+  const flags = targetFromFlags(a)
+  const v: Target = checkTarget(t?.name ?? 'run', { ...t?.target, ...flags })
+  const walltime = v.walltime
+  if (!walltime) throw new UsageError('say how long it may take: --walltime HH:MM:SS (or a target that has one)')
+  const dir = bool(a, 'no-snapshot') ? null : resolve(str(a, 'push') ?? t?.root ?? '.')
+  const to = v.in ?? (dir ? defaultFolder(p)?.alias : undefined)
+  if (!to) throw new UsageError('say where on the cluster: --in ALIAS[/SUBDIR]')
+  const name = jobName(str(a, 'name') ?? t?.name ?? basename(dir ?? to))
+  const scan = dir ? await scanProject(dir) : null
+  if (v.image && !v.image.startsWith('/') && scan && !scan.entries.some((e) => e.type !== 'dir' && e.path === v.image!.replace(/^\.\//, ''))) throw new RunError(`no image ${v.image} in what would be sent from ${dir} (missing, or skipped by ${scan.ignoreFrom}). Build it first, or give an absolute path of one on the cluster.`)
+  const select = str(a, 'select') ?? selectFor(v)
+  const script = renderRun({ name, commands, select, walltime, queue: v.queue, gpu: /ngpus=[1-9]/.test(select), image: v.image, setup: v.setup ?? [], passEnv: v.passEnv ?? [], cacheDir: `${scratchFor(p) ?? '$HOME'}/.opbs/container` })
+  const found = lintFile('run.pbs', script, lintOptions(p, t))
+  const project = v.project ?? p.defaultProject
+  if (bool(a, 'dry-run')) {
+    let advice: string
+    try {
+      advice = (await call<{ text: string }>('advise', { profile: p.name, uid: p.uid ?? null, request: {}, script }, 240_000)).text
+    } catch (err) {
+      if (err instanceof BrokerUnavailable) throw err
+      advice = `(no advice: ${(err as Error).message})`
+    }
+    const plan = { profile: p.name, target: t?.name ?? null, project: project ?? null, in: to, name, commands, script, findings: found, advice, push: scan ? { dir, files: scan.files, bytes: scan.bytes, ignoreFrom: scan.ignoreFrom, warnings: scan.warnings } : null }
+    print(plan, bool(a, 'json'), () =>
+      [
+        `profile    ${p.name} (${p.host})${t ? `, target ${t.name}` : ''}`,
+        `charge     ${project ?? 'NONE: give --project, or set one in the target or profile'}`,
+        scan ? `project    ${dir} -> a snapshot in ${to}: ${scan.files} files, ${fmtBytes(scan.bytes)} (skipping by ${scan.ignoreFrom})` : `runs in    ${to}, as it is there now (--no-snapshot)`,
+        `job        ${name}: ${commands.length === 1 ? 'one command' : `an array of ${commands.length} commands`}`,
+        ...(scan?.warnings.map((w) => `warning: ${w}`) ?? []),
+        ...found.map((f) => renderFinding('script', f)),
+        '',
+        advice,
+        '',
+        script.trimEnd(),
+        '',
+        'Dry run: nothing was sent or submitted.'
+      ].join('\n')
+    )
+    if (!project || found.some((f) => f.severity === 'error')) process.exitCode = 1
+    return
+  }
+  warnFindings('script', found)
+  if (found.some((f) => f.severity === 'error')) throw new RunError('not submitted: fix the errors above')
+  await submitRequest(a, p, { profile: p.name, uid: p.uid ?? null, script, name: `${name}.pbs`, in: to, qsubArgs: [], project: v.project, noRepeat: true, watch: bool(a, 'no-watch') ? false : { ...callerIdentity(), push: bool(a, 'no-push') ? false : undefined }, caller: { workspaceId: process.env.OPENPBS_ORCA_WORKSPACE || undefined, terminalId: callerIdentity().terminalId, cwd: process.cwd() } }, dir)
+}
+
+const RUN_USAGE = 'opbs run [--target T] [--in ALIAS[/SUBDIR]] [--ngpus N] [--ncpus N] [--mem 64gb] [--walltime HH:MM:SS] [--queue Q] [--project CODE] [--image FILE.sif] [--setup LINE]... [--pass-env VAR]... [--dry-run] (-- COMMAND | --cmd COMMAND... | --commands-file FILE)'
+
+/** The target fields given as flags. */
+function targetFromFlags(a: Args): Target {
+  const n = (k: string) => (str(a, k) === undefined ? undefined : /^\d+$/.test(str(a, k)!) ? Number(str(a, k)) : NaN)
+  const t: Record<string, unknown> = { profile: str(a, 'profile', 'p'), project: str(a, 'project'), in: str(a, 'in'), queue: str(a, 'queue', 'q'), ngpus: n('ngpus'), ncpus: n('ncpus'), mem: str(a, 'mem'), walltime: str(a, 'walltime'), image: str(a, 'image'), setup: a.many.setup, passEnv: a.many['pass-env'], maxCuda: str(a, 'max-cuda') }
+  return Object.fromEntries(Object.entries(t).filter(([, v]) => v !== undefined)) as Target
+}
+
+async function cmdTarget(a: Args): Promise<void> {
+  const [, sub = 'list', name] = a._
+  const json = bool(a, 'json')
+  if (sub === 'list') {
+    const f = findTargets(process.cwd())
+    return print(f ?? { targets: {} }, json, () => (f ? `${f.file}\n${table([['TARGET', 'PROFILE', 'CHARGE', 'FOLDER', 'SIZE'], ...Object.entries(f.targets).map(([k, t]) => [k, t.profile ?? '-', t.project ?? '-', t.in ?? '-', `${t.ngpus ?? 0}g ${t.ncpus ?? '?'}c ${t.walltime ?? 'no walltime'}`])])}` : 'no targets in this project (opbs target init <name> --profile P --project CODE)'))
+  }
+  if (sub === 'show' && name) {
+    const t = getTarget(process.cwd(), name)
+    return print(t.target, json, () => `${name} (${t.file})\n${Object.entries(t.target).map(([k, v]) => `  ${k.padEnd(9)} ${Array.isArray(v) ? v.join(' ; ') : v}`).join('\n')}`)
+  }
+  if (sub === 'init' && name) {
+    const t = targetFromFlags(a)
+    // Both are the user's decisions: asked for, never filled in.
+    if (!t.profile || !t.project) throw new UsageError(`opbs target init ${name} needs --profile (which cluster and account) and --project (the charge code): ask the user, there is no default`)
+    if (!getProfile(t.profile)) throw new UsageError(`no profile "${t.profile}" (have: ${loadProfiles().profiles.map((p) => p.name).join(', ') || 'none'})`)
+    const file = saveTarget(process.cwd(), name, t, bool(a, 'force'))
+    return print({ file, target: t }, json, () => `wrote target ${name} to ${file}`)
+  }
+  throw new UsageError('opbs target [list | show NAME | init NAME --profile P --project CODE [--in ALIAS/DIR] [--ngpus N] [--ncpus N] [--mem M] [--walltime T] [--queue Q] [--image F] [--setup LINE]... [--pass-env VAR]... [--max-cuda X.Y] [--force]]')
+}
+
+async function cmdLint(a: Args): Promise<void> {
+  const files = a._.slice(1)
+  if (!files.length) throw new UsageError('opbs lint <job.pbs | image.def>... [--target T] [--max-cuda X.Y]')
+  const t = usedTarget(a)
+  const name = str(a, 'profile', 'p') ?? t?.target.profile
+  // Works without a profile; one adds what is known of the cluster.
+  const o = { ...lintOptions(name || t ? resolveProfile(a, t) : getProfile(), t), ...(str(a, 'max-cuda') ? { maxCuda: checkTarget('lint', { maxCuda: str(a, 'max-cuda') }).maxCuda } : {}) }
+  const all = files.map((file) => ({ file, findings: lintFile(file, readFileSync(file, 'utf8'), o) }))
+  print(all, bool(a, 'json'), () => all.map((x) => (x.findings.length ? x.findings.map((f) => renderFinding(x.file, f)).join('\n') : `${x.file}: nothing found`)).join('\n') + '\n(opbs advise checks queue and size)')
+  if (all.some((x) => x.findings.some((f) => f.severity === 'error'))) process.exitCode = 1
+}
+
 async function cmdPush(a: Args): Promise<void> {
-  const dir = resolve(a._[1] ?? '.')
+  const t = usedTarget(a, a._[1])
+  const dir = resolve(a._[1] ?? t?.root ?? '.')
   if (bool(a, 'dry-run')) {
     const s = await scanProject(dir)
     const list = s.entries.filter((e) => e.type !== 'dir')
@@ -524,8 +661,8 @@ async function cmdPush(a: Args): Promise<void> {
       [...list.map((e) => `${fmtBytes(e.size).padStart(10)}  ${e.path}${e.target !== undefined ? ` -> ${e.target}` : ''}`), ...s.warnings.map((w) => `warning: ${w}`), `${s.files} files, ${fmtBytes(s.bytes)} (skipping by ${s.ignoreFrom}). Nothing was sent; files the cluster already has are skipped in a real push.`].join('\n')
     )
   }
-  const p = resolveProfile(a)
-  const to = str(a, 'in')
+  const p = resolveProfile(a, t)
+  const to = str(a, 'in') ?? t?.target.in
   if (!to) throw new UsageError('opbs push [DIR] --in ALIAS[/SUBDIR] [--dry-run]   (see opbs folders)')
   const r = await pushProject(p, { dir, in: to })
   print(r, bool(a, 'json'), () => `pushed to ${pushLine(r)}`)
@@ -804,7 +941,8 @@ async function cmdFacts(a: Args): Promise<void> {
 }
 
 async function cmdAdvise(a: Args): Promise<void> {
-  const p = resolveProfile(a)
+  const t = usedTarget(a)
+  const p = resolveProfile(a, t)
   const file = a._[1]
   let script: string | undefined
   if (file) {
@@ -814,6 +952,8 @@ async function cmdAdvise(a: Args): Promise<void> {
       throw new UsageError(`cannot read ${file}: ${(err as Error).message}`)
     }
   }
+  // A script says its own size; without one, the target's is what is asked about.
+  const d: Target = file ? {} : (t?.target ?? {})
   const num = (k: string) => {
     const v = str(a, k)
     if (v === undefined) return undefined
@@ -824,15 +964,16 @@ async function cmdAdvise(a: Args): Promise<void> {
   const arr = str(a, 'array', 'J')
   const request: AdviseRequest = {
     select: str(a, 'select'),
-    ncpus: num('ncpus'),
-    ngpus: num('ngpus'),
-    mem: str(a, 'mem'),
-    walltime: str(a, 'walltime'),
-    queue: str(a, 'queue', 'q'),
+    ncpus: num('ncpus') ?? d.ncpus,
+    ngpus: num('ngpus') ?? d.ngpus,
+    mem: str(a, 'mem') ?? d.mem,
+    walltime: str(a, 'walltime') ?? d.walltime,
+    queue: str(a, 'queue', 'q') ?? d.queue,
     array: arr === undefined ? undefined : /^\d+$/.test(arr) ? Number(arr) : (arraySize(arr) ?? undefined)
   }
   if (!script && Object.values(request).every((v) => v === undefined)) throw new UsageError('opbs advise [job.pbs] [--select 1:ncpus=16:ngpus=1] [--ncpus N] [--ngpus N] [--mem 64gb] [--walltime HH:MM:SS] [--queue Q] [--array N]')
   const r = await call<{ text: string; queue: unknown; factsAt: number }>('advise', { profile: p.name, uid: p.uid ?? null, request: JSON.parse(JSON.stringify(request)), script, refresh: bool(a, 'refresh') }, 240_000)
+  if (file) warnFindings(file, lintFile(file, script!, lintOptions(p, t)))
   print(r, bool(a, 'json'), () => `${r.text}\nFacts from ${fmtTime(r.factsAt, p.timezone ?? p.discovered?.timezone ?? 'UTC')} (\`opbs facts\` for all queues and limits).`)
   if (!r.queue) process.exitCode = 1
 }
@@ -983,6 +1124,11 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
                                          --push: run in a snapshot of this project, so later edits cannot reach a queued job
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
+  opbs run [--target T] [--ngpus N] [--walltime T] [--image F.sif] [--dry-run] -- <command>
+                                         run a command as a job, in a snapshot of this project (several --cmd: an array)
+  opbs target [list|show NAME|init NAME ...]
+                                         this project's workflows: cluster, charge code, size (.openpbs/targets.json)
+  opbs lint <job.pbs|image.def>...     mistakes in a job script or container definition
   opbs push [DIR] --in ALIAS[/SUBDIR] [--dry-run]
                                          send a project folder (only what changed; .opbsignore says what to skip)
   opbs cancel <id> [<id>...]           qdel (on the server that holds the job); stops watching it
@@ -1022,6 +1168,9 @@ async function main(): Promise<void> {
     wait: cmdWait,
     events: cmdEvents,
     push: cmdPush,
+    run: cmdRun,
+    target: cmdTarget,
+    lint: cmdLint,
     exec: cmdExec,
     refresh: cmdRefresh,
     folders: cmdFolders,
@@ -1036,6 +1185,7 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   if (err instanceof UsageError) die(err.message, 64)
+  if (err instanceof RunError || err instanceof TargetError) die(err.message)
   if (err instanceof BrokerUnavailable) die(err.message, 5)
   if (err instanceof RpcError) {
     const code = err.code === 'duplicate' || err.code === 'outcome_unknown' ? 3 : err.code === 'locked' || err.code === 'no_password' || err.code === 'no_profile' ? 5 : 1

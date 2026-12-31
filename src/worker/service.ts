@@ -1311,8 +1311,18 @@ export class Toolkit {
       // machine (an SSH alias or route changed meanwhile), so stop rather than reconnect.
       // Once more, with nothing awaited between the check and the record: two calls at once.
       this.refuseKnown(ticket.profile, hash, b)
-      const sub = beginSubmission({ profile: ticket.profile, hash, script: remoteScript })
-      this.openSubmits.add(sub.id)
+      // The record only guards against repeats: failing to write it never fails the submit.
+      const note = <T>(fn: () => T): T | null => {
+        try {
+          return fn()
+        } catch (err) {
+          this.host.log(`submit: could not record ${remoteScript} (${(err as Error).message}); a repeat of it will not be noticed`)
+          return null
+        }
+      }
+      const sub = note(() => beginSubmission({ profile: ticket.profile, hash, script: remoteScript }))
+      const settle = (state: 'submitted' | 'failed', id?: string) => sub && note(() => settleSubmission(sub.id, state, id))
+      if (sub) this.openSubmits.add(sub.id)
       let r: Awaited<ReturnType<typeof conn.exec>>
       try {
         r = await conn.exec(qsub, { timeoutMs: this.qsubTimeoutMs, transport })
@@ -1322,19 +1332,20 @@ export class Toolkit {
         if (JOB_ID_LINE.test(said)) r = { ...r, code: 0 }
       } catch (err) {
         // Only the pin's own refusal proves qsub was never sent.
-        if (err instanceof TransportLost) settleSubmission(sub.id, 'failed')
-        if (!(err instanceof TransportLost)) {
-          const found = await this.findSubmitted(ticket.profile, p, remoteScript)
-          if (!found) throw new RpcError('outcome_unknown', `qsub gave no answer (${(err as Error).message}), and no job from it was found in PBS yet. It may still have been submitted: check opbs status --refresh before sending it again. The same request is refused until then; --force overrides that. (script: ${remoteScript})`, 504)
-          this.host.log(`submit: qsub gave no answer (${(err as Error).message}); found its job ${found}`)
-          r = { code: 0, stdout: found, stderr: '' }
-        } else throw new RpcError('changed', `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409)
+        if (err instanceof TransportLost) {
+          settle('failed')
+          throw new RpcError('changed', `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409)
+        }
+        const found = await this.findSubmitted(ticket.profile, p, remoteScript)
+        if (!found) throw new RpcError('outcome_unknown', `qsub gave no answer (${(err as Error).message}), and no job from it was found in PBS yet. It may still have been submitted: check opbs status --refresh before sending it again. The same request is refused until then; --force overrides that. (script: ${remoteScript})`, 504)
+        this.host.log(`submit: qsub gave no answer (${(err as Error).message}); found its job ${found}`)
+        r = { code: 0, stdout: found, stderr: '' }
       } finally {
-        this.openSubmits.delete(sub.id)
+        if (sub) this.openSubmits.delete(sub.id)
       }
       const jobId = r.stdout.trim().split('\n').pop()?.trim() ?? ''
       const accepted = r.code === 0 && JOB_ID_LINE.test(jobId)
-      settleSubmission(sub.id, accepted ? 'submitted' : 'failed', accepted ? jobId : undefined)
+      settle(accepted ? 'submitted' : 'failed', accepted ? jobId : undefined)
       if (!accepted) {
         return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? (folderFor(p, workdir)?.alias ?? null) : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null }
       }
