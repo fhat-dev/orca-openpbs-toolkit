@@ -23334,10 +23334,15 @@ async function scanProject(root, now = Date.now()) {
     for (const name of names) {
       const path3 = rel ? `${rel}/${name}` : name;
       const full = join3(root, path3);
-      const st = await lstat(full);
+      let st = await lstat(full);
       if (rules.ignores(path3, st.isDirectory())) continue;
       if (/[\u0000\ufffd]/.test(name)) throw new Error(`cannot send ${JSON.stringify(path3)}: its name is not valid UTF-8; rename it or ignore it`);
-      const recent = st.mtimeMs > now - 2e3 ? 1 : 0;
+      let recent = st.mtimeMs > now - 2e3 ? 1 : 0;
+      if (recent && st.isFile() && st.size >= LARGE) {
+        await new Promise((r) => setTimeout(r, Math.min(2100, Math.max(0, st.mtimeMs + 2100 - Date.now()))));
+        st = await lstat(full);
+        recent = st.mtimeMs > Date.now() - 2e3 ? 1 : 0;
+      }
       const mode2 = process.platform === "win32" ? st.isDirectory() ? 493 : 420 : st.mode & 511;
       const base = { path: path3, mtime: Math.max(0, Math.floor(st.mtimeMs / 1e3) - recent), mtimeMs: st.mtimeMs, mode: mode2, ...recent ? { recent: true } : {} };
       if (st.isDirectory()) {

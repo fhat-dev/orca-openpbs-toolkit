@@ -74,6 +74,14 @@ test('push again: only what changed goes, and nothing on the cluster is deleted'
   assert.equal(readFileSync(join(d, 'run.sh'), 'utf8'), '#!/bin/sh\n')
 })
 
+test('push: a large file written moments ago is sent once, not again by the next push', async () => {
+  const p = join(c.root, 'fresh')
+  put(p, 'new.sif', randomBytes(LARGE + 1000), null)
+  assert.equal((await push(p, '--in', 'scratch/fresh')).sentFiles, 1)
+  const again = await push(p, '--in', 'scratch/fresh')
+  assert.deepEqual([again.sentFiles, again.reused], [0, 1])
+})
+
 test('push: an edit in the same second as the last push is still sent', async () => {
   const p = join(c.root, 'quick')
   put(p, 'a.py', 'x=1', null)

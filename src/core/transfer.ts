@@ -63,13 +63,19 @@ export async function scanProject(root: string, now = Date.now()): Promise<Scan>
     for (const name of names) {
       const path = rel ? `${rel}/${name}` : name
       const full = join(root, path)
-      const st = await lstat(full)
+      let st = await lstat(full)
       if (rules.ignores(path, st.isDirectory())) continue
       if (/[\u0000\ufffd]/.test(name)) throw new Error(`cannot send ${JSON.stringify(path)}: its name is not valid UTF-8; rename it or ignore it`)
       // Changed so recently that another edit could fall in the same second and look the same:
       // sent whatever the cluster has, and held a second older there, so the next push sends it
-      // once more.
-      const recent = st.mtimeMs > now - 2000 ? 1 : 0
+      // once more. A large file is worth a short wait instead: an image pushed right after its
+      // build would otherwise be uploaded twice.
+      let recent = st.mtimeMs > now - 2000 ? 1 : 0
+      if (recent && st.isFile() && st.size >= LARGE) {
+        await new Promise((r) => setTimeout(r, Math.min(2100, Math.max(0, st.mtimeMs + 2100 - Date.now()))))
+        st = await lstat(full)
+        recent = st.mtimeMs > Date.now() - 2000 ? 1 : 0
+      }
       const mode = process.platform === 'win32' ? (st.isDirectory() ? 0o755 : 0o644) : st.mode & 0o777
       const base = { path, mtime: Math.max(0, Math.floor(st.mtimeMs / 1000) - recent), mtimeMs: st.mtimeMs, mode, ...(recent ? { recent: true } : {}) }
       if (st.isDirectory()) {
