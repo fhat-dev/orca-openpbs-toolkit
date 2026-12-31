@@ -43,16 +43,37 @@ default, free space and quota. Jobs run inside these.
 
 ## Jobs
 
-**`opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [--no-push] [--json] [-- qsub args]`**
+**`opbs run [--target T] [--in ALIAS[/SUBDIR]] [size] [--image F.sif] [--setup LINE]... [--pass-env VAR]... [--dry-run] (-- COMMAND | --cmd COMMAND... | --commands-file FILE)`**
+Sends the project as a snapshot, writes the job script and submits it (`projects.md`). Size:
+`--ngpus N --ncpus N --mem 64gb --walltime HH:MM:SS`, or `--select ...`; `--queue`, `--project`,
+`--name`. The project is the target's, else the current directory; `--push=DIR` picks another,
+`--no-snapshot` sends none. Several commands become an array numbered from 1. A walltime and a CPU or
+GPU count are required. Refuses `lint` errors, a missing image, and a repeat within 10 minutes.
+Exit **3**: nothing new was submitted (a repeat, or `qsub` gave no answer) · **1** refused or failed.
+
+**`opbs push [DIR] --in ALIAS[/SUBDIR] [--dry-run] [--json]`** — send a folder; only changed files go
+and nothing there is deleted. A bare alias gets a folder named after the project. Large files resume
+when the command is run again.
+
+**`opbs target [list | show NAME | init NAME --profile P --project CODE ...]`** — the project's
+`.openpbs/targets.json`. `--target NAME` (or `OPBS_TARGET`) works on `run`, `submit`, `push`, `advise`
+and `lint`. `submit` takes the profile, charge code and folder from it; the script keeps its own size.
+
+**`opbs lint <file>... [--max-cuda X.Y] [--json]`** — job scripts and `.def` files: secrets, Slurm
+syntax, output or caches in home, container mistakes. Exit 1 on errors. It does not prove a job can
+start. `advise` and `submit` print the same findings and go on.
+
+**`opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--push[=DIR]] [--copy] [--no-tee] [--no-watch] [--no-push] [--force] [--json] [-- qsub args]`**
 **`opbs submit --remote <path-on-cluster> ...`**
 Uploads the local script to the default folder's `.opbs/scripts/`, inserts the live-log
 preamble (bash scripts only; `--no-tee` to skip), runs `qsub` in the work directory (the
 `--in` folder, created if missing; else the remote script's directory; else the default
 folder), and watches the job for the caller. Charge code: a `-P` after `--`, else
 `--project`, else the script's `#PBS -P`, else the profile's default; none of them → error.
-`--no-push`: watch, but desktop notification only. Output: job id, folder, script path,
+`--no-push`: watch, but desktop notification only. `--push` (this directory) or `--push=DIR`: run in
+a snapshot of that project under `--in`; `--copy` shares no files with other snapshots. Output: job id, folder, script path,
 live log path, and the Orca project the job is filed under in the dashboard (the workspace you
-run in; submit from inside your workspace so it is found). Exit 1 if `qsub` refused (its message is shown).
+run in; submit from inside your workspace so it is found). Exit 1 if `qsub` refused (its message is shown); **3** if `qsub` gave no answer and the job may exist (`--force` submits again).
 
 **`opbs status [--refresh] [--all] [--json]`** (alias `jobs`) — my jobs: live ones plus
 those finished within PBS's history window (10 most recent; `--all` for every one).
@@ -100,6 +121,6 @@ and finished jobs), `-f` to follow.
 the login node over the shared connection, in the folder when `--in` is given; prints its
 stdout/stderr and exits with its exit code. Not a login shell: PBS commands may not be on
 `PATH` (see `opbs facts`/`opbs doctor` for where they are) and modules need
-`bash -lc '...'`. `--stdin` pipes local **text** (up to 16 MB) to the command:
+`bash -lc '...'`. `--stdin` pipes local input (up to 16 MB) to the command; use `opbs push` for more:
 `opbs exec --in scratch --stdin -- 'cat > config.yaml' < config.yaml`. Say in your reply
 when you used `exec` for something, so nothing happens silently.

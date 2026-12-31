@@ -6538,7 +6538,7 @@ var require_keyParser = __commonJS({
     var {
       createDecipheriv,
       createECDH,
-      createHash: createHash3,
+      createHash: createHash5,
       createHmac,
       createSign,
       createVerify,
@@ -7198,10 +7198,10 @@ ${formatted}-----END ${type} KEY-----`;
         if (headers !== void 0) {
           headers = headers.split(/\r\n|\n/g);
           for (let i = 0; i < headers.length; ++i) {
-            const header = headers[i];
-            let sepIdx = header.indexOf(":");
-            if (header.slice(0, sepIdx) === "DEK-Info") {
-              const val = header.slice(sepIdx + 2);
+            const header2 = headers[i];
+            let sepIdx = header2.indexOf(":");
+            if (header2.slice(0, sepIdx) === "DEK-Info") {
+              const val = header2.slice(sepIdx + 2);
               sepIdx = val.indexOf(",");
               if (sepIdx === -1)
                 continue;
@@ -7226,11 +7226,11 @@ ${formatted}-----END ${type} KEY-----`;
                 );
               }
               const ivSlice = bufferSlice(cipherIV, 0, 8);
-              let cipherKey = createHash3("md5").update(passphrase).update(ivSlice).digest();
+              let cipherKey = createHash5("md5").update(passphrase).update(ivSlice).digest();
               while (cipherKey.length < encInfo.keyLen) {
                 cipherKey = combineBuffers(
                   cipherKey,
-                  createHash3("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
+                  createHash5("md5").update(cipherKey).update(passphrase).update(ivSlice).digest()
                 );
               }
               if (cipherKey.length > encInfo.keyLen)
@@ -7395,8 +7395,8 @@ ${formatted}-----END ${type} KEY-----`;
         if (encrypted) {
           const encInfo = CIPHER_INFO[cipherName];
           let cipherKey = combineBuffers(
-            createHash3("sha1").update(PPK_PP1).update(passphrase).digest(),
-            createHash3("sha1").update(PPK_PP2).update(passphrase).digest()
+            createHash5("sha1").update(PPK_PP1).update(passphrase).digest(),
+            createHash5("sha1").update(PPK_PP2).update(passphrase).digest()
           );
           if (cipherKey.length > encInfo.keyLen)
             cipherKey = bufferSlice(cipherKey, 0, encInfo.keyLen);
@@ -7436,7 +7436,7 @@ ${formatted}-----END ${type} KEY-----`;
           passphrase = EMPTY_PASSPHRASE;
         const calcMAC = createHmac(
           "sha1",
-          createHash3("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
+          createHash5("sha1").update("putty-private-key-file-mac-key").update(passphrase).digest()
         ).update(macData).digest("hex");
         if (calcMAC !== mac) {
           if (encrypted) {
@@ -7779,7 +7779,7 @@ var require_agent = __commonJS({
     var { Socket } = __require("net");
     var { Duplex } = __require("stream");
     var { resolve } = __require("path");
-    var { readFile: readFile2 } = __require("fs");
+    var { readFile: readFile3 } = __require("fs");
     var { execFile: execFile3, spawn } = __require("child_process");
     var { isParsedKey, parseKey } = require_keyParser();
     var {
@@ -7997,7 +7997,7 @@ var require_agent = __commonJS({
           cb = once(cb);
           let socketPath = this.socketPath;
           let triedCygpath = false;
-          readFile2(socketPath, function readCygsocket(err, data) {
+          readFile3(socketPath, function readCygsocket(err, data) {
             if (err) {
               if (triedCygpath)
                 return cb(new Error("Invalid cygwin unix socket path"));
@@ -8006,7 +8006,7 @@ var require_agent = __commonJS({
                   return cb(new Error("Invalid cygwin unix socket path"));
                 triedCygpath = true;
                 socketPath = stdout.toString().replace(/[\r\n]/g, "");
-                readFile2(socketPath, readCygsocket);
+                readFile3(socketPath, readCygsocket);
               });
               return;
             }
@@ -9758,7 +9758,7 @@ var require_kex = __commonJS({
       createDiffieHellman,
       createDiffieHellmanGroup,
       createECDH,
-      createHash: createHash3,
+      createHash: createHash5,
       createPublicKey,
       diffieHellman,
       generateKeyPairSync,
@@ -10184,7 +10184,7 @@ var require_kex = __commonJS({
               DISCONNECT_REASON.KEY_EXCHANGE_FAILED
             );
           }
-          const hash = createHash3(this.hashName);
+          const hash = createHash5(this.hashName);
           hashString(hash, isServer ? this._remoteIdentRaw : this._identRaw);
           hashString(hash, isServer ? this._identRaw : this._remoteIdentRaw);
           hashString(hash, isServer ? this._remoteKexinit : this._kexinit);
@@ -11192,9 +11192,9 @@ var require_kex = __commonJS({
     function generateKEXVal(len, hashName, secret, exchangeHash, sessionID, char) {
       let ret;
       if (len) {
-        let digest = createHash3(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
+        let digest = createHash5(hashName).update(secret).update(exchangeHash).update(char).update(sessionID).digest();
         while (digest.length < len) {
-          const chunk = createHash3(hashName).update(secret).update(exchangeHash).update(digest).digest();
+          const chunk = createHash5(hashName).update(secret).update(exchangeHash).update(digest).digest();
           const extended = Buffer.allocUnsafe(digest.length + chunk.length);
           extended.set(digest, 0);
           extended.set(chunk, digest.length);
@@ -12834,7 +12834,7 @@ var require_Protocol = __commonJS({
             const m = RE_IDENT.exec(identRaw);
             if (!m)
               throw new Error("Invalid identification string");
-            const header = {
+            const header2 = {
               greeting: start === op ? "" : full.slice(0, start - op),
               identRaw,
               versions: {
@@ -12845,11 +12845,11 @@ var require_Protocol = __commonJS({
             };
             this._remoteIdentRaw = Buffer.from(identRaw);
             this._debug && this._debug(`Remote ident: ${inspect(identRaw)}`);
-            this._compatFlags = getCompatFlags(header);
+            this._compatFlags = getCompatFlags(header2);
             this._buffer = void 0;
             this._decipher = new NullDecipher(0, onKEXPayload.bind(this, { firstPacket: true }));
             this._parse = parsePacket;
-            this._onHeader(header);
+            this._onHeader(header2);
             if (!this._destruct) {
               return len;
             }
@@ -12899,8 +12899,8 @@ var require_Protocol = __commonJS({
       }
       return handler(this, payload);
     }
-    function getCompatFlags(header) {
-      const software = header.versions.software;
+    function getCompatFlags(header2) {
+      const software = header2.versions.software;
       let flags = 0;
       for (const rule of COMPAT_CHECKS) {
         if (typeof rule[0] === "string") {
@@ -16629,7 +16629,7 @@ var require_client = __commonJS({
   "node_modules/ssh2/lib/client.js"(exports, module) {
     "use strict";
     var {
-      createHash: createHash3,
+      createHash: createHash5,
       getHashes,
       randomFillSync
     } = __require("crypto");
@@ -16851,7 +16851,7 @@ var require_client = __commonJS({
           }
           hostVerifier2 = (key, verify) => {
             if (hashAlgo)
-              key = createHash3(hashAlgo).update(key).digest("hex");
+              key = createHash5(hashAlgo).update(key).digest("hex");
             const ret = hashCb(key, verify);
             if (ret !== void 0)
               verify(ret);
@@ -16884,11 +16884,11 @@ var require_client = __commonJS({
             } catch {
             }
           },
-          onHeader: (header) => {
+          onHeader: (header2) => {
             sawHeader = true;
-            this._remoteVer = header.versions.software;
-            if (header.greeting)
-              this.emit("greeting", header.greeting);
+            this._remoteVer = header2.versions.software;
+            if (header2.greeting)
+              this.emit("greeting", header2.greeting);
           },
           onHandshakeComplete: (negotiated) => {
             this.emit("handshake", negotiated);
@@ -18904,21 +18904,21 @@ var require_server = __commonJS({
             } catch {
             }
           },
-          onHeader: (header) => {
+          onHeader: (header2) => {
             this.removeListener("error", onClientPreHeaderError);
             const info = {
               ip: socket.remoteAddress,
               family: socket.remoteFamily,
               port: socket.remotePort,
-              header
+              header: header2
             };
             if (!server.emit("connection", this, info)) {
               proto.disconnect(DISCONNECT_REASON.BY_APPLICATION);
               socket.end();
               return;
             }
-            if (header.greeting)
-              this.emit("greeting", header.greeting);
+            if (header2.greeting)
+              this.emit("greeting", header2.greeting);
           },
           onHandshakeComplete: (negotiated) => {
             if (++exchanges > 1)
@@ -19690,7 +19690,7 @@ var require_keygen = __commonJS({
       generateKeyPair: generateKeyPair_,
       generateKeyPairSync: generateKeyPairSync_,
       getCurves,
-      randomBytes: randomBytes4
+      randomBytes: randomBytes6
     } = __require("crypto");
     var { Ber } = require_lib();
     var bcrypt_pbkdf = require_bcrypt_pbkdf().pbkdf;
@@ -19954,7 +19954,7 @@ var require_keygen = __commonJS({
                 rounds = opts.rounds;
             }
             const gen = Buffer.allocUnsafe(cipher.keyLen + cipher.ivLen);
-            const salt = randomBytes4(SALT_LEN);
+            const salt = randomBytes6(SALT_LEN);
             const r = bcrypt_pbkdf(
               passphrase,
               passphrase.length,
@@ -19993,7 +19993,7 @@ var require_keygen = __commonJS({
           const kdfOptions = encrypted ? encrypted.kdfOptions : Buffer.alloc(0);
           const blockLen = encrypted ? encrypted.cipher.blockLen : 8;
           const parsed = parseDERs(keyType, pub, priv);
-          const checkInt = randomBytes4(4);
+          const checkInt = randomBytes6(4);
           const commentBin = Buffer.from(comment);
           const privBlobLen = 4 + 4 + parsed.priv.length + 4 + commentBin.length;
           let padding = [];
@@ -20153,8 +20153,8 @@ var require_lib2 = __commonJS({
 
 // src/worker/main.ts
 import { chmodSync as chmodSync2, existsSync as existsSync11, readFileSync as readFileSync8, writeFileSync as writeFileSync4 } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { dirname as dirname4, join as join6 } from "node:path";
+import { readFile as readFile2 } from "node:fs/promises";
+import { dirname as dirname4, join as join7 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/core/origins.ts
@@ -20178,6 +20178,7 @@ var paths = {
   pending: () => join(toolkitHome(), "pending-pushes.json"),
   /** Passwords, only where Orca has no usable key store (see worker/passwords.ts). */
   passwords: () => join(toolkitHome(), "passwords.json"),
+  submissions: () => join(toolkitHome(), "submissions.json"),
   origins: () => join(toolkitHome(), "job-origins.json"),
   monitorDir: (profile) => join(toolkitHome(), "monitor", safeName(profile)),
   latest: (profile) => join(toolkitHome(), "monitor", safeName(profile), "latest.json"),
@@ -21389,8 +21390,8 @@ function workspaceById(id, rows, isLocal = () => true) {
   if (byPath.length === 1) return byPath[0];
   const ofRepo = byPath.filter((r) => r.projectId === repo);
   if (ofRepo.length === 1) return ofRepo[0];
-  const open = byPath.filter((r) => !r.projectId);
-  return ofRepo.length === 0 && open.length === 1 ? open[0] : void 0;
+  const open2 = byPath.filter((r) => !r.projectId);
+  return ofRepo.length === 0 && open2.length === 1 ? open2[0] : void 0;
 }
 function originOf(w, at2 = Date.now()) {
   return { projectId: w.projectId ?? null, project: w.project || w.name, workspaceId: w.id, workspace: w.name, branch: w.branch ?? null, at: at2 };
@@ -22112,6 +22113,90 @@ var Connection = class {
           else ch.end();
         });
       });
+    } finally {
+      this.release();
+    }
+  }
+  /** A login is open now, so a command would not start one. */
+  get connected() {
+    return this.client !== null && !this.disposed;
+  }
+  /**
+   * Run `command` and feed it `source` as fast as the cluster takes it, for transfers of any
+   * length: no overall limit, but it fails after `idleMs` in which nothing moved. A command that
+   * ends early (a full disk) stops the reading, and its exit status and stderr say why.
+   */
+  async execStream(command, source, opts = {}) {
+    const client = await this.ensure();
+    await this.acquire();
+    try {
+      opts.signal?.throwIfAborted();
+      const ch = await new Promise((resolve, reject) => client.exec(command, (err, c) => err ? reject(classify(err)) : resolve(c)));
+      let failure = null;
+      let closed = false;
+      let exitCode = null;
+      const out = [];
+      const errb = [];
+      let wake = () => {
+      };
+      const idleMs = opts.idleMs ?? 5 * 6e4;
+      let idle;
+      let giveUp = () => {
+      };
+      const failed = new Promise((resolve) => giveUp = resolve);
+      const fail = (e) => {
+        failure ??= e;
+        ch.close();
+        wake();
+        setTimeout(giveUp, 5e3);
+      };
+      const alive = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => fail(new SshError("timeout", `the transfer stalled: nothing moved for ${Math.round(idleMs / 1e3)} s`)), idleMs);
+      };
+      const onAbort = () => fail(new SshError("closed", "cancelled"));
+      const ended = new Promise(
+        (resolve) => ch.on("close", () => {
+          closed = true;
+          wake();
+          resolve();
+        })
+      );
+      ch.on("data", (d) => out.push(d));
+      ch.stderr.on("data", (d) => errb.push(d));
+      ch.on("exit", (code) => {
+        if (typeof code === "number") exitCode = code;
+        closed = true;
+        wake();
+      });
+      ch.on("error", (e) => fail(classify(e)));
+      ch.on("drain", () => wake());
+      opts.signal?.addEventListener("abort", onAbort, { once: true });
+      alive();
+      try {
+        try {
+          for await (const chunk of source) {
+            if (closed || failure) break;
+            for (let at2 = 0; at2 < chunk.length && !closed && !failure; at2 += 1 << 18) {
+              const part = chunk.subarray(at2, at2 + (1 << 18));
+              const room = new Promise((resolve) => wake = resolve);
+              if (!ch.write(part) && !closed && !failure) await room;
+              opts.onBytes?.(part.length);
+              alive();
+            }
+          }
+        } catch (err) {
+          fail(err);
+        }
+        if (!failure) ch.end();
+        await Promise.race([ended, failed]);
+      } finally {
+        clearTimeout(idle);
+        opts.signal?.removeEventListener("abort", onAbort);
+      }
+      if (failure) throw failure;
+      if (exitCode === null) throw new SshError("closed", "the connection dropped during the transfer; run the same command again to continue");
+      return { code: exitCode, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(errb).toString("utf8") };
     } finally {
       this.release();
     }
@@ -23028,7 +23113,7 @@ function parseLogRead(stdout, offsetMode = false) {
 }
 
 // src/worker/service.ts
-import { randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
+import { randomBytes as randomBytes4, randomUUID as randomUUID3 } from "node:crypto";
 
 // src/worker/passwords.ts
 import { existsSync as existsSync5, readFileSync as readFileSync5, statSync } from "node:fs";
@@ -23154,13 +23239,420 @@ function passwordStore(secrets, log = () => {
   };
 }
 
+// src/worker/push.ts
+import { randomBytes } from "node:crypto";
+
+// src/core/transfer.ts
+import { createHash as createHash2 } from "node:crypto";
+import { open, readFile, readdir, lstat, readlink } from "node:fs/promises";
+import { join as join3, posix } from "node:path";
+
+// src/core/ignore.ts
+var ALWAYS = /* @__PURE__ */ new Set([".git", ".opbs"]);
+var DEFAULT_IGNORE = [".DS_Store", ".venv/", "venv/", "env/", ".conda/", "__pycache__/", "*.pyc", "*.pyo", ".mypy_cache/", ".pytest_cache/", ".ruff_cache/", ".ipynb_checkpoints/", "*.egg-info/", "node_modules/", ".idea/", "logs/", "results/", "wandb/", ".apptainer-cache/", ".rsync-partial/"].join("\n");
+function globRe(glob, anchored) {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*") {
+      if (glob[i + 1] !== "*") re += "[^/]*";
+      else {
+        while (glob[i + 1] === "*") i++;
+        if (glob[i + 1] === "/" && (re === "" || re.endsWith("/"))) i++, re += "(?:[^/]+/)*";
+        else re += ".*";
+      }
+    } else if (c === "?") re += "[^/]";
+    else if (c === "[") {
+      const end = glob.indexOf("]", i + (/[!^]/.test(glob[i + 1] ?? "") ? 3 : 2));
+      if (end < 0) re += "\\[";
+      else {
+        const body = glob.slice(i + 1, end).replace(/^[!^]/, "^").replace(/\\(?!.)|\[/g, "\\$&");
+        re += `(?!/)[${body}]`;
+        i = end;
+      }
+    } else if (c === "\\" && i + 1 < glob.length) re += glob[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+    else re += c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${re}$`);
+}
+function parseLine(raw, rsync) {
+  let s = raw.replace(/\r$/, "").replace(/(?<!\\)\s+$/, "");
+  if (!s || s.startsWith("#") || rsync && s.startsWith(";")) return null;
+  let keep = false;
+  if (rsync) {
+    const m = /^([+-]) (.*)$/.exec(s);
+    if (m) keep = m[1] === "+", s = m[2];
+  } else if (s.startsWith("!")) keep = true, s = s.slice(1);
+  const dirOnly = s.endsWith("/");
+  if (dirOnly) s = s.replace(/\/+$/, "");
+  const lead = s.startsWith("/");
+  if (lead) s = s.slice(1);
+  if (!s) return null;
+  try {
+    return { re: globRe(s, lead || !rsync && s.includes("/")), keep, dirOnly };
+  } catch {
+    throw new Error(`cannot read the ignore pattern "${raw.trim()}"`);
+  }
+}
+function parseIgnore(text2, syntax = "gitignore") {
+  const rsync = syntax === "rsync";
+  const rules = text2.split("\n").map((l) => parseLine(l, rsync)).filter((r) => r !== null);
+  if (!rsync) rules.reverse();
+  return {
+    ignores(path3, isDir) {
+      if (ALWAYS.has(path3.slice(path3.lastIndexOf("/") + 1))) return true;
+      const hit = rules.find((r) => (isDir || !r.dirOnly) && r.re.test(path3));
+      return !!hit && !hit.keep;
+    }
+  };
+}
+
+// src/core/transfer.ts
+async function loadIgnore(root) {
+  for (const [name, syntax] of [[".opbsignore", "gitignore"], [".aspireignore", "rsync"]]) {
+    let text2;
+    try {
+      text2 = await readFile(join3(root, name), "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") continue;
+      throw err;
+    }
+    return { rules: parseIgnore(text2, syntax), from: name };
+  }
+  return { rules: parseIgnore(DEFAULT_IGNORE), from: "built-in list" };
+}
+var SENSITIVE = /^(\.env(\..+)?|\.netrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|p12|pfx)|credentials\.json)$/i;
+async function scanProject(root, now = Date.now()) {
+  const { rules, from } = await loadIgnore(root);
+  const entries = [];
+  const warnings = [];
+  const sensitive = [];
+  let files2 = 0;
+  let bytes = 0;
+  const walk = async (rel) => {
+    const names = (await readdir(join3(root, rel))).sort();
+    for (const name of names) {
+      const path3 = rel ? `${rel}/${name}` : name;
+      const full = join3(root, path3);
+      const st = await lstat(full);
+      if (rules.ignores(path3, st.isDirectory())) continue;
+      if (/[\u0000\ufffd]/.test(name)) throw new Error(`cannot send ${JSON.stringify(path3)}: its name is not valid UTF-8; rename it or ignore it`);
+      const recent = st.mtimeMs > now - 2e3 ? 1 : 0;
+      const mode2 = process.platform === "win32" ? st.isDirectory() ? 493 : 420 : st.mode & 511;
+      const base = { path: path3, mtime: Math.max(0, Math.floor(st.mtimeMs / 1e3) - recent), mtimeMs: st.mtimeMs, mode: mode2, ...recent ? { recent: true } : {} };
+      if (st.isDirectory()) {
+        entries.push({ ...base, type: "dir", size: 0 });
+        await walk(path3);
+      } else if (st.isSymbolicLink()) {
+        const target = (await readlink(full)).replace(/\\/g, "/");
+        const lands = posix.normalize(posix.join(posix.dirname(path3), target));
+        if (posix.isAbsolute(target) || /^[A-Za-z]:/.test(target) || lands === ".." || lands.startsWith("../")) warnings.push(`${path3} links outside the project (${target}); only the link is sent, so it may point nowhere on the cluster`);
+        entries.push({ ...base, type: "link", size: 0, target });
+      } else if (st.isFile()) {
+        entries.push({ ...base, type: "file", size: st.size });
+        files2++;
+        bytes += st.size;
+        if (SENSITIVE.test(name)) sensitive.push(path3);
+      } else warnings.push(`${path3} is not a regular file; not sent`);
+    }
+  };
+  await walk("");
+  if (sensitive.length) warnings.push(`may hold credentials and will be copied to the cluster: ${sensitive.slice(0, 5).join(", ")}${sensitive.length > 5 ? ` and ${sensitive.length - 5} more` : ""} (add to .opbsignore to keep them here)`);
+  return { root, entries, files: files2, bytes, ignoreFrom: from, warnings };
+}
+function scanDigest(s) {
+  const h = createHash2("sha256");
+  for (const e of s.entries) if (e.type !== "dir") h.update(`${e.type}\0${e.path}\0${e.size}\0${e.mtimeMs}\0${e.mode}\0${e.target ?? ""}\0`);
+  return h.digest("hex");
+}
+var ChangedWhileSending = class extends Error {
+  constructor(path3) {
+    super(`${path3} changed while it was being sent; nothing half-sent was put in place. Push again.`);
+  }
+};
+function header(name, o) {
+  const b = Buffer.alloc(512);
+  const oct = (v, at2, len) => b.write(v.toString(8).padStart(len - 1, "0") + "\0", at2, "latin1");
+  b.write(name, 0, 100, "utf8");
+  oct(o.mode, 100, 8);
+  oct(0, 108, 8);
+  oct(0, 116, 8);
+  oct(o.size, 124, 12);
+  oct(o.mtime, 136, 12);
+  b.fill(32, 148, 156);
+  b.write(o.type, 156, "latin1");
+  if (o.link) b.write(o.link, 157, 100, "utf8");
+  b.write("ustar\x0000", 257, "latin1");
+  let sum = 0;
+  for (const x of b) sum += x;
+  b.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, "latin1");
+  return b;
+}
+var pad = (n) => Buffer.alloc((512 - n % 512) % 512);
+function paxRecord(key, value) {
+  const body = Buffer.byteLength(` ${key}=${value}
+`);
+  let len = body + String(body).length;
+  if (String(len).length !== String(body).length) len = body + String(len).length;
+  return Buffer.from(`${len} ${key}=${value}
+`);
+}
+function tarHeader(e) {
+  const plain = (s) => s.length <= 99 && /^[\x20-\x7e]*$/.test(s);
+  const name = `./${e.path}`;
+  const pax = [];
+  if (!plain(name)) pax.push(paxRecord("path", name));
+  if (e.target !== void 0 && !plain(e.target)) pax.push(paxRecord("linkpath", e.target));
+  const own = header(plain(name) ? name : "pax", { mode: e.mode, size: e.size, mtime: e.mtime, type: e.type === "link" ? "2" : "0", link: e.target === void 0 ? void 0 : plain(e.target) ? e.target : "pax" });
+  if (!pax.length) return own;
+  const body = Buffer.concat(pax);
+  return Buffer.concat([header("pax", { mode: 420, size: body.length, mtime: e.mtime, type: "x" }), body, pad(body.length), own]);
+}
+async function* tarStream(root, entries) {
+  for (const e of entries) {
+    if (e.type === "link") {
+      yield tarHeader(e);
+      continue;
+    }
+    const f = await open(join3(root, e.path), "r");
+    let data;
+    try {
+      data = await f.readFile();
+      const st = await f.stat();
+      if (data.length !== e.size || st.mtimeMs !== e.mtimeMs) throw new ChangedWhileSending(e.path);
+    } finally {
+      await f.close();
+    }
+    yield tarHeader(e);
+    if (data.length) yield data;
+    const p = pad(e.size);
+    if (p.length) yield p;
+  }
+  yield Buffer.alloc(1024);
+}
+async function* fileStream(root, e, offset, done) {
+  const h = createHash2("sha256");
+  const f = await open(join3(root, e.path), "r");
+  try {
+    let at2 = 0;
+    while (at2 < e.size) {
+      const { bytesRead, buffer } = await f.read(Buffer.allocUnsafe(Math.min(1 << 18, e.size - at2)), 0, void 0, at2);
+      if (!bytesRead) break;
+      const chunk = buffer.subarray(0, bytesRead);
+      h.update(chunk);
+      const skip = Math.max(0, offset - at2);
+      at2 += bytesRead;
+      if (skip < bytesRead) yield chunk.subarray(skip);
+    }
+    const st = await f.stat();
+    if (at2 !== e.size || st.size !== e.size || st.mtimeMs !== e.mtimeMs) throw new ChangedWhileSending(e.path);
+  } finally {
+    await f.close();
+  }
+  done(h.digest("hex"));
+}
+var PERL_HELPER = String.raw`
+use strict; my ($op,@a)=@ARGV; $/="\0"; $|=1; binmode STDIN; binmode STDOUT;
+sub fail { print STDERR "opbs: $_[0]: $!\n"; exit 9 }
+sub put { my ($f,$t)=@_; return if rename $f,$t; return if system("cp","-pP","--",$f,$t)==0 && unlink $f; fail("cannot write $t") }
+if ($op eq "match") {
+  my ($base,$new,$mode)=@a; my $to = $new ne "" ? $new : $base; my $i=-1;
+  while (my $r=<STDIN>) { chomp $r; $i++;
+    if ($r =~ /\AD (.*)\z/s) { my $d="$to/$1"; -d $d or mkdir $d,0755 or fail("cannot create $d"); next }
+    $r =~ /\AF (\d+) (\d+) (\d+) (.*)\z/s or next; my ($s,$t,$m,$p)=($1,$2,$3,$4);
+    next if $base eq ""; my @s=lstat "$base/$p"; next unless @s && -f _ && $s[7]==$s && $s[9]==$t;
+    if ($new eq "") { chmod $m,"$base/$p" if ($s[2]&0777)!=$m }
+    elsif ($mode eq "copy") { if (system("cp","-p","--","$base/$p","$new/$p")!=0) { unlink "$new/$p"; next } chmod $m,"$new/$p" }
+    else { next if ($s[2]&0777)!=$m; link "$base/$p","$new/$p" or next }
+    print "$i\n" }
+} elsif ($op eq "commit") {
+  my ($stage,$dest)=@a; while (my $p=<STDIN>) { chomp $p; put("$stage/$p","$dest/$p") }
+} elsif ($op eq "place") {
+  my ($part,$dest,$m,$t)=@a; chmod $m,$part; utime $t,$t,$part; put($part,$dest) }
+`.trim();
+function matchRecords(entries) {
+  return Buffer.from(entries.map((e) => e.type === "dir" ? `D ${e.path}\0` : e.type === "file" && !e.recent ? `F ${e.size} ${e.mtime} ${e.mode} ${e.path}\0` : `-\0`).join(""));
+}
+var LARGE = 32 * 1024 * 1024;
+function partialName(e) {
+  return createHash2("sha256").update(`${e.path}\0${e.size}\0${e.mtimeMs}`).digest("hex").slice(0, 32);
+}
+var SNAPSHOT_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+
+// src/worker/push.ts
+function remoteQ(path3) {
+  return path3.startsWith("$HOME/") || path3 === "$HOME" ? `"$HOME"${path3.length > 5 ? shq(path3.slice(5)) : ""}` : shq(path3);
+}
+var HELPER = `perl -e ${shq(PERL_HELPER)}`;
+var QUICK = { timeoutMs: 12e4 };
+var Pushes = class {
+  runs = /* @__PURE__ */ new Map();
+  timer;
+  orphanMs;
+  constructor(orphanMs = 12e4) {
+    this.orphanMs = orphanMs;
+    this.timer = setInterval(() => this.sweep(), Math.min(1e4, orphanMs));
+    this.timer.unref?.();
+  }
+  sweep(now = Date.now()) {
+    for (const [id, r] of this.runs) {
+      if (r.finished === null && now - r.polled > this.orphanMs) r.abort.abort();
+      if (r.finished !== null && now - r.finished > 10 * 6e4) this.runs.delete(id);
+    }
+  }
+  stop() {
+    clearInterval(this.timer);
+    for (const r of this.runs.values()) r.abort.abort();
+  }
+  /** `account` keeps two transfers from writing one folder at once. */
+  start(conn, account, o) {
+    const dest = `${account}:${o.dest}`;
+    for (const r of this.runs.values()) if (r.finished === null && r.dest === dest) throw new Error(`another push to ${o.dest} is still running; wait for it or stop it first`);
+    const id = randomBytes(8).toString("hex");
+    const run = { status: { id, phase: "scanning", total: 0, sent: 0, current: null }, abort: new AbortController(), polled: Date.now(), dest, finished: null };
+    this.runs.set(id, run);
+    void push(conn, o, run.status, run.abort.signal).then(
+      (result) => Object.assign(run.status, { phase: "done", result, current: null }),
+      (err) => Object.assign(run.status, run.abort.signal.aborted ? { phase: "cancelled", error: "cancelled" } : { phase: "failed", error: err.message })
+    ).finally(() => run.finished = Date.now());
+    return run.status;
+  }
+  get(id) {
+    const r = this.runs.get(id);
+    if (r) r.polled = Date.now();
+    return r?.status ?? null;
+  }
+  cancel(id) {
+    const r = this.runs.get(id);
+    r?.abort.abort();
+    return r?.status ?? null;
+  }
+};
+async function push(conn, o, st, signal) {
+  const must = async (what, command, opts = QUICK) => {
+    signal.throwIfAborted();
+    const r = await conn.exec(command, { ...QUICK, ...opts });
+    if (r.code !== 0) throw new Error(`${what}: ${r.stderr.trim().split("\n").slice(-3).join(" ") || `exit ${r.code}`}`);
+    return r.stdout;
+  };
+  const scan = await scanProject(o.localDir);
+  const warnings = [...scan.warnings];
+  const digest = scanDigest(scan);
+  const own = `${o.dest}/.opbs`;
+  const partials = `${own}/partial`;
+  const name = `${(/* @__PURE__ */ new Date()).toISOString().replace(/[-:]|\.\d+/g, "")}-${randomBytes(4).toString("hex")}`;
+  const final = o.snapshot ? `${own}/snapshots/${name}` : o.dest;
+  const work = o.snapshot ? `${final}.partial` : `${own}/staging-${name}`;
+  st.phase = "comparing";
+  const probe = await must(`cannot create ${o.dest}`, `mkdir -p -- ${remoteQ(o.dest)} ${remoteQ(partials)} ${remoteQ(work)} && { command -v perl >/dev/null 2>&1 && echo perl || echo none; } && { ls -1 -- ${remoteQ(`${own}/snapshots`)} 2>/dev/null || :; }`);
+  try {
+    const [perl, ...names] = probe.trim().split("\n");
+    const hasPerl = perl === "perl";
+    const last = names.filter((n) => SNAPSHOT_NAME.test(n)).sort().at(-1);
+    const same = /* @__PURE__ */ new Set();
+    if (hasPerl) {
+      const base = o.snapshot ? last ? remoteQ(`${own}/snapshots/${last}`) : "''" : remoteQ(o.dest);
+      const out = await must("cannot compare with the cluster", `${HELPER} match ${base} ${o.snapshot ? remoteQ(work) : "''"} ${o.copy ? "copy" : "link"}`, { stdin: matchRecords(scan.entries), timeoutMs: 30 * 6e4 });
+      for (const n of out.split("\n")) if (n) same.add(Number(n));
+    } else {
+      warnings.push("the cluster has no perl, so unchanged files cannot be told apart: everything was sent");
+      const dirs = scan.entries.filter((e) => e.type === "dir").map((e) => `./${e.path}\0`).join("");
+      if (dirs) await must("cannot create folders", `cd -- ${remoteQ(o.snapshot ? work : o.dest)} && xargs -0 mkdir -p --`, { stdin: dirs });
+    }
+    const todo = scan.entries.filter((e, i) => e.type !== "dir" && !same.has(i));
+    const small = todo.filter((e) => e.type === "link" || e.size < LARGE);
+    const large = todo.filter((e) => e.type === "file" && e.size >= LARGE);
+    st.total = todo.reduce((n, e) => n + e.size, 0);
+    st.phase = "sending";
+    for (const e of large) await sendLarge(conn, o.localDir, e, `${partials}/${partialName(e)}`, `${o.snapshot ? work : o.dest}/${e.path}`, hasPerl, st, signal, must);
+    if (small.length) {
+      st.current = `${small.length} file${small.length === 1 ? "" : "s"}`;
+      const before = st.sent;
+      const r = await conn.execStream(`tar -xpf - -C ${remoteQ(work)}`, tarStream(o.localDir, small), { signal, onBytes: (n) => st.sent = Math.min(st.total, st.sent + n) });
+      if (r.code !== 0) throw new Error(`the cluster could not unpack the files: ${r.stderr.trim().split("\n").slice(-3).join(" ") || `exit ${r.code}`}`);
+      st.sent = before + small.reduce((n, e) => n + e.size, 0);
+      if (!o.snapshot) {
+        if (hasPerl) await must("could not put the files in place", `${HELPER} commit ${remoteQ(work)} ${remoteQ(o.dest)}`, { stdin: small.map((e) => `${e.path}\0`).join(""), timeoutMs: 30 * 6e4 });
+        else await must("could not put the files in place", `cp -a -- ${remoteQ(work)}/. ${remoteQ(o.dest)}/`, { timeoutMs: 30 * 6e4 });
+      }
+    }
+    if (o.snapshot) await must("could not finish the snapshot", `mv -- ${remoteQ(work)} ${remoteQ(final)}`);
+    return { dir: final, files: scan.files, bytes: scan.bytes, sentFiles: todo.length, sentBytes: st.total, reused: same.size, ignoreFrom: scan.ignoreFrom, warnings, digest };
+  } finally {
+    if (conn.connected) await conn.exec(`rm -rf -- ${remoteQ(work)}`, { timeoutMs: 10 * 6e4 }).catch(() => {
+    });
+  }
+}
+async function sendLarge(conn, root, e, part, dest, hasPerl, st, signal, must) {
+  st.current = e.path;
+  const base = st.sent;
+  for (let attempt = 0; ; attempt++) {
+    const have = Number((await must(`cannot read ${part}`, `if [ -f ${remoteQ(part)} ]; then wc -c < ${remoteQ(part)}; else echo 0; fi`)).trim());
+    const offset = have <= e.size ? have : 0;
+    st.sent = base + offset;
+    let local = "";
+    const r = await conn.execStream(`cat ${offset ? ">>" : ">"} ${remoteQ(part)}`, fileStream(root, e, offset, (h) => local = h), { signal, onBytes: (n) => st.sent += n });
+    if (r.code !== 0) throw new Error(`could not write ${e.path} on the cluster: ${r.stderr.trim() || `exit ${r.code}`}`);
+    const remote = (await must(`cannot check ${e.path}`, `{ sha256sum || shasum -a 256; } < ${remoteQ(part)} 2>/dev/null`, { timeoutMs: 60 * 6e4 })).trim().split(/\s+/)[0];
+    if (remote === local) break;
+    await must("cannot restart the file", `rm -f -- ${remoteQ(part)}`);
+    if (!offset || attempt) throw new Error(`${e.path} arrived damaged (checksums differ); it was not put in place. Push again.`);
+  }
+  const mode2 = e.mode.toString(8);
+  await must(`could not put ${e.path} in place`, hasPerl ? `${HELPER} place ${remoteQ(part)} ${remoteQ(dest)} ${e.mode} ${e.mtime}` : `chmod ${mode2} ${remoteQ(part)} && touch -d @${e.mtime} ${remoteQ(part)} && mv -f -- ${remoteQ(part)} ${remoteQ(dest)}`, { timeoutMs: 60 * 6e4 });
+  st.sent = base + e.size;
+}
+
+// src/core/submissions.ts
+import { createHash as createHash3, randomBytes as randomBytes2 } from "node:crypto";
+var KEEP_MS2 = 14 * 864e5;
+var KEEP = 1e3;
+var REPEAT_MS = 10 * 6e4;
+function requestHash(parts) {
+  return createHash3("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+function load2() {
+  const f = readJson(paths.submissions(), { version: 1, items: [] });
+  return Array.isArray(f?.items) ? f : { version: 1, items: [] };
+}
+function beginSubmission(s, now = Date.now()) {
+  const f = load2();
+  const item = { id: randomBytes2(8).toString("hex"), at: now, state: "open", ...s };
+  const kept = f.items.filter((x) => now - x.at < KEEP_MS2).slice(-KEEP);
+  writeJsonAtomic(paths.submissions(), { version: 1, items: [...kept, item] });
+  return item;
+}
+function settleSubmission(id, state, jobId) {
+  const f = load2();
+  const item = f.items.find((x) => x.id === id);
+  if (!item) return;
+  item.state = state;
+  if (jobId) item.jobId = jobId;
+  writeJsonAtomic(paths.submissions(), f);
+}
+function earlierSubmission(profile, hash, o) {
+  const now = o.now ?? Date.now();
+  return load2().items.filter((x) => x.profile === profile && x.hash === hash).reverse().find((x) => x.state === "open" ? o.recent || !o.running.has(x.id) : x.state === "submitted" && o.recent && now - x.at < REPEAT_MS) ?? null;
+}
+function renameSubmissions(from, to) {
+  const f = load2();
+  if (!f.items.some((x) => x.profile === from)) return;
+  for (const x of f.items) if (x.profile === from) x.profile = to;
+  writeJsonAtomic(paths.submissions(), f);
+}
+function forgetSubmissions(profile) {
+  const f = readJsonStrict(paths.submissions(), { version: 1, items: [] });
+  if (!Array.isArray(f?.items)) throw new Error(`${paths.submissions()} has no list`);
+  if (f.items.some((x) => x.profile === profile)) writeJsonAtomic(paths.submissions(), { version: 1, items: f.items.filter((x) => x.profile !== profile) });
+}
+
 // src/worker/service.ts
-import { existsSync as existsSync9, renameSync as renameSync3, rmSync as rmSync5 } from "node:fs";
-import { basename as basename2, dirname as dirname3 } from "node:path";
+import { existsSync as existsSync9, renameSync as renameSync3, rmSync as rmSync5, statSync as statSync2 } from "node:fs";
+import { basename as basename2, dirname as dirname3, isAbsolute } from "node:path";
 
 // src/core/store.ts
 import { existsSync as existsSync6, readdirSync, rmSync } from "node:fs";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 
 // src/core/orcakeys.ts
 var ALL_PROJECTS = "*";
@@ -23243,24 +23735,24 @@ function recordHistory(s, mode2, clusterCollected) {
   if (mode2 === "off") return;
   const dir = paths.historyDir(s.profile);
   ensureDir(dir);
-  const recFile = join3(dir, "recorded.json");
+  const recFile = join4(dir, "recorded.json");
   const rec = readJson(recFile, { ids: [] });
   const seen = new Set(rec.ids);
   let changed = false;
   for (const j of s.jobs) {
     if (!isFinished(j.state) || seen.has(j.id)) continue;
-    appendJsonl(join3(dir, `jobs-${day(j.obittime ?? s.collectedAt).slice(0, 7)}.jsonl`), jobRecord(j));
+    appendJsonl(join4(dir, `jobs-${day(j.obittime ?? s.collectedAt).slice(0, 7)}.jsonl`), jobRecord(j));
     seen.add(j.id);
     changed = true;
   }
   if (changed) writeJsonAtomic(recFile, { ids: [...seen].slice(-5e3) });
-  if (mode2 === "summary" && clusterCollected) appendJsonl(join3(dir, `summary-${day(s.collectedAt)}.jsonl`), summarize(s));
+  if (mode2 === "summary" && clusterCollected) appendJsonl(join4(dir, `summary-${day(s.collectedAt)}.jsonl`), summarize(s));
 }
 function readSummary(profile, sinceMs) {
   const dir = paths.historyDir(profile);
   if (!existsSync6(dir)) return [];
   const first = day(sinceMs);
-  return readdirSync(dir).filter((f) => f.startsWith("summary-") && f.slice(8, 18) >= first).sort().flatMap((f) => readJsonl(join3(dir, f))).filter((r) => r.at >= sinceMs);
+  return readdirSync(dir).filter((f) => f.startsWith("summary-") && f.slice(8, 18) >= first).sort().flatMap((f) => readJsonl(join4(dir, f))).filter((r) => r.at >= sinceMs);
 }
 function pruneHistory(profile, days, now = Date.now()) {
   if (!days || days <= 0) return 0;
@@ -23273,7 +23765,7 @@ function pruneHistory(profile, days, now = Date.now()) {
     if (!m) continue;
     const stamp = m[1].length === 7 ? `${m[1]}-31` : m[1];
     if (stamp < cutoff) {
-      rmSync(join3(dir, f), { force: true });
+      rmSync(join4(dir, f), { force: true });
       n++;
     }
   }
@@ -23328,7 +23820,7 @@ var MAX_SUMMARY_PROJECTS = 500;
 
 // src/core/broker.ts
 import { createServer, request } from "node:http";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes as randomBytes3, timingSafeEqual } from "node:crypto";
 import { rmSync as rmSync2 } from "node:fs";
 var BROKER_VERSION = 1;
 var RpcError = class extends Error {
@@ -23358,7 +23850,7 @@ function readBody(req, limit = MAX_BODY) {
 }
 async function startBroker(handlers, log = () => {
 }) {
-  const token2 = randomBytes(32).toString("hex");
+  const token2 = randomBytes3(32).toString("hex");
   const tokenBuf = Buffer.from(`Bearer ${token2}`);
   let port = 0;
   const server = createServer(async (req, res) => {
@@ -23409,7 +23901,7 @@ async function startBroker(handlers, log = () => {
 
 // src/core/facts.ts
 import { existsSync as existsSync7, readdirSync as readdirSync2, readFileSync as readFileSync6, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // src/core/factlabels.ts
 var RES_NAME = { ngpus: "GPUs", ncpus: "CPUs", mem: "memory", nodect: "nodes", walltime: "walltime", mpiprocs: "MPI ranks" };
@@ -23577,12 +24069,12 @@ var factsFiles = (profile) => {
   const dir = paths.factsDir(profile);
   return {
     dir,
-    current: join4(dir, "current.json"),
-    changes: join4(dir, "changes.jsonl"),
-    md: join4(dir, "FACTS.md"),
-    notes: join4(dir, "notes.md"),
-    ack: join4(dir, "ack.json"),
-    days: join4(dir, "days")
+    current: join5(dir, "current.json"),
+    changes: join5(dir, "changes.jsonl"),
+    md: join5(dir, "FACTS.md"),
+    notes: join5(dir, "notes.md"),
+    ack: join5(dir, "ack.json"),
+    days: join5(dir, "days")
   };
 };
 function loadFacts(profile) {
@@ -23635,7 +24127,7 @@ function updateFacts(p, snap, now = Date.now()) {
   ensureDir(files2.dir);
   if (changes.length) appendJsonl(files2.changes, { at: now, profile: p.name, changes });
   if (!comparable || changes.some((c) => c.kind === "rule")) {
-    writeJsonAtomic(join4(files2.days, `${new Date(now).toISOString().slice(0, 10)}.json`), facts);
+    writeJsonAtomic(join5(files2.days, `${new Date(now).toISOString().slice(0, 10)}.json`), facts);
     pruneDays(files2.days, now);
   }
   writeJsonAtomic(files2.current, facts);
@@ -23647,7 +24139,7 @@ function pruneDays(dir, now) {
   try {
     for (const f of readdirSync2(dir)) {
       const t = Date.parse(f.slice(0, 10));
-      if (Number.isFinite(t) && now - t > KEEP_DAYS * DAY) rmSync3(join4(dir, f), { force: true });
+      if (Number.isFinite(t) && now - t > KEEP_DAYS * DAY) rmSync3(join5(dir, f), { force: true });
     }
   } catch {
   }
@@ -23972,27 +24464,27 @@ function renderAdvice(a) {
 }
 
 // src/core/skill.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { cpSync, existsSync as existsSync8, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync7, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { basename, dirname as dirname2, join as join5, relative, sep } from "node:path";
+import { basename, dirname as dirname2, join as join6, relative, sep } from "node:path";
 var SKILL_NAME = "openpbs";
 var MANIFEST = ".opbs-skill.json";
 function skillTargets(env = process.env, home = homedir3()) {
-  const claude = env.CLAUDE_CONFIG_DIR || join5(home, ".claude");
-  const codex = env.CODEX_HOME || join5(home, ".codex");
+  const claude = env.CLAUDE_CONFIG_DIR || join6(home, ".claude");
+  const codex = env.CODEX_HOME || join6(home, ".codex");
   return [
-    { agent: "claude", label: "Claude Code", root: claude, dir: join5(claude, "skills", SKILL_NAME) },
-    { agent: "codex", label: "Codex", root: codex, dir: join5(codex, "skills", SKILL_NAME) }
+    { agent: "claude", label: "Claude Code", root: claude, dir: join6(claude, "skills", SKILL_NAME) },
+    { agent: "codex", label: "Codex", root: codex, dir: join6(codex, "skills", SKILL_NAME) }
   ];
 }
-var bundledSkillDir = (pluginRoot) => join5(pluginRoot, "skills", SKILL_NAME);
+var bundledSkillDir = (pluginRoot) => join6(pluginRoot, "skills", SKILL_NAME);
 function files(dir) {
   const out = [];
   const walk = (d) => {
     for (const e of readdirSync3(d, { withFileTypes: true })) {
       if (e.name === MANIFEST || e.name.startsWith(".")) continue;
-      const p = join5(d, e.name);
+      const p = join6(d, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.isFile()) out.push(relative(dir, p).split(sep).join("/"));
     }
@@ -24000,11 +24492,11 @@ function files(dir) {
   walk(dir);
   return out.sort();
 }
-var sha = (file) => createHash2("sha256").update(readFileSync7(file)).digest("hex");
-var hashes = (dir) => Object.fromEntries(files(dir).map((f) => [f, sha(join5(dir, f))]));
+var sha = (file) => createHash4("sha256").update(readFileSync7(file)).digest("hex");
+var hashes = (dir) => Object.fromEntries(files(dir).map((f) => [f, sha(join6(dir, f))]));
 function skillVersion(dir) {
   try {
-    return /^version:\s*(\S+)/m.exec(readFileSync7(join5(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
+    return /^version:\s*(\S+)/m.exec(readFileSync7(join6(dir, "SKILL.md"), "utf8"))?.[1] ?? null;
   } catch {
     return null;
   }
@@ -24014,7 +24506,7 @@ function skillStatus(bundled, t) {
   if (!existsSync8(t.dir)) return { ...base, state: "not-installed", installed: null };
   let m = null;
   try {
-    m = JSON.parse(readFileSync7(join5(t.dir, MANIFEST), "utf8"));
+    m = JSON.parse(readFileSync7(join6(t.dir, MANIFEST), "utf8"));
   } catch {
     return { ...base, state: "foreign", installed: skillVersion(t.dir) };
   }
@@ -24029,7 +24521,7 @@ function skillStatus(bundled, t) {
 var SkillError = class extends Error {
 };
 function installSkill(bundled, t, o = {}) {
-  if (!existsSync8(join5(bundled, "SKILL.md"))) throw new SkillError(`the plugin's skill is missing (${bundled})`);
+  if (!existsSync8(join6(bundled, "SKILL.md"))) throw new SkillError(`the plugin's skill is missing (${bundled})`);
   const st = skillStatus(bundled, t);
   if (st.state === "current") return st;
   if ((st.state === "modified" || st.state === "foreign") && !o.force) {
@@ -24043,7 +24535,7 @@ function installSkill(bundled, t, o = {}) {
   rmSync4(tmp, { recursive: true, force: true });
   cpSync(bundled, tmp, { recursive: true, filter: (src) => src === bundled || !basename(src).startsWith(".") });
   const manifest = { version: skillVersion(tmp), files: hashes(tmp), installedAt: now };
-  writeFileSync3(join5(tmp, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");
+  writeFileSync3(join6(tmp, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");
   if (existsSync8(t.dir)) {
     const aside = st.state === "outdated" ? `${t.dir}.old-${process.pid}-${now}` : `${t.dir}.bak-${new Date(now).toISOString().replace(/[:.]/g, "-")}`;
     renameSync2(t.dir, aside);
@@ -24058,7 +24550,7 @@ function updateInstalledSkills(bundled, targets = skillTargets()) {
 function findPluginRoot(fromDir) {
   let d = fromDir;
   for (let i = 0; i < 5; i++) {
-    if (existsSync8(join5(d, "orca-plugin.json"))) return d;
+    if (existsSync8(join6(d, "orca-plugin.json"))) return d;
     const up = dirname2(d);
     if (up === d) break;
     d = up;
@@ -24078,9 +24570,6 @@ function chooseTargets(agent, targets = skillTargets()) {
 }
 
 // src/worker/service.ts
-function remoteQ(path3) {
-  return path3.startsWith("$HOME/") || path3 === "$HOME" ? `"$HOME"${path3.length > 5 ? shq(path3.slice(5)) : ""}` : shq(path3);
-}
 var DEFAULT_SETTINGS = {
   pollMinutes: 3,
   watchPollSeconds: 60,
@@ -24129,9 +24618,15 @@ function ownSnapshot(p) {
   const s = readLatest(p.name);
   return s && s.account === loginIdentity(p) ? s : null;
 }
+var JOB_ID_LINE = /^\d+(\[\])?\.\S+$/;
 var PBS_JOB_ID = /^\d+(\[\d*\])?(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$/;
 var Toolkit = class {
   pool;
+  pushes = new Pushes();
+  /** Submissions whose qsub is being waited for right now. */
+  openSubmits = /* @__PURE__ */ new Set();
+  /** Waits before each look for a job whose qsub gave no answer. */
+  lookupDelays = [0, 5e3, 15e3];
   locks = /* @__PURE__ */ new Set();
   timers = /* @__PURE__ */ new Map();
   inflight = /* @__PURE__ */ new Map();
@@ -24227,6 +24722,7 @@ var Toolkit = class {
     if (this.retryTimer) clearInterval(this.retryTimer);
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    this.pushes.stop();
     this.pool.closeAll();
     this.brokerStop?.();
   }
@@ -24484,6 +24980,11 @@ var Toolkit = class {
     } catch (err) {
       this.host.log(`rename ${from} -> ${to}: could not move its job origins (${err.message})`);
     }
+    try {
+      renameSubmissions(from, to);
+    } catch (err) {
+      this.host.log(`rename ${from} -> ${to}: could not move its submission records (${err.message})`);
+    }
     const w = loadWatches();
     let moved = 0;
     for (const x of w.watches) if (x.profile === from) x.profile = to, moved++;
@@ -24588,6 +25089,7 @@ var Toolkit = class {
     step("cluster facts", () => child(paths.factsDir(name)));
     step("job events", () => forgetEvents(name));
     step("job origins", () => forgetOrigins(name, true));
+    step("submission records", () => forgetSubmissions(name));
     this.lastCluster.delete(name);
     this.lastAccount.delete(name);
     return failed;
@@ -24901,6 +25403,70 @@ var Toolkit = class {
     const r = await this.pool.get(p).runScript(logReadScript(p, id, { lines, offset, fromEnd, chunk: bytes?.chunk, outputPath: job?.outputPath, errorPath: job?.errorPath, stream }), { timeoutMs: 6e4 });
     return { ...parseLogRead(r.stdout, offset !== void 0 || fromEnd !== void 0), jobId: id, state: job?.state ?? null };
   }
+  /** How long qsub may take to answer. */
+  qsubTimeoutMs = 12e4;
+  /** Two requests with the same hash ask for the same job: same folder, script, options and project contents. */
+  hashOf(p, b) {
+    return requestHash([p.uid ?? p.name, b.pushed?.of ?? b.in ?? b.workdir ?? null, b.remotePath ?? null, b.script ?? null, b.qsubArgs ?? [], b.project ?? null, b.pushed?.digest ?? null]);
+  }
+  refuseKnown(profile, hash, b) {
+    if (b.force) return null;
+    const e = earlierSubmission(profile, hash, { recent: !!b.noRepeat, running: this.openSubmits });
+    if (!e) return null;
+    const ago = `${Math.max(1, Math.round((Date.now() - e.at) / 6e4))} min ago`;
+    if (e.state === "submitted") throw new RpcError("duplicate", `this same request was submitted ${ago} as ${e.jobId}: nothing was submitted. See opbs job ${e.jobId}; --force submits it a second time.`, 409);
+    if (this.openSubmits.has(e.id)) throw new RpcError("duplicate", "this same request is being submitted right now: nothing more was submitted", 409);
+    return e;
+  }
+  /** As refuseKnown, after asking PBS once more about an earlier request that got no answer. */
+  async refuseRepeat(p, profile, hash, b) {
+    const e = this.refuseKnown(profile, hash, b);
+    if (!e) return;
+    const found = await this.findSubmitted(profile, p, e.script, [0]);
+    const when = new Date(e.at).toLocaleString();
+    if (!found) throw new RpcError("outcome_unknown", `this same request was sent to qsub at ${when} and got no answer; no job from it was found in PBS now. Nothing was submitted. If you are sure it never ran (opbs status --all), --force submits it.`, 409);
+    settleSubmission(e.id, "submitted", found);
+    throw new RpcError("duplicate", `this same request, sent at ${when}, did become a job: ${found}. Nothing was submitted now. See opbs job ${found}; --force submits it a second time.`, 409);
+  }
+  /** The job made from an uploaded script: PBS keeps qsub's arguments, the script's path among them. */
+  async findSubmitted(name, p, script, delays = this.lookupDelays) {
+    const file = basename2(script);
+    for (const ms of delays) {
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      for (const s of p.pbsServers.length ? p.pbsServers : [""]) {
+        try {
+          if (!this.current(name, p.uid)) return null;
+          const r = await this.pool.get(p).exec(`${shq(`${p.pbsBin ?? "/opt/pbs/bin"}/qstat`)} -x -f -F json${s ? ` ${shq(`@${s}`)}` : ""}`, { timeoutMs: 6e4 });
+          for (const [id, rec] of Object.entries(loadJobsDocument(r.stdout))) if (JSON.stringify(rec?.Submit_arguments ?? "").includes(file)) return id;
+        } catch (err) {
+          this.host.log(`submit: could not ask ${s || p.host} about ${file}: ${err.message}`);
+        }
+      }
+    }
+    return null;
+  }
+  pushStatus(s) {
+    if (!s) throw new RpcError("not_found", "no such transfer (Orca or the plugin restarted?); run the same command again to continue", 404);
+    return s;
+  }
+  /** The folder a project goes to: `--in`, plus the project's own name when that is a bare alias. */
+  startPush(b) {
+    const p = this.profile(b.profile);
+    const dir = String(b.dir ?? "");
+    if (!isAbsolute(dir) || !statSync2(dir, { throwIfNoEntry: false })?.isDirectory()) throw new RpcError("invalid", `not a folder on this computer: ${dir}`);
+    let dest;
+    try {
+      dest = resolveIn(p, pushTarget(String(b.in ?? ""), dir));
+    } catch (err) {
+      throw new RpcError("invalid", err.message);
+    }
+    if (!folderAllowed(p, dest)) throw new RpcError("folder_not_allowed", `${dest} is not inside a work folder of profile ${p.name} (${(p.folders ?? []).map((f) => f.alias).join(", ")}); see opbs folders`);
+    try {
+      return this.pushes.start(this.pool.get(p), loginIdentity(p), { localDir: dir, dest, snapshot: !!b.snapshot, copy: !!b.copy });
+    } catch (err) {
+      throw new RpcError("busy", err.message, 409);
+    }
+  }
   async submit(b) {
     const p = this.profile(b.profile);
     const ticket = { profile: p.name };
@@ -24958,10 +25524,12 @@ var Toolkit = class {
       const project = chargeCode(args, b.project, script, p);
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
       const scriptsDir = `${scratch ?? "$HOME"}/.opbs/scripts`;
-      const remoteScript = `${scriptsDir}/${stamp}-${randomBytes2(4).toString("hex")}-${baseName}`;
+      const remoteScript = `${scriptsDir}/${stamp}-${randomBytes4(4).toString("hex")}-${baseName}`;
       const dirQ = remoteQ(scriptsDir);
       const fileQ = remoteQ(remoteScript);
       const tmpQ = remoteQ(`${remoteScript}.part`);
+      const hash = this.hashOf(p, b);
+      await this.refuseRepeat(p, ticket.profile, hash, b);
       const transport = {};
       const up = await conn.exec(`umask 077 && mkdir -p ${dirQ} && cat > ${tmpQ} && mv -f ${tmpQ} ${fileQ}`, { stdin: script, timeoutMs: 6e4, transport });
       if (up.code !== 0) throw new RpcError("upload_failed", `could not write ${remoteScript}: ${up.stderr.trim()}`);
@@ -24973,15 +25541,40 @@ var Toolkit = class {
         throw new RpcError("changed", `profile "${p.name}" was ${!now ? "removed" : now.name !== p.name ? `renamed to ${now.name}` : "changed (login, host, port, route or PBS path)"} while submitting; nothing was submitted (the script was uploaded to ${remoteScript} on ${p.host}), submit again`, 409);
       }
       const qsub = `${workdir ? `${makeDir ? `mkdir -p -- ${remoteQ(workdir)} && ` : ""}cd -- ${remoteQ(workdir)} && ` : ""}${shq(`${p.pbsBin ?? "/opt/pbs/bin"}/qsub`)} ${args.map(shq).join(" ")} ${fileQ}`;
+      this.refuseKnown(ticket.profile, hash, b);
+      const note = (fn) => {
+        try {
+          return fn();
+        } catch (err) {
+          this.host.log(`submit: could not record ${remoteScript} (${err.message}); a repeat of it will not be noticed`);
+          return null;
+        }
+      };
+      const sub = note(() => beginSubmission({ profile: ticket.profile, hash, script: remoteScript }));
+      const settle = (state, id) => sub && note(() => settleSubmission(sub.id, state, id));
+      if (sub) this.openSubmits.add(sub.id);
       let r;
       try {
-        r = await conn.exec(qsub, { timeoutMs: 12e4, transport });
+        r = await conn.exec(qsub, { timeoutMs: this.qsubTimeoutMs, transport });
+        const said = r.stdout.trim().split("\n").pop()?.trim() ?? "";
+        if (!JOB_ID_LINE.test(said) && (r.code === null || r.code === 0)) throw new SshError("closed", r.code === null ? "the connection dropped while qsub ran" : `qsub gave no job id: ${said.slice(0, 200)}`);
+        if (JOB_ID_LINE.test(said)) r = { ...r, code: 0 };
       } catch (err) {
-        if (err instanceof TransportLost) throw new RpcError("changed", `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409);
-        throw err;
+        if (err instanceof TransportLost) {
+          settle("failed");
+          throw new RpcError("changed", `the connection to ${p.host} dropped while submitting; nothing was submitted (the script was uploaded to ${remoteScript}), submit again`, 409);
+        }
+        const found = await this.findSubmitted(ticket.profile, p, remoteScript);
+        if (!found) throw new RpcError("outcome_unknown", `qsub gave no answer (${err.message}), and no job from it was found in PBS yet. It may still have been submitted: check opbs status --refresh before sending it again. The same request is refused until then; --force overrides that. (script: ${remoteScript})`, 504);
+        this.host.log(`submit: qsub gave no answer (${err.message}); found its job ${found}`);
+        r = { code: 0, stdout: found, stderr: "" };
+      } finally {
+        if (sub) this.openSubmits.delete(sub.id);
       }
       const jobId = r.stdout.trim().split("\n").pop()?.trim() ?? "";
-      if (r.code !== 0 || !/^\d+(\[\])?\.\S+$/.test(jobId)) {
+      const accepted = r.code === 0 && JOB_ID_LINE.test(jobId);
+      settle(accepted ? "submitted" : "failed", accepted ? jobId : void 0);
+      if (!accepted) {
         return { ok: false, jobId: null, command: qsub, stdout: r.stdout, stderr: r.stderr, remoteScript, workdir: workdir ?? null, folder: workdir ? folderFor(p, workdir)?.alias ?? null : null, project: project ?? null, tee, liveLog: null, watch: null, orca: null };
       }
       if (!this.current(ticket.profile, p.uid)) {
@@ -25546,6 +26139,15 @@ var Toolkit = class {
         return { ...w, created: true };
       },
       submit: async (b) => this.submit(b),
+      // Before a long push: would this submit be refused as a repeat?
+      "submit.check": async (b) => {
+        const p = this.profile(b.profile);
+        await this.refuseRepeat(p, p.name, this.hashOf(p, b), b);
+        return { ok: true };
+      },
+      "push.start": async (b) => this.startPush(b),
+      "push.status": async (b) => this.pushStatus(this.pushes.get(String(b.id))),
+      "push.cancel": async (b) => this.pushStatus(this.pushes.cancel(String(b.id))),
       cancel: async (b) => this.cancel(b.profile, String(b.jobId ?? "")),
       "log.read": async (b) => this.tailLog(b.profile, String(b.jobId), Number(b.lines) || 200, b.offset === void 0 ? void 0 : Number(b.offset), b.stream === "err" ? "err" : "out"),
       unwatch: async (b) => ({ removed: removeWatch(this.profile(b.profile).name, String(b.jobId)) }),
@@ -25575,6 +26177,11 @@ var Toolkit = class {
     return h;
   }
 };
+function pushTarget(spec, dir) {
+  const s = spec.trim().replace(/\/+$/, "");
+  if (!s) throw new Error("say where on the cluster: --in <alias>[/subdir] (opbs folders)");
+  return s.includes("/") || s.startsWith("$HOME") ? s : `${s}/${basename2(dir).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^\.+$/, "project")}`;
+}
 function chargeCode(args, explicit, script, p) {
   const i = args.indexOf("-P");
   const passed = i >= 0 ? args[i + 1] : void 0;
@@ -25783,7 +26390,7 @@ async function checkChatCli(cli) {
 
 // src/worker/webdash.ts
 import { createServer as createServer2 } from "node:http";
-import { randomBytes as randomBytes3, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 var WEB_METHODS = /* @__PURE__ */ new Set(["state.get", "snapshot.get", "refresh", "log.tail", "orca.current"]);
 function webStorageKey(key) {
   return typeof key === "string" && key.length <= 600 && (key === "dashboard.profile" || key === "dashboard.orcaProject" || key.startsWith("dashboard.orcaProject:"));
@@ -25856,7 +26463,7 @@ function send(res, status, type, body, extra = {}) {
 var json = (res, status, v) => send(res, status, "application/json; charset=utf-8", JSON.stringify(v));
 async function startWebDash(host, prefer = {}, limits = {}) {
   const lim = { ...LIMITS, ...limits };
-  let token2 = randomBytes3(32).toString("base64url");
+  let token2 = randomBytes5(32).toString("base64url");
   const pages = /* @__PURE__ */ new Set();
   let port = 0;
   const pending = { rpc: 0, storage: 0 };
@@ -26100,9 +26707,9 @@ function objectArgs(a) {
 function installShims(log) {
   try {
     const here = dirname4(fileURLToPath(import.meta.url));
-    const cli = join6(here, "opbs.mjs");
+    const cli = join7(here, "opbs.mjs");
     if (!existsSync11(cli)) return null;
-    const bin2 = join6(toolkitHome(), "bin");
+    const bin2 = join7(toolkitHome(), "bin");
     ensureDir(bin2);
     const runtimes = scriptRuntimes({ execPath: process.execPath, platform: process.platform, env: process.env, bun: process.versions.bun });
     const sh = shLauncher(cli, runtimes);
@@ -26115,8 +26722,8 @@ function installShims(log) {
       } catch {
       }
     };
-    write(join6(bin2, "opbs"), sh, 493);
-    write(join6(bin2, "opbs.cmd"), cmd, 420);
+    write(join7(bin2, "opbs"), sh, 493);
+    write(join7(bin2, "opbs.cmd"), cmd, 420);
     return bin2;
   } catch (err) {
     log(`could not install the opbs CLI shim: ${err.message}`);
@@ -26245,15 +26852,15 @@ async function activate(orca) {
     return add ? next({ ...event, env: { ...event.env, ...add } }) : next(event);
   });
   const shared = (call) => {
-    let open = null;
+    let open2 = null;
     return () => {
-      if (!open) {
+      if (!open2) {
         const p = call();
-        open = p;
-        const done = () => void (open === p && (open = null));
+        open2 = p;
+        const done = () => void (open2 === p && (open2 = null));
         p.then(done, done);
       }
-      return open;
+      return open2;
     };
   };
   const focusHost = {
@@ -26272,7 +26879,7 @@ async function activate(orca) {
   const asset = (name) => {
     let a = assets.get(name);
     if (!a) {
-      a = readFile(join6(here, name === "shim.js" ? "webshim.js" : "dashboard.js"), "utf8");
+      a = readFile2(join7(here, name === "shim.js" ? "webshim.js" : "dashboard.js"), "utf8");
       a.catch(() => assets.delete(name));
       assets.set(name, a);
     }

@@ -1,5 +1,9 @@
 # Writing PBS job scripts
 
+`opbs run` writes the script for you (`projects.md`). Write your own for several nodes, `place=`, or a
+script the user keeps. Check it with `opbs lint job.pbs`, and add `--push` to `opbs submit` when it runs
+the project's code.
+
 `opbs submit` takes an ordinary PBS script. Check the cluster's numbers in `opbs facts`
 and the destination with `opbs advise job.pbs` before submitting.
 
@@ -74,6 +78,5 @@ python sweep.py --index "$PBS_ARRAY_INDEX"
 - Run in a **work folder** (`opbs folders`, `--in alias/subdir`). Home directories are
   usually small and slow. Point caches there too: `export HF_HOME=...`,
   `APPTAINER_CACHEDIR=...`, `PIP_CACHE_DIR=...`.
-- Containers: build off-cluster if the site has no fakeroot. Run with
-  `apptainer exec --nv image.sif python ...` (or `singularity`), and call the
-  interpreter inside the image explicitly.
+- Containers: see `containers.md`. Run with `apptainer exec --nv image.sif python ...` (or
+  `singularity`), and call the interpreter inside the image explicitly.

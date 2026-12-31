@@ -14,6 +14,8 @@ off: no passwords, no polling `qstat`, no guessing queue limits.
   plugin keeps the connection, and agents never see credentials.
 - **Job events instead of polling.** When a job starts, nears its walltime or finishes, the
   agent that submitted it gets a message in its chat, and you get a desktop notification.
+- **Your project, sent and run.** One command sends the project (only what changed), writes the job
+  script and submits it. Each run gets its own snapshot, so later edits never reach a queued job.
 - **The cluster's rules, known up front.** Queue routing, walltime and GPU limits, per-user caps
   and node shapes come from PBS itself, so agents size jobs to fit. You are told when they change.
 - **Live logs and work folders.** Follow a job's output while it runs; jobs run only in the
@@ -72,6 +74,11 @@ opbs advise --ngpus 1 --walltime 10:00:00     # which queue that lands in, limit
 opbs advise train.pbs                         # the same, from a job script's #PBS lines
 opbs folders --refresh                        # work folders, free space and quota
 opbs submit train.pbs --in scratch/run1       # upload, qsub in that folder, watch
+opbs run --in scratch/exp --ngpus 1 --walltime 2:00:00 -- python train.py   # no job script needed
+opbs run --target sweep --commands-file sweep.txt --dry-run   # an array; show the plan only
+opbs target init sweep --profile hpc --project P123 --ngpus 1 --walltime 2:00:00
+opbs push . --in scratch/data                 # send a folder, only what changed
+opbs lint train.pbs env.def                   # secrets, Slurm syntax, container mistakes
 opbs log 1234567.pbs1 -f                      # live output
 opbs wait 1234567.pbs1                        # exit 0 ok, 1 failed, 2 timeout
 opbs job 1234567.pbs1                         # scheduler outcome, resources, next step
@@ -165,6 +172,29 @@ Each profile has named folders where jobs may run, filled in from what the clust
 first connect. Agents pick one by alias (`opbs submit job.pbs --in proj-md/run42`); by default a
 job may only run inside these folders. The default folder is where `qsub` runs when a job names
 none, and holds the toolkit's `.opbs/scripts` and `.opbs/live`.
+
+</details>
+
+<details>
+<summary><b>Sending projects, snapshots and repeated submits</b></summary>
+
+`opbs push`, `opbs run` and `opbs submit --push` send files over the profile's own connection, with
+`tar`, `perl` and `sha256sum` on the cluster (without `perl` everything is sent each time). A file is
+unchanged when its size and modification time match. Files of 32 MB or more go one by one, resume
+after an interruption and are checked by SHA-256. Nothing half-sent is ever put in place, and nothing
+on the cluster is deleted. `.opbsignore` (gitignore syntax) says what to skip.
+
+`run` and `submit --push` put the project in `<folder>/.opbs/snapshots/<time>-<id>`. Unchanged files
+are hard links to the snapshot before, so a job that edits a sent file in place changes the others
+too; `--copy` avoids that. The toolkit never deletes snapshots.
+
+Each request is recorded in `~/.openpbs-toolkit/submissions.json` before `qsub` runs. If `qsub` times
+out or the connection drops, the job is looked for in PBS by its script's path; when it cannot be
+found the outcome is reported as unknown (exit 3), never as failed, and the same request is refused
+until you pass `--force`. `opbs run` also refuses to repeat a request within ten minutes.
+
+A project's `.openpbs/targets.json` applies only to commands that name one of its targets. Its `setup`
+lines run on the cluster as you, so read them in a project you did not write.
 
 </details>
 

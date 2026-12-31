@@ -36,6 +36,16 @@ PBS reports a signal it sent as `256 + signal`. A shell reports one as `128 + si
 Nothing in the comment and the queue is long: check `opbs queues` for the backlog. A
 shorter walltime can route to a queue with more capacity.
 
+## Failed within seconds
+
+- **`permission denied` on the command**: it has no interpreter. `python train.py`, not `train.py`.
+- **`ModuleNotFoundError`, version mismatch**: the image is out of date. Rebuild (`containers.md`).
+- **`No such file`**: skipped by the ignore file (`opbs push --dry-run`), or a path from this computer.
+- **`no apptainer or singularity here`, `module: command not found`**: the setup lacks its `module load`.
+- **`not a git repository`**: `.git` is never sent (`projects.md`).
+- **Quota error naming the home directory**: a cache landed there; point it at a work folder.
+- **The same node in every failure**: probably a bad node. Tell the user, do not resubmit blindly.
+
 ## Submit refused
 
 - **"Project not specified" / charge code**: pass `--project` or set the profile's
@@ -46,6 +56,15 @@ shorter walltime can route to a queue with more capacity.
 - **"not inside a work folder"**: use `--in <alias>` (`opbs folders`).
 - **"would exceed queue's per-user limit of jobs" at submit**: the queued-jobs limit.
   Wait for some to finish, or use an array instead of many single jobs.
+
+## `opbs run` or `opbs push` did not finish
+
+- **Slow or interrupted**: run the same command again. It continues, and cannot submit twice.
+- **Exit 3**: see "Submitted twice?" in `projects.md`.
+- **"another push to ... is still running"**: wait for it, or stop the command that started it.
+- **"changed while it was being sent"**: something writes into the project (a log, a checkpoint).
+  Ignore that file, then push again.
+- **"could not write" / "No space left" / "quota"**: `opbs folders --refresh`, and tell the user.
 
 ## Logs
 

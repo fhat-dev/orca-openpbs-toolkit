@@ -1,7 +1,7 @@
 ---
 name: openpbs
-description: Use for anything on a PBS Pro / OpenPBS HPC cluster reached through the OpenPBS Toolkit in Orca (the `opbs` command) — submitting, sizing, watching, cancelling or debugging jobs, reading job logs, checking queues, limits or free GPUs, writing a PBS job script, or running a command on the cluster's login node. Use it before running qsub/qstat/qdel/ssh yourself, even for "check my jobs": the toolkit holds the login (you never need a password), knows each cluster's queue rules, and tells you when a job finishes so you do not have to poll.
-version: 0.1.0
+description: Use for anything on a PBS Pro / OpenPBS HPC cluster reached through the OpenPBS Toolkit in Orca (the `opbs` command) — submitting, sizing, watching, cancelling or debugging jobs, reading job logs, checking queues, limits or free GPUs, writing a PBS job script, sending a project or container image to the cluster and running it there, or running a command on the cluster's login node. Use it before running qsub/qstat/qdel/ssh/rsync yourself, even for "check my jobs": the toolkit holds the login (you never need a password), knows each cluster's queue rules, and tells you when a job finishes so you do not have to poll.
+version: 0.2.0
 ---
 
 # PBS clusters through the OpenPBS Toolkit
@@ -19,6 +19,8 @@ Read these when you reach that step, not up front:
 | File (next to this one) | When |
 | --- | --- |
 | `references/commands.md` | Before using a command for the first time: options, output, exit codes |
+| `references/projects.md` | Running a project's code on the cluster: `opbs run`, targets, snapshots, what is sent |
+| `references/containers.md` | The job needs a container image: whether to build, how, what to test |
 | `references/job-scripts.md` | Writing or fixing a job script: `select`, arrays, logs, modules, scratch |
 | `references/troubleshooting.md` | A job failed, is stuck in the queue, or a command errors |
 | `opbs facts` output (`FACTS.md`) | Before sizing anything on a cluster: its queues, limits and node shapes |
@@ -47,7 +49,11 @@ Read these when you reach that step, not up front:
 | The cluster's rules (routing, per-user caps, node shapes, maintenance) | `opbs facts` |
 | Which queue a request lands in, and what will slow it | `opbs advise --ngpus 1 --walltime 10:00:00` or `opbs advise job.pbs` |
 | Where jobs may run | `opbs folders` |
-| Submit | `opbs submit job.pbs --in <folder>[/subdir]` |
+| This project's workflows (cluster, charge code, size) | `opbs target list` |
+| Run a command, or several as an array | `opbs run --target <name> -- <command>` (`--dry-run` first) |
+| Submit a job script | `opbs submit job.pbs --in <folder>[/subdir]` (`--push`: with the project) |
+| Send files or a folder | `opbs push <dir> --in <folder>/<subdir>` |
+| Check a job script or container definition | `opbs lint <file>` |
 | My jobs / one job | `opbs status` / `opbs job <id>` |
 | Output | `opbs log <id>` (`-f` to follow, `--stderr` for the error stream) |
 | Wait for the end | end your turn and wait for the event, or `opbs wait <id>` (see below) |
@@ -56,7 +62,7 @@ Read these when you reach that step, not up front:
 | Put a small text file there | `opbs exec --in <folder> --stdin -- 'cat > name.txt' < name.txt` |
 
 If a command is missing for what you need, use `opbs exec` and **say so in your reply**.
-Do not open your own `ssh`: it would ask for a password or use a different account.
+Do not open your own `ssh`, `scp` or `rsync`: it would ask for a password or use a different account.
 
 ## Before submitting: size from facts, not memory
 
@@ -73,7 +79,18 @@ Do not open your own `ssh`: it would ask for a password or use a different accou
    has no default and the script names none, and the size or length of the run when it is
    a real choice. Do not invent charge codes.
 
-## Submitting
+## Running the project's code
+
+Read `references/projects.md` first. In short: use or record a **target**, check the image, show the
+user the `--dry-run` plan and get their word, run it for ten minutes at `--ngpus 1`, then submit the
+full run. `opbs run` sends the project into a snapshot of its own, so later edits cannot reach a
+queued job.
+
+**Exit 3** from `run` or `submit` means nothing new was submitted: the same request already went in,
+or `qsub` gave no answer and the job may exist. Read the message. Never add `--force` to get past it
+unless the user wants a second copy.
+
+## Submitting a script
 
 ```
 opbs submit train.pbs --in scratch/exp1            # runs in that folder, created if missing
@@ -135,6 +152,9 @@ Jobs you did not submit with `opbs submit` (the user's, or from before) can be a
 - `opbs job <id>` gives the state, requested vs used resources, nodes and the **scheduler
   outcome**. The scheduler outcome is not the program's result: exit 0 from PBS with a
   traceback in the log is still a failure. Read the log before reporting success.
+- **Report three things, not "it finished":** what the scheduler says (state, exit status), what the
+  program says (its last lines, any error), and whether the results are usable (files there and not
+  empty, loss finite, the project's own check). If you did not check the results, say so.
 - Exit codes PBS reports: `0` ok · `1`–`127` the script's own failure · `137`/`265` killed
   (often out of memory) · `143`/`271` terminated (walltime or cancelled) · `139` segfault ·
   negative = PBS could not start it. Details in `references/troubleshooting.md`.
