@@ -3,6 +3,7 @@
 // service) with a fake Orca host, and the real `opbs` CLI talking to it over the broker.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -21,8 +22,7 @@ function genKey(): { private: string; public: string } {
 const root = mkdtempSync(join(tmpdir(), 'opbs-e2e-'))
 process.env.OPENPBS_TOOLKIT_HOME = join(root, 'home')
 const scratch = join(root, 'scratch')
-const fakeBin = new URL('./fake-pbs', import.meta.url).pathname
-const cliPath = new URL('../src/cli/opbs.ts', import.meta.url).pathname
+const cliPath = fileURLToPath(new URL('../src/cli/opbs.ts', import.meta.url))
 const { Toolkit } = await import('../src/worker/service.ts')
 const { loadWatches, saveWatches } = await import('../src/core/events.ts')
 const { loadProfiles, saveProfiles } = await import('../src/core/profiles.ts')
@@ -32,7 +32,9 @@ delete process.env.SSH_AUTH_SOCK
 
 // The fake cluster's /etc/pbs.conf: PBS_EXEC/bin is the fake PBS commands, as on a real install.
 mkdirSync(join(root, 'pbs-exec'))
-symlinkSync(fakeBin, join(root, 'pbs-exec', 'bin'))
+// Through a link, since a profile's PBS folder may hold no spaces and this checkout's path may.
+const fakeBin = join(root, 'pbs-exec', 'bin')
+symlinkSync(fileURLToPath(new URL('./fake-pbs', import.meta.url)), fakeBin)
 const pbsConf = join(root, 'pbs.conf')
 writeFileSync(pbsConf, `PBS_SERVER=pbs101\nPBS_EXEC=${join(root, 'pbs-exec')}\nPBS_HOME=/var/spool/pbs\n`)
 
@@ -717,6 +719,19 @@ test('cancel: qdel reaches the job, the watch goes, PBS reports 271; exec --stdi
   assert.equal(put.stderr, '')
   const back = await cli(['exec', '--in', 'work', '--', 'cat note.txt'])
   assert.equal(back.stdout, 'lr: 0.001\nüñí\n')
+})
+
+test('exec --stdin: 12 MB of binary arrives intact; more than the limit is a clear answer, not "not running"', async () => {
+  const { createHash, randomBytes } = await import('node:crypto')
+  const { MAX_STDIN, call } = await import('../src/core/broker.ts')
+  const data = randomBytes(12 * 1024 * 1024)
+  const blob = join(root, 'blob.bin')
+  writeFileSync(blob, data)
+  const put = await promisify(execFile)('sh', ['-c', `"${process.execPath}" "${cliPath}" exec --in work --stdin -- 'cat > blob.bin' < "${blob}"`], { env: process.env })
+  assert.equal(put.stderr, '')
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+  assert.equal(sha(readFileSync(join(scratch, 'blob.bin'))), sha(data))
+  await assert.rejects(call('exec', { profile: 'fake', command: 'cat > never', stdinB64: 'A'.repeat(MAX_STDIN * 2) }), (e: Error & { code?: string }) => e.code === 'too_large' && /at most 22 MB/.test(e.message))
 })
 
 test('a snapshot of another login never lists the profile\'s jobs: not for logs, not carried into a poll', async () => {

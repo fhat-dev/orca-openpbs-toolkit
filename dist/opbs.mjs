@@ -74,6 +74,8 @@ var RpcError = class extends Error {
     this.status = status;
   }
 };
+var MAX_STDIN = 16 * 1024 * 1024;
+var MAX_BODY = Math.ceil(MAX_STDIN / 3) * 4 + 1024 * 1024;
 var BrokerUnavailable = class extends Error {
 };
 function brokerInfo() {
@@ -1219,14 +1221,13 @@ async function cmdExec(a) {
   const p = resolveProfile(a);
   const command = a.rest.length ? a.rest.join(" ") : a._.slice(1).join(" ");
   if (!command) throw new UsageError("opbs exec [--profile P] -- <remote command>");
-  let stdin;
+  let stdinB64;
   if (bool(a, "stdin")) {
     const buf = readFileSync3(0);
-    if (buf.length > 16 * 1024 * 1024) throw new UsageError("--stdin takes at most 16 MB; copy bigger files another way");
-    if (buf.includes(0)) throw new UsageError("--stdin carries text only (this input has NUL bytes)");
-    stdin = buf.toString("utf8");
+    if (buf.length > MAX_STDIN) throw new UsageError(`--stdin takes at most ${MAX_STDIN / 1048576} MB; send bigger files with opbs push`);
+    stdinB64 = buf.toString("base64");
   }
-  const r = await call("exec", { profile: p.name, uid: p.uid ?? null, command, in: str(a, "in"), stdin, timeoutMs: parseDuration(str(a, "timeout"), 12e4) });
+  const r = await call("exec", { profile: p.name, uid: p.uid ?? null, command, in: str(a, "in"), stdinB64, timeoutMs: parseDuration(str(a, "timeout"), 12e4) });
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   process.exitCode = r.code ?? 1;

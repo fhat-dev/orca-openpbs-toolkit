@@ -564,7 +564,8 @@ export function advise(facts: ClusterFacts, snap: Snapshot | null, input: Advise
     const id = `${q.name}@${q.server}`
     if (seen.has(id) || depth > 6) return null
     seen.add(id)
-    const why = refusal(q, req)
+    // PBS takes jobs for such a queue from a routing queue only, never from qsub itself.
+    const why = depth === 0 && q.fromRouteOnly ? 'takes jobs only from a routing queue, not from qsub; submit to the routing queue instead' : refusal(q, req)
     if (why) {
       rejected.push({ queue: id, reason: why })
       return null

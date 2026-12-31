@@ -3,7 +3,7 @@
 // ~/.openpbs-toolkit for the rest. Bundled to dist/opbs.mjs; shim in ~/.openpbs-toolkit/bin.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
-import { BrokerUnavailable, RpcError, call } from '../core/broker.ts'
+import { BrokerUnavailable, MAX_STDIN, RpcError, call } from '../core/broker.ts'
 import { connectionPin, getProfile, loadProfiles } from '../core/profiles.ts'
 import { describeImport, exportProfiles, parseProfileExport, takenMessage, takenNames, type ExportedProfile, type ImportResult } from '../core/profileio.ts'
 import { formatJumps, parseJumpList } from '../core/route.ts'
@@ -828,14 +828,13 @@ async function cmdExec(a: Args): Promise<void> {
   const p = resolveProfile(a)
   const command = a.rest.length ? a.rest.join(' ') : a._.slice(1).join(' ')
   if (!command) throw new UsageError('opbs exec [--profile P] -- <remote command>')
-  let stdin: string | undefined
+  let stdinB64: string | undefined
   if (bool(a, 'stdin')) {
     const buf = readFileSync(0)
-    if (buf.length > 16 * 1024 * 1024) throw new UsageError('--stdin takes at most 16 MB; copy bigger files another way')
-    if (buf.includes(0)) throw new UsageError('--stdin carries text only (this input has NUL bytes)')
-    stdin = buf.toString('utf8')
+    if (buf.length > MAX_STDIN) throw new UsageError(`--stdin takes at most ${MAX_STDIN / 1048576} MB; send bigger files with opbs push`)
+    stdinB64 = buf.toString('base64')
   }
-  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, uid: p.uid ?? null, command, in: str(a, 'in'), stdin, timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
+  const r = await call<{ code: number | null; stdout: string; stderr: string }>('exec', { profile: p.name, uid: p.uid ?? null, command, in: str(a, 'in'), stdinB64, timeoutMs: parseDuration(str(a, 'timeout'), 120_000) })
   process.stdout.write(r.stdout)
   process.stderr.write(r.stderr)
   process.exitCode = r.code ?? 1

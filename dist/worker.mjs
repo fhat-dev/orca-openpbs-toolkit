@@ -8080,11 +8080,11 @@ var require_agent = __commonJS({
       };
     })();
     var WINDOWS_PIPE_REGEX = /^[/\\][/\\]\.[/\\]pipe[/\\].+/;
-    function createAgent(path2) {
-      if (process.platform === "win32" && !WINDOWS_PIPE_REGEX.test(path2)) {
-        return path2 === "pageant" ? new PageantAgent() : new CygwinAgent(path2);
+    function createAgent(path3) {
+      if (process.platform === "win32" && !WINDOWS_PIPE_REGEX.test(path3)) {
+        return path3 === "pageant" ? new PageantAgent() : new CygwinAgent(path3);
       }
-      return new OpenSSHAgent(path2);
+      return new OpenSSHAgent(path3);
     }
     var AgentProtocol = (() => {
       const SSH_AGENTC_REQUEST_IDENTITIES = 11;
@@ -13328,17 +13328,17 @@ var require_SFTP = __commonJS({
       // ===========================================================================
       // Client-specific ===========================================================
       // ===========================================================================
-      createReadStream(path2, options) {
+      createReadStream(path3, options) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        return new ReadStream(this, path2, options);
+        return new ReadStream(this, path3, options);
       }
-      createWriteStream(path2, options) {
+      createWriteStream(path3, options) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        return new WriteStream(this, path2, options);
+        return new WriteStream(this, path3, options);
       }
-      open(path2, flags_, attrs, cb) {
+      open(path3, flags_, attrs, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         if (typeof attrs === "function") {
@@ -13357,7 +13357,7 @@ var require_SFTP = __commonJS({
           attrsFlags = attrs.flags;
           attrsLen = attrs.nb;
         }
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen + 4 + 4 + attrsLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -13365,7 +13365,7 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         writeUInt32BE(buf, flags, p += pathLen);
         writeUInt32BE(buf, attrsFlags, p += 4);
         if (attrsLen) {
@@ -13496,7 +13496,7 @@ var require_SFTP = __commonJS({
           throw new Error("Client-only method called in server mode");
         fastXfer(fs, this, localPath, remotePath, opts, cb);
       }
-      readFile(path2, options, callback_) {
+      readFile(path3, options, callback_) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         let callback;
@@ -13569,13 +13569,13 @@ var require_SFTP = __commonJS({
             return callback && callback(er, buffer);
           });
         };
-        this.open(path2, flag, 438, (er, handle_) => {
+        this.open(path3, flag, 438, (er, handle_) => {
           if (er)
             return callback && callback(er);
           handle = handle_;
           const tryStat = (er2, st) => {
             if (er2) {
-              this.stat(path2, (er_, st_) => {
+              this.stat(path3, (er_, st_) => {
                 if (er_) {
                   return this.close(handle, () => {
                     callback && callback(er2);
@@ -13596,7 +13596,7 @@ var require_SFTP = __commonJS({
           this.fstat(handle, tryStat);
         });
       }
-      writeFile(path2, data, options, callback_) {
+      writeFile(path3, data, options, callback_) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         let callback;
@@ -13615,7 +13615,7 @@ var require_SFTP = __commonJS({
         if (options.encoding && !Buffer.isEncoding(options.encoding))
           throw new Error(`Unknown encoding: ${options.encoding}`);
         const flag = options.flag || "w";
-        this.open(path2, flag, options.mode, (openErr, handle) => {
+        this.open(path3, flag, options.mode, (openErr, handle) => {
           if (openErr) {
             callback && callback(openErr);
           } else {
@@ -13624,7 +13624,7 @@ var require_SFTP = __commonJS({
             if (position === null) {
               const tryStat = (er, st) => {
                 if (er) {
-                  this.stat(path2, (er_, st_) => {
+                  this.stat(path3, (er_, st_) => {
                     if (er_) {
                       return this.close(handle, () => {
                         callback && callback(er);
@@ -13643,7 +13643,7 @@ var require_SFTP = __commonJS({
           }
         });
       }
-      appendFile(path2, data, options, callback_) {
+      appendFile(path3, data, options, callback_) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         let callback;
@@ -13661,12 +13661,12 @@ var require_SFTP = __commonJS({
           throw new TypeError("Bad arguments");
         if (!options.flag)
           options = Object.assign({ flag: "a" }, options);
-        this.writeFile(path2, data, options, callback);
+        this.writeFile(path3, data, options, callback);
       }
-      exists(path2, cb) {
+      exists(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        this.stat(path2, (err) => {
+        this.stat(path3, (err) => {
           cb && cb(err ? false : true);
         });
       }
@@ -13709,7 +13709,7 @@ var require_SFTP = __commonJS({
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} RENAME`
         );
       }
-      mkdir(path2, attrs, cb) {
+      mkdir(path3, attrs, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         let flags = 0;
@@ -13723,7 +13723,7 @@ var require_SFTP = __commonJS({
           flags = attrs.flags;
           attrsLen = attrs.nb;
         }
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen + 4 + attrsLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -13731,7 +13731,7 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         writeUInt32BE(buf, flags, p += pathLen);
         if (attrsLen) {
           p += 4;
@@ -13747,10 +13747,10 @@ var require_SFTP = __commonJS({
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} MKDIR`
         );
       }
-      rmdir(path2, cb) {
+      rmdir(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -13758,7 +13758,7 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = { cb };
         const isBuffered = sendOrBuffer(this, buf);
         this._debug && this._debug(
@@ -13848,10 +13848,10 @@ var require_SFTP = __commonJS({
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} FSTAT`
         );
       }
-      stat(path2, cb) {
+      stat(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -13859,17 +13859,17 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = { cb };
         const isBuffered = sendOrBuffer(this, buf);
         this._debug && this._debug(
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} STAT`
         );
       }
-      lstat(path2, cb) {
+      lstat(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -13877,17 +13877,17 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = { cb };
         const isBuffered = sendOrBuffer(this, buf);
         this._debug && this._debug(
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} LSTAT`
         );
       }
-      opendir(path2, cb) {
+      opendir(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -13895,14 +13895,14 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = { cb };
         const isBuffered = sendOrBuffer(this, buf);
         this._debug && this._debug(
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} OPENDIR`
         );
       }
-      setstat(path2, attrs, cb) {
+      setstat(path3, attrs, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         let flags = 0;
@@ -13914,7 +13914,7 @@ var require_SFTP = __commonJS({
         } else if (typeof attrs === "function") {
           cb = attrs;
         }
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen + 4 + attrsLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -13922,7 +13922,7 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         writeUInt32BE(buf, flags, p += pathLen);
         if (attrsLen) {
           p += 4;
@@ -13982,8 +13982,8 @@ var require_SFTP = __commonJS({
           mtime: toUnixTimestamp(mtime)
         }, cb);
       }
-      utimes(path2, atime, mtime, cb) {
-        return this.setstat(path2, {
+      utimes(path3, atime, mtime, cb) {
+        return this.setstat(path3, {
           atime: toUnixTimestamp(atime),
           mtime: toUnixTimestamp(mtime)
         }, cb);
@@ -13994,8 +13994,8 @@ var require_SFTP = __commonJS({
           gid
         }, cb);
       }
-      chown(path2, uid, gid, cb) {
-        return this.setstat(path2, {
+      chown(path3, uid, gid, cb) {
+        return this.setstat(path3, {
           uid,
           gid
         }, cb);
@@ -14005,15 +14005,15 @@ var require_SFTP = __commonJS({
           mode: mode2
         }, cb);
       }
-      chmod(path2, mode2, cb) {
-        return this.setstat(path2, {
+      chmod(path3, mode2, cb) {
+        return this.setstat(path3, {
           mode: mode2
         }, cb);
       }
-      readlink(path2, cb) {
+      readlink(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -14021,7 +14021,7 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = {
           cb: (err, names) => {
             if (typeof cb !== "function")
@@ -14066,10 +14066,10 @@ var require_SFTP = __commonJS({
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} SYMLINK`
         );
       }
-      realpath(path2, cb) {
+      realpath(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -14077,7 +14077,7 @@ var require_SFTP = __commonJS({
         const reqid = this._writeReqid = this._writeReqid + 1 & MAX_REQID;
         writeUInt32BE(buf, reqid, 5);
         writeUInt32BE(buf, pathLen, p);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = {
           cb: (err, names) => {
             if (typeof cb !== "function")
@@ -14122,13 +14122,13 @@ var require_SFTP = __commonJS({
           this._debug(`SFTP: Outbound: ${which} posix-rename@openssh.com`);
         }
       }
-      ext_openssh_statvfs(path2, cb) {
+      ext_openssh_statvfs(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         const ext = this._extensions["statvfs@openssh.com"];
         if (!ext || ext !== "2")
           throw new Error("Server does not support this extended request");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + 19 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -14138,7 +14138,7 @@ var require_SFTP = __commonJS({
         writeUInt32BE(buf, 19, p);
         buf.utf8Write("statvfs@openssh.com", p += 4, 19);
         writeUInt32BE(buf, pathLen, p += 19);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = { extended: "statvfs@openssh.com", cb };
         const isBuffered = sendOrBuffer(this, buf);
         if (this._debug) {
@@ -14224,7 +14224,7 @@ var require_SFTP = __commonJS({
           `SFTP: Outbound: ${isBuffered ? "Buffered" : "Sending"} fsync@openssh.com`
         );
       }
-      ext_openssh_lsetstat(path2, attrs, cb) {
+      ext_openssh_lsetstat(path3, attrs, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         const ext = this._extensions["lsetstat@openssh.com"];
@@ -14239,7 +14239,7 @@ var require_SFTP = __commonJS({
         } else if (typeof attrs === "function") {
           cb = attrs;
         }
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + 20 + 4 + pathLen + 4 + attrsLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -14249,7 +14249,7 @@ var require_SFTP = __commonJS({
         writeUInt32BE(buf, 20, p);
         buf.utf8Write("lsetstat@openssh.com", p += 4, 20);
         writeUInt32BE(buf, pathLen, p += 20);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         writeUInt32BE(buf, flags, p += pathLen);
         if (attrsLen) {
           p += 4;
@@ -14266,13 +14266,13 @@ var require_SFTP = __commonJS({
           this._debug(`SFTP: Outbound: ${status} lsetstat@openssh.com`);
         }
       }
-      ext_openssh_expandPath(path2, cb) {
+      ext_openssh_expandPath(path3, cb) {
         if (this.server)
           throw new Error("Client-only method called in server mode");
         const ext = this._extensions["expand-path@openssh.com"];
         if (ext !== "1")
           throw new Error("Server does not support this extended request");
-        const pathLen = Buffer.byteLength(path2);
+        const pathLen = Buffer.byteLength(path3);
         let p = 9;
         const buf = Buffer.allocUnsafe(4 + 1 + 4 + 4 + 23 + 4 + pathLen);
         writeUInt32BE(buf, buf.length - 4, 0);
@@ -14282,7 +14282,7 @@ var require_SFTP = __commonJS({
         writeUInt32BE(buf, 23, p);
         buf.utf8Write("expand-path@openssh.com", p += 4, 23);
         writeUInt32BE(buf, pathLen, p += 20);
-        buf.utf8Write(path2, p += 4, pathLen);
+        buf.utf8Write(path3, p += 4, pathLen);
         this._requests[reqid] = {
           cb: (err, names) => {
             if (typeof cb !== "function")
@@ -15560,12 +15560,12 @@ var require_SFTP = __commonJS({
       [REQUEST.LSTAT]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         bufferParser.clear();
-        if (path2 === void 0)
+        if (path3 === void 0)
           return doFatalSFTPError(sftp, "Malformed LSTAT packet");
         sftp._debug && sftp._debug(`SFTP: Inbound: Received LSTAT (id:${reqID})`);
-        if (!sftp.emit("LSTAT", reqID, path2)) {
+        if (!sftp.emit("LSTAT", reqID, path3)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
@@ -15584,13 +15584,13 @@ var require_SFTP = __commonJS({
       [REQUEST.SETSTAT]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         const attrs = readAttrs(sftp._biOpt);
         bufferParser.clear();
         if (attrs === void 0)
           return doFatalSFTPError(sftp, "Malformed SETSTAT packet");
         sftp._debug && sftp._debug(`SFTP: Inbound: Received SETSTAT (id:${reqID})`);
-        if (!sftp.emit("SETSTAT", reqID, path2, attrs)) {
+        if (!sftp.emit("SETSTAT", reqID, path3, attrs)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
@@ -15612,12 +15612,12 @@ var require_SFTP = __commonJS({
       [REQUEST.OPENDIR]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         bufferParser.clear();
-        if (path2 === void 0)
+        if (path3 === void 0)
           return doFatalSFTPError(sftp, "Malformed OPENDIR packet");
         sftp._debug && sftp._debug(`SFTP: Inbound: Received OPENDIR (id:${reqID})`);
-        if (!sftp.emit("OPENDIR", reqID, path2)) {
+        if (!sftp.emit("OPENDIR", reqID, path3)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
@@ -15636,63 +15636,63 @@ var require_SFTP = __commonJS({
       [REQUEST.REMOVE]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         bufferParser.clear();
-        if (path2 === void 0)
+        if (path3 === void 0)
           return doFatalSFTPError(sftp, "Malformed REMOVE packet");
         sftp._debug && sftp._debug(`SFTP: Inbound: Received REMOVE (id:${reqID})`);
-        if (!sftp.emit("REMOVE", reqID, path2)) {
+        if (!sftp.emit("REMOVE", reqID, path3)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
       [REQUEST.MKDIR]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         const attrs = readAttrs(sftp._biOpt);
         bufferParser.clear();
         if (attrs === void 0)
           return doFatalSFTPError(sftp, "Malformed MKDIR packet");
         sftp._debug && sftp._debug(`SFTP: Inbound: Received MKDIR (id:${reqID})`);
-        if (!sftp.emit("MKDIR", reqID, path2, attrs)) {
+        if (!sftp.emit("MKDIR", reqID, path3, attrs)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
       [REQUEST.RMDIR]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         bufferParser.clear();
-        if (path2 === void 0)
+        if (path3 === void 0)
           return doFatalSFTPError(sftp, "Malformed RMDIR packet");
         sftp._debug && sftp._debug(`SFTP: Inbound: Received RMDIR (id:${reqID})`);
-        if (!sftp.emit("RMDIR", reqID, path2)) {
+        if (!sftp.emit("RMDIR", reqID, path3)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
       [REQUEST.REALPATH]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         bufferParser.clear();
-        if (path2 === void 0)
+        if (path3 === void 0)
           return doFatalSFTPError(sftp, "Malformed REALPATH packet");
         sftp._debug && sftp._debug(
           `SFTP: Inbound: Received REALPATH (id:${reqID})`
         );
-        if (!sftp.emit("REALPATH", reqID, path2)) {
+        if (!sftp.emit("REALPATH", reqID, path3)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
       [REQUEST.STAT]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         bufferParser.clear();
-        if (path2 === void 0)
+        if (path3 === void 0)
           return doFatalSFTPError(sftp, "Malformed STAT packet");
         sftp._debug && sftp._debug(`SFTP: Inbound: Received STAT (id:${reqID})`);
-        if (!sftp.emit("STAT", reqID, path2)) {
+        if (!sftp.emit("STAT", reqID, path3)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
@@ -15712,14 +15712,14 @@ var require_SFTP = __commonJS({
       [REQUEST.READLINK]: (sftp, payload) => {
         bufferParser.init(payload, 1);
         const reqID = bufferParser.readUInt32BE();
-        const path2 = bufferParser.readString(true);
+        const path3 = bufferParser.readString(true);
         bufferParser.clear();
-        if (path2 === void 0)
+        if (path3 === void 0)
           return doFatalSFTPError(sftp, "Malformed READLINK packet");
         sftp._debug && sftp._debug(
           `SFTP: Inbound: Received READLINK (id:${reqID})`
         );
-        if (!sftp.emit("READLINK", reqID, path2)) {
+        if (!sftp.emit("READLINK", reqID, path3)) {
           sftp.status(reqID, STATUS_CODE.OP_UNSUPPORTED);
         }
       },
@@ -15790,7 +15790,7 @@ var require_SFTP = __commonJS({
     function roundUpToMultipleOf8(n) {
       return n + 7 & ~7;
     }
-    function ReadStream(sftp, path2, options) {
+    function ReadStream(sftp, path3, options) {
       if (options === void 0)
         options = {};
       else if (typeof options === "string")
@@ -15804,7 +15804,7 @@ var require_SFTP = __commonJS({
       options.emitClose = false;
       options.autoDestroy = false;
       ReadableStream.call(this, options);
-      this.path = path2;
+      this.path = path3;
       this.flags = options.flags === void 0 ? "r" : options.flags;
       this.mode = options.mode === void 0 ? 438 : options.mode;
       this.start = options.start;
@@ -15935,7 +15935,7 @@ var require_SFTP = __commonJS({
       },
       configurable: true
     });
-    function WriteStream(sftp, path2, options) {
+    function WriteStream(sftp, path3, options) {
       if (options === void 0)
         options = {};
       else if (typeof options === "string")
@@ -15947,7 +15947,7 @@ var require_SFTP = __commonJS({
       options.emitClose = false;
       options.autoDestroy = false;
       WritableStream.call(this, options);
-      this.path = path2;
+      this.path = path3;
       this.flags = options.flags === void 0 ? "w" : options.flags;
       this.mode = options.mode === void 0 ? 438 : options.mode;
       this.start = options.start;
@@ -21032,13 +21032,13 @@ function parseQuota(raw) {
   }
   return out;
 }
-function parseFolderUsage(alias, path2, raw, quotas = []) {
-  if (/^MISSING\s*$/m.test(raw)) return { alias, path: path2, exists: false };
+function parseFolderUsage(alias, path3, raw, quotas = []) {
+  if (/^MISSING\s*$/m.test(raw)) return { alias, path: path3, exists: false };
   const df = /@@DF\n([^\n]*)/.exec(raw)?.[1]?.trim().split(/\s+/) ?? [];
   const [fs, size, , avail, , ...mountParts] = df;
   const mount = mountParts.join(" ") || null;
   const kb = (v) => v && /^\d+$/.test(v) ? Number(v) * 1024 : null;
-  const out = { alias, path: path2, exists: true, mount, fsSizeBytes: kb(size), fsFreeBytes: kb(avail) };
+  const out = { alias, path: path3, exists: true, mount, fsSizeBytes: kb(size), fsFreeBytes: kb(avail) };
   const lfs = raw.includes("@@LFS") ? parseQuota(raw.slice(raw.indexOf("@@LFS") + 5)) : [];
   const q = lfs[0] ?? quotas.find((x) => fs && x.path === fs || mount && (x.path === mount || x.path.endsWith(`:${mount}`)));
   if (q) Object.assign(out, { usedBytes: q.usedBytes, quotaBytes: q.quotaBytes, limitBytes: q.limitBytes, filesUsed: q.filesUsed, filesQuota: q.filesQuota });
@@ -21382,9 +21382,9 @@ function workspaceById(id, rows, isLocal = () => true) {
   const cut = id.indexOf("::");
   if (cut < 0) return void 0;
   const repo = id.slice(0, cut);
-  const path2 = id.slice(cut + 2);
-  const local = canonicalPath(path2);
-  const written = pathAsWritten(path2);
+  const path3 = id.slice(cut + 2);
+  const local = canonicalPath(path3);
+  const written = pathAsWritten(path3);
   const byPath = rows.filter((r) => isLocal(r) ? canonicalPath(r.path) === local : pathAsWritten(r.path) === written);
   if (byPath.length === 1) return byPath[0];
   const ofRepo = byPath.filter((r) => r.projectId === repo);
@@ -21685,10 +21685,10 @@ function classify(err) {
   if (/ECONNRESET|closed|EPIPE/i.test(msg)) return new SshError("closed", msg);
   return new SshError("other", msg);
 }
-function probeAgent(path2) {
+function probeAgent(path3) {
   return new Promise((resolve) => {
-    if (process.platform !== "win32" && !existsSync4(path2)) return resolve(false);
-    const sock = netConnect(path2);
+    if (process.platform !== "win32" && !existsSync4(path3)) return resolve(false);
+    const sock = netConnect(path3);
     const done = (ok) => {
       sock.destroy();
       resolve(ok);
@@ -22387,9 +22387,9 @@ var SAFE_HOST = /^[A-Za-z0-9._:-]+$/;
 var SAFE_ZONE = /^[A-Za-z0-9_+\/-]+$/;
 var FOLDER_ALIAS_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 var SAFE_FOLDER = /^(\/|\$HOME(\/|$))[A-Za-z0-9._\/{}+-]*$/;
-function checkFolderPath(path2, what = "folder") {
-  if (!SAFE_FOLDER.test(path2)) throw new Error(`${what} "${path2}" must be an absolute path (or $HOME/...) of letters, digits and ._/{}+-`);
-  if (path2.split("/").some((seg) => seg === "..")) throw new Error(`${what} "${path2}" must not contain ".."`);
+function checkFolderPath(path3, what = "folder") {
+  if (!SAFE_FOLDER.test(path3)) throw new Error(`${what} "${path3}" must be an absolute path (or $HOME/...) of letters, digits and ._/{}+-`);
+  if (path3.split("/").some((seg) => seg === "..")) throw new Error(`${what} "${path3}" must not contain ".."`);
 }
 function buildProfile(input, existing) {
   if (!PROFILE_NAME_RE.test(input.name)) throw new Error("profile name: lowercase letters, digits and dashes, e.g. hpc-main");
@@ -22493,16 +22493,16 @@ function removeProfile(name) {
   saveProfiles(f);
   return f;
 }
-function expandFolder(p, path2) {
-  return path2.replace(/\{user\}/g, p.user);
+function expandFolder(p, path3) {
+  return path3.replace(/\{user\}/g, p.user);
 }
 function defaultFolder(p) {
   return p.folders?.find((f) => f.alias === p.defaultFolder) ?? p.folders?.[0] ?? null;
 }
 function scratchFor(p) {
   const f = defaultFolder(p);
-  const path2 = f?.path ?? p.scratch;
-  return path2 ? expandFolder(p, path2) : null;
+  const path3 = f?.path ?? p.scratch;
+  return path3 ? expandFolder(p, path3) : null;
 }
 function resolveIn(p, spec) {
   const s = spec.trim();
@@ -22521,8 +22521,8 @@ function resolveIn(p, spec) {
   checkFolderPath(out, "directory");
   return out;
 }
-function canonical(path2, home) {
-  const p = home ? path2.replace(/^\$HOME(?=\/|$)/, home) : path2;
+function canonical(path3, home) {
+  const p = home ? path3.replace(/^\$HOME(?=\/|$)/, home) : path3;
   return p.replace(/\/+/g, "/").replace(/(.)\/$/, "$1");
 }
 function folderFor(p, dir) {
@@ -22982,8 +22982,8 @@ function injectTee(script, dir, opts = {}) {
 var LOG_CHUNK = 1024 * 1024;
 function pbsOutputFile(outputPath, jobId, ext) {
   if (!outputPath) return null;
-  const path2 = outputPath.includes(":") ? outputPath.slice(outputPath.indexOf(":") + 1) : outputPath;
-  return path2.endsWith("/") ? `${path2}${jobId}.${ext}` : path2;
+  const path3 = outputPath.includes(":") ? outputPath.slice(outputPath.indexOf(":") + 1) : outputPath;
+  return path3.endsWith("/") ? `${path3}${jobId}.${ext}` : path3;
 }
 function logReadScript(p, jobId, opts) {
   const live = liveLogPath(p, jobId);
@@ -23340,16 +23340,17 @@ var RpcError = class extends Error {
     this.status = status;
   }
 };
-function readBody(req, limit = 8 * 1024 * 1024) {
+var MAX_STDIN = 16 * 1024 * 1024;
+var MAX_BODY = Math.ceil(MAX_STDIN / 3) * 4 + 1024 * 1024;
+function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (c) => {
       size += c.length;
-      if (size > limit) {
-        reject(new RpcError("too_large", "request too large", 413));
-        req.destroy();
-      } else chunks.push(c);
+      if (size <= limit) return void chunks.push(c);
+      chunks.length = 0;
+      reject(new RpcError("too_large", `request too large (at most ${Math.floor(limit / 1048576)} MB)`, 413));
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
@@ -23862,7 +23863,7 @@ function advise(facts, snap, input, o = {}) {
   const walltimeS = fill("walltime", input.walltime ? parseWalltime(input.walltime) : null);
   const array = input.array ?? null;
   const req = { walltime: walltimeS, ncpus, ngpus, mem: memKb };
-  const path2 = [];
+  const path3 = [];
   const rejected = [];
   const seen = /* @__PURE__ */ new Set();
   const route = (q, label2, depth) => {
@@ -23873,19 +23874,19 @@ function advise(facts, snap, input, o = {}) {
     const id = `${q.name}@${q.server}`;
     if (seen.has(id) || depth > 6) return null;
     seen.add(id);
-    const why = refusal(q, req);
+    const why = depth === 0 && q.fromRouteOnly ? "takes jobs only from a routing queue, not from qsub; submit to the routing queue instead" : refusal(q, req);
     if (why) {
       rejected.push({ queue: id, reason: why });
       return null;
     }
-    path2.push(id);
+    path3.push(id);
     if (q.type !== "route") return q;
     for (const d of q.routeTo) {
       const [n, s] = d.split("@");
       const hit = route(findQ(n, s ?? q.server), s ? d : `${d}@${q.server}`, depth + 1);
       if (hit) return hit;
     }
-    path2.pop();
+    path3.pop();
     return null;
   };
   const queue = start ? route(start, start ? `${start.name}@${start.server}` : "?", 0) : null;
@@ -23929,7 +23930,7 @@ function advise(facts, snap, input, o = {}) {
     request: { ncpus, ngpus, memKb, walltimeS, chunks, array, assumed },
     start: start ? `${start.name}@${start.server}` : null,
     queue,
-    path: path2,
+    path: path3,
     rejected,
     limits: { runningPerUser, queuedPerUser, other },
     mine,
@@ -24077,8 +24078,8 @@ function chooseTargets(agent, targets = skillTargets()) {
 }
 
 // src/worker/service.ts
-function remoteQ(path2) {
-  return path2.startsWith("$HOME/") || path2 === "$HOME" ? `"$HOME"${path2.length > 5 ? shq(path2.slice(5)) : ""}` : shq(path2);
+function remoteQ(path3) {
+  return path3.startsWith("$HOME/") || path3 === "$HOME" ? `"$HOME"${path3.length > 5 ? shq(path3.slice(5)) : ""}` : shq(path3);
 }
 var DEFAULT_SETTINGS = {
   pollMinutes: 3,
@@ -25514,8 +25515,9 @@ var Toolkit = class {
           }
           command = `cd -- ${remoteQ(dir)} && ${command}`;
         }
-        if (b.stdin !== void 0 && typeof b.stdin !== "string") throw new RpcError("invalid", "stdin must be text");
-        return this.pool.get(p).exec(command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 12e4, 36e5), maxBytes: 32 * 1024 * 1024 });
+        if (b.stdinB64 !== void 0 && typeof b.stdinB64 !== "string") throw new RpcError("invalid", "stdinB64 must be base64 text");
+        const stdin = b.stdinB64 === void 0 ? void 0 : Buffer.from(b.stdinB64, "base64");
+        return this.pool.get(p).exec(command, { stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 12e4, 36e5), maxBytes: 32 * 1024 * 1024 });
       },
       refresh: async (b) => {
         const snap = await this.refresh(this.profile(b.profile).name, { cluster: !!b.cluster || void 0, account: !!b.account || void 0 });
@@ -25786,7 +25788,7 @@ var WEB_METHODS = /* @__PURE__ */ new Set(["state.get", "snapshot.get", "refresh
 function webStorageKey(key) {
   return typeof key === "string" && key.length <= 600 && (key === "dashboard.profile" || key === "dashboard.orcaProject" || key.startsWith("dashboard.orcaProject:"));
 }
-var MAX_BODY = 64 * 1024;
+var MAX_BODY2 = 64 * 1024;
 var MAX_PAGES = 32;
 var HEARTBEAT_MS = 25e3;
 var LANES = { rpc: 16, storage: 8 };
@@ -25836,7 +25838,7 @@ function readBody2(req) {
     const chunks = [];
     req.on("data", (c) => {
       size += c.length;
-      if (size > MAX_BODY) {
+      if (size > MAX_BODY2) {
         reject(new Error("request too large"));
         req.destroy();
         return;
@@ -26051,6 +26053,41 @@ function launchEnv(event, rows, o) {
   return env;
 }
 
+// src/worker/shim.ts
+import path2 from "node:path";
+function scriptRuntimes(i) {
+  if (!i.bun) return [i.execPath];
+  const win = i.platform === "win32";
+  const mac = i.platform === "darwin";
+  const p = win ? path2.win32 : path2.posix;
+  const names = win ? ["Orca.exe"] : mac ? ["MacOS/Orca"] : ["orca-ide", "orca"];
+  const resources = [];
+  const m = /^(.*[\\/]resources)[\\/]runtime[\\/]/i.exec(i.execPath);
+  if (m) resources.push(m[1]);
+  if (i.env.ORCA_CLI_BIN_DIR) resources.push(p.dirname(i.env.ORCA_CLI_BIN_DIR));
+  if (mac) resources.push("/Applications/Orca.app/Contents/Resources");
+  return [...new Set(resources.flatMap((r) => names.map((n) => p.join(p.dirname(r), n))))];
+}
+var shq2 = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+function shLauncher(cli, runtimes) {
+  return [
+    "#!/bin/sh",
+    "# Written by the OpenPBS Toolkit Orca plugin; rewritten each time it starts.",
+    `CLI=${shq2(cli)}`,
+    ...runtimes.map((r) => `[ -x ${shq2(r)} ] && ELECTRON_RUN_AS_NODE=1 exec ${shq2(r)} "$CLI" "$@"`),
+    'command -v node >/dev/null 2>&1 && exec node "$CLI" "$@"',
+    `echo "opbs: found neither Orca's app nor node to run it; install Node 22 or newer" >&2`,
+    "exit 5",
+    ""
+  ].join("\n");
+}
+function cmdLauncher(cli, runtimes) {
+  const out = ["@echo off", "rem Written by the OpenPBS Toolkit Orca plugin.", "setlocal", "set ELECTRON_RUN_AS_NODE=1"];
+  runtimes.forEach((r, i) => out.push(`if not exist "${r}" goto next${i}`, `"${r}" "${cli}" %*`, "exit /b %errorlevel%", `:next${i}`));
+  out.push(`node "${cli}" %*`, "exit /b %errorlevel%", "");
+  return out.join("\r\n");
+}
+
 // src/worker/main.ts
 var LOCKS_KEY = "lockedProfiles";
 var FRAME_BYTES = 512 * 1024;
@@ -26067,19 +26104,9 @@ function installShims(log) {
     if (!existsSync11(cli)) return null;
     const bin2 = join6(toolkitHome(), "bin");
     ensureDir(bin2);
-    const runtime2 = process.execPath;
-    const sh = `#!/bin/sh
-# Written by the OpenPBS Toolkit Orca plugin; rewritten each time it starts.
-CLI=${JSON.stringify(cli)}
-RUNTIME=${JSON.stringify(runtime2)}
-if [ -x "$RUNTIME" ]; then ELECTRON_RUN_AS_NODE=1 exec "$RUNTIME" "$CLI" "$@"; fi
-exec node "$CLI" "$@"
-`;
-    const cmd = `@echo off\r
-rem Written by the OpenPBS Toolkit Orca plugin.\r
-set ELECTRON_RUN_AS_NODE=1\r
-if exist "${runtime2}" ( "${runtime2}" "${cli}" %* ) else ( node "${cli}" %* )\r
-`;
+    const runtimes = scriptRuntimes({ execPath: process.execPath, platform: process.platform, env: process.env, bun: process.versions.bun });
+    const sh = shLauncher(cli, runtimes);
+    const cmd = cmdLauncher(cli, runtimes);
     const write = (file, text2, mode2) => {
       if (existsSync11(file) && readFileSync8(file, "utf8") === text2) return;
       writeFileSync4(file, text2);

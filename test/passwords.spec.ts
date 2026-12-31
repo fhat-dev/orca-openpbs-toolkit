@@ -2,6 +2,7 @@
 // warning wherever such a password is saved or listed.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { mkdtempSync, rmSync, statSync, writeFileSync, readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -122,7 +123,7 @@ test('a: a newer password in the file wins over an older key-store copy, which i
 test('b: set-password against a worker that returns nothing (older plugin) does not crash', async () => {
   const b = await startBroker({ 'profile.password': async () => undefined, 'profile.test': async () => ({ ok: true, message: 'ok' }) })
   try {
-    const cli = new URL('../src/cli/opbs.ts', import.meta.url).pathname
+    const cli = fileURLToPath(new URL('../src/cli/opbs.ts', import.meta.url))
     const child = spawn(process.execPath, [cli, 'profile', 'set-password', 'srv', '--password-stdin'], { env: { ...process.env } })
     let out = ''
     let err = ''

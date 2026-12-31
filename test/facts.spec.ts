@@ -174,6 +174,12 @@ test('advise: routing through the default route queue, across servers, with limi
   const nothing = go({ queue: 'ai', ncpus: 4, ngpus: 0, walltime: '01:00:00' })
   assert.equal(nothing.queue, null)
   assert.match(facts.renderAdvice(nothing), /Lands in: nothing/)
+
+  // qsub straight to a queue that only a routing queue may feed is refused by PBS.
+  assert.ok(f.queues.find((q) => q.name === 'gdev' && q.server === 'pbs101')!.fromRouteOnly)
+  const direct = go({ queue: 'gdev', ngpus: 1, walltime: '01:00:00' })
+  assert.equal(direct.queue, null)
+  assert.ok(direct.rejected.some((x) => /only from a routing queue/.test(x.reason)))
   assert.match(facts.renderAdvice(gpuShort), /Lands in: gdev@pbs101 {2}\(via normal@pbs101\)/)
 })
 

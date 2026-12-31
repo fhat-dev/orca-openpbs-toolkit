@@ -195,7 +195,7 @@ export class TransportLost extends SshError {
 
 /** Ties commands to one SSH transport: the first command records it, later ones refuse any other. */
 export interface TransportPin { client?: object }
-export interface ExecOpts { stdin?: string; timeoutMs?: number; maxBytes?: number; transport?: TransportPin }
+export interface ExecOpts { stdin?: string | Buffer; timeoutMs?: number; maxBytes?: number; transport?: TransportPin }
 
 /** One profile's connection: connects lazily, reconnects on demand, bounded channels. */
 export class Connection {

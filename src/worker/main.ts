@@ -21,6 +21,7 @@ import { openDashboardTab, parseCliJson, TabUncertain } from './webtab.ts'
 import { passwordFileWarning, passwordStore } from './passwords.ts'
 import { resolveOrigin, workspaceById, type WorkspaceRow } from '../core/origins.ts'
 import { launchEnv } from './launch.ts'
+import { cmdLauncher, scriptRuntimes, shLauncher } from './shim.ts'
 
 const LOCKS_KEY = 'lockedProfiles'
 /** Orca refuses a frame request's reply above 1 MiB; base64 adds a third, so 512 KiB of log is safe. */
@@ -43,16 +44,9 @@ function installShims(log: (m: string) => void): string | null {
     if (!existsSync(cli)) return null
     const bin = join(toolkitHome(), 'bin')
     ensureDir(bin)
-    // The worker's own runtime is a guaranteed Node; fall back to `node` on PATH if it moves.
-    const runtime = process.execPath
-    const sh = `#!/bin/sh
-# Written by the OpenPBS Toolkit Orca plugin; rewritten each time it starts.
-CLI=${JSON.stringify(cli)}
-RUNTIME=${JSON.stringify(runtime)}
-if [ -x "$RUNTIME" ]; then ELECTRON_RUN_AS_NODE=1 exec "$RUNTIME" "$CLI" "$@"; fi
-exec node "$CLI" "$@"
-`
-    const cmd = `@echo off\r\nrem Written by the OpenPBS Toolkit Orca plugin.\r\nset ELECTRON_RUN_AS_NODE=1\r\nif exist "${runtime}" ( "${runtime}" "${cli}" %* ) else ( node "${cli}" %* )\r\n`
+    const runtimes = scriptRuntimes({ execPath: process.execPath, platform: process.platform, env: process.env, bun: process.versions.bun })
+    const sh = shLauncher(cli, runtimes)
+    const cmd = cmdLauncher(cli, runtimes)
     const write = (file: string, text: string, mode: number) => {
       if (existsSync(file) && readFileSync(file, 'utf8') === text) return
       writeFileSync(file, text)

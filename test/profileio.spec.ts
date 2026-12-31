@@ -1,6 +1,7 @@
 // Profile export and import: the file, the clash choices, and what never leaves the machine.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -136,7 +137,7 @@ test('import: a name already used here, or one invalid profile, imports nothing'
 })
 
 function runCli(args: string[], stdin?: string): Promise<{ code: number | null; out: string; err: string }> {
-  const cli = new URL('../src/cli/opbs.ts', import.meta.url).pathname
+  const cli = fileURLToPath(new URL('../src/cli/opbs.ts', import.meta.url))
   const child = spawn(process.execPath, [cli, ...args], { env: { ...process.env } })
   let out = ''
   let err = ''

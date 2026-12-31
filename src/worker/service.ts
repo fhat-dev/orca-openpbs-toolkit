@@ -1809,8 +1809,9 @@ export class Toolkit {
           }
           command = `cd -- ${remoteQ(dir)} && ${command}`
         }
-        if (b.stdin !== undefined && typeof b.stdin !== 'string') throw new RpcError('invalid', 'stdin must be text')
-        return this.pool.get(p).exec(command, { stdin: b.stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 120_000, 3_600_000), maxBytes: 32 * 1024 * 1024 })
+        if (b.stdinB64 !== undefined && typeof b.stdinB64 !== 'string') throw new RpcError('invalid', 'stdinB64 must be base64 text')
+        const stdin = b.stdinB64 === undefined ? undefined : Buffer.from(b.stdinB64, 'base64')
+        return this.pool.get(p).exec(command, { stdin, timeoutMs: Math.min(Number(b.timeoutMs) || 120_000, 3_600_000), maxBytes: 32 * 1024 * 1024 })
       },
       refresh: async (b) => {
         const snap = await this.refresh(this.profile(b.profile).name, { cluster: !!b.cluster || undefined, account: !!b.account || undefined })

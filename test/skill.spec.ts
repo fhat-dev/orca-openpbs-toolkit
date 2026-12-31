@@ -2,6 +2,7 @@
 // without ever overwriting what someone else wrote or edited.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { SkillError, bundledSkillDir, chooseTargets, findPluginRoot, installSkill, skillStatus, skillTargets, uninstallSkill, updateInstalledSkills } from '../src/core/skill.ts'
 
-const ROOT = new URL('..', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const BUNDLED = bundledSkillDir(ROOT)
 
 test('the shipped skill: frontmatter agents accept, and every file it points to exists', () => {

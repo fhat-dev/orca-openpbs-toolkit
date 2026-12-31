@@ -31,16 +31,21 @@ export class RpcError extends Error {
   }
 }
 
-function readBody(req: IncomingMessage, limit = 8 * 1024 * 1024): Promise<string> {
+/** Input `opbs exec --stdin` takes. It travels as base64 (a third larger) inside a JSON body. */
+export const MAX_STDIN = 16 * 1024 * 1024
+const MAX_BODY = Math.ceil(MAX_STDIN / 3) * 4 + 1024 * 1024
+
+function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<string> {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks: Buffer[] = []
     req.on('data', (c: Buffer) => {
       size += c.length
-      if (size > limit) {
-        reject(new RpcError('too_large', 'request too large', 413))
-        req.destroy()
-      } else chunks.push(c)
+      if (size <= limit) return void chunks.push(c)
+      // Read the rest and drop it: closing the socket here would lose the answer, and the CLI
+      // would take the reset connection for a plugin that is not running.
+      chunks.length = 0
+      reject(new RpcError('too_large', `request too large (at most ${Math.floor(limit / 1048576)} MB)`, 413))
     })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
     req.on('error', reject)
