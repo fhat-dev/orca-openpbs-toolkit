@@ -607,6 +607,94 @@ export class Connection {
     }
   }
 
+  /** A login is open now, so a command would not start one. */
+  get connected(): boolean {
+    return this.client !== null && !this.disposed
+  }
+
+  /**
+   * Run `command` and feed it `source` as fast as the cluster takes it, for transfers of any
+   * length: no overall limit, but it fails after `idleMs` in which nothing moved. A command that
+   * ends early (a full disk) stops the reading, and its exit status and stderr say why.
+   */
+  async execStream(command: string, source: AsyncIterable<Buffer>, opts: { signal?: AbortSignal; idleMs?: number; onBytes?: (n: number) => void } = {}): Promise<ExecResult> {
+    const client = await this.ensure()
+    await this.acquire()
+    try {
+      opts.signal?.throwIfAborted()
+      const ch = await new Promise<ClientChannel>((resolve, reject) => client.exec(command, (err, c) => (err ? reject(classify(err)) : resolve(c))))
+      let failure: Error | null = null
+      let closed = false
+      let exitCode: number | null = null
+      const out: Buffer[] = []
+      const errb: Buffer[] = []
+      let wake = () => {}
+      const idleMs = opts.idleMs ?? 5 * 60_000
+      let idle: ReturnType<typeof setTimeout> | undefined
+      let giveUp = () => {}
+      const failed = new Promise<void>((resolve) => (giveUp = resolve))
+      const fail = (e: Error) => {
+        failure ??= e
+        ch.close()
+        wake()
+        // A dead connection may never confirm the close: do not wait for it.
+        setTimeout(giveUp, 5_000)
+      }
+      const alive = () => {
+        clearTimeout(idle)
+        idle = setTimeout(() => fail(new SshError('timeout', `the transfer stalled: nothing moved for ${Math.round(idleMs / 1000)} s`)), idleMs)
+      }
+      const onAbort = () => fail(new SshError('closed', 'cancelled'))
+      const ended = new Promise<void>((resolve) =>
+        ch.on('close', () => {
+          closed = true
+          wake()
+          resolve()
+        })
+      )
+      ch.on('data', (d: Buffer) => out.push(d))
+      ch.stderr.on('data', (d: Buffer) => errb.push(d))
+      ch.on('exit', (code: number | null) => {
+        if (typeof code === 'number') exitCode = code
+        // Nothing reads any more: stop waiting for room.
+        closed = true
+        wake()
+      })
+      ch.on('error', (e: Error) => fail(classify(e)))
+      ch.on('drain', () => wake())
+      opts.signal?.addEventListener('abort', onAbort, { once: true })
+      alive()
+      try {
+        try {
+          for await (const chunk of source) {
+            if (closed || failure) break
+            // A chunk at a time of what the window takes, so progress and the idle timer are honest.
+            for (let at = 0; at < chunk.length && !closed && !failure; at += 1 << 18) {
+              const part = chunk.subarray(at, at + (1 << 18))
+              const room = new Promise<void>((resolve) => (wake = resolve))
+              if (!ch.write(part) && !closed && !failure) await room
+              opts.onBytes?.(part.length)
+              alive()
+            }
+          }
+        } catch (err) {
+          // The source failed (a file changed): never let the cluster see a clean end of input.
+          fail(err as Error)
+        }
+        if (!failure) ch.end()
+        await Promise.race([ended, failed])
+      } finally {
+        clearTimeout(idle)
+        opts.signal?.removeEventListener('abort', onAbort)
+      }
+      if (failure) throw failure
+      if (exitCode === null) throw new SshError('closed', 'the connection dropped during the transfer; run the same command again to continue')
+      return { code: exitCode, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(errb).toString('utf8') }
+    } finally {
+      this.release()
+    }
+  }
+
   /** Run a shell script with `bash -s` (no quoting layer). */
   runScript(script: string, opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
     return this.exec('bash -s', { stdin: script, timeoutMs: opts.timeoutMs })

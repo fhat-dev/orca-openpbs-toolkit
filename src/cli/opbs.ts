@@ -2,7 +2,7 @@
 // broker for anything that touches the cluster; reads snapshots and events straight from
 // ~/.openpbs-toolkit for the rest. Bundled to dist/opbs.mjs; shim in ~/.openpbs-toolkit/bin.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { BrokerUnavailable, MAX_STDIN, RpcError, call } from '../core/broker.ts'
 import { connectionPin, getProfile, loadProfiles } from '../core/profiles.ts'
 import { describeImport, exportProfiles, parseProfileExport, takenMessage, takenNames, type ExportedProfile, type ImportResult } from '../core/profileio.ts'
@@ -13,6 +13,8 @@ import { isFinished } from '../core/pbs/parse.ts'
 import { describeExit, formatWalltime } from '../core/pbs/units.ts'
 import type { Job, JobEvent, Profile, Snapshot, Watch } from '../core/types.ts'
 import type { SubmitResult } from '../worker/service.ts'
+import type { PushResult, PushStatus } from '../worker/push.ts'
+import { scanProject } from '../core/transfer.ts'
 import { LOG_CHUNK, type LogRead } from '../core/livelog.ts'
 import { StringDecoder } from 'node:string_decoder'
 import { arraySize, factsFiles, loadFacts, readChanges, type AdviseRequest } from '../core/facts.ts'
@@ -31,7 +33,7 @@ interface Args {
   rest: string[]
 }
 
-const BOOL_FLAGS = new Set(['force', 'stdin', 'ack', 'changes', 'path', 'stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict'])
+const BOOL_FLAGS = new Set(['force', 'stdin', 'ack', 'changes', 'path', 'stderr', 'enabled', 'no-ssh-config', 'json', 'help', 'h', 'f', 'follow', 'refresh', 'cluster', 'account', 'no-tee', 'no-watch', 'no-push', 'push', 'remote', 'password', 'password-stdin', 'all', 'disabled', 'restrict', 'no-restrict', 'dry-run', 'copy'])
 /** Flags whose value is optional: `--key` alone, or `--key ~/.ssh/id_hpc`. */
 const OPTIONAL_VALUE = new Set(['key'])
 
@@ -458,6 +460,57 @@ async function cmdSubmit(a: Args): Promise<void> {
     ].join('\n')
   })
   if (!r.ok) process.exitCode = 1
+}
+
+const fmtBytes = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`)
+
+/** Send a project and wait for it, with progress on stderr. Ctrl-C stops the transfer too. */
+async function pushProject(p: Profile, o: { dir: string; in?: string; snapshot?: boolean; copy?: boolean }): Promise<PushResult> {
+  const who = { profile: p.name, uid: p.uid ?? null }
+  let s = await call<PushStatus>('push.start', { ...who, dir: o.dir, in: o.in, snapshot: !!o.snapshot, copy: !!o.copy })
+  const stop = () => void call('push.cancel', { id: s.id }, 5000).catch(() => {}).finally(() => process.exit(130))
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+  const tty = process.stderr.isTTY
+  const t0 = Date.now()
+  let said = 0
+  try {
+    for (let i = 0; s.phase !== 'done'; i++) {
+      if (s.phase === 'failed' || s.phase === 'cancelled') throw new RpcError('push_failed', s.error ?? 'the transfer failed')
+      await new Promise((r) => setTimeout(r, i < 10 ? 100 : 1000))
+      s = await call<PushStatus>('push.status', { id: s.id })
+      const every = tty ? 1000 : 15_000
+      if (s.phase === 'sending' && s.total && Date.now() - Math.max(said, t0) >= every) {
+        said = Date.now()
+        const line = `sending ${fmtBytes(s.sent)} of ${fmtBytes(s.total)} (${Math.floor((100 * s.sent) / s.total)}%)${s.current ? `  ${s.current}` : ''}`
+        process.stderr.write(tty ? `\r\x1b[K${line.slice(0, 110)}` : `${line}\n`)
+      }
+    }
+  } finally {
+    if (tty && said) process.stderr.write('\r\x1b[K')
+    process.off('SIGINT', stop)
+    process.off('SIGTERM', stop)
+  }
+  for (const w of s.result!.warnings) process.stderr.write(`warning: ${w}\n`)
+  return s.result!
+}
+
+const pushLine = (r: PushResult) => `${r.dir}   ${r.files} files, ${fmtBytes(r.bytes)}: sent ${r.sentFiles} (${fmtBytes(r.sentBytes)}), ${r.reused} already there   (skipping by ${r.ignoreFrom})`
+
+async function cmdPush(a: Args): Promise<void> {
+  const dir = resolve(a._[1] ?? '.')
+  if (bool(a, 'dry-run')) {
+    const s = await scanProject(dir)
+    const list = s.entries.filter((e) => e.type !== 'dir')
+    return print({ dir, files: s.files, bytes: s.bytes, ignoreFrom: s.ignoreFrom, warnings: s.warnings, entries: list.map((e) => ({ path: e.path, size: e.size, type: e.type })) }, bool(a, 'json'), () =>
+      [...list.map((e) => `${fmtBytes(e.size).padStart(10)}  ${e.path}${e.target !== undefined ? ` -> ${e.target}` : ''}`), ...s.warnings.map((w) => `warning: ${w}`), `${s.files} files, ${fmtBytes(s.bytes)} (skipping by ${s.ignoreFrom}). Nothing was sent; files the cluster already has are skipped in a real push.`].join('\n')
+    )
+  }
+  const p = resolveProfile(a)
+  const to = str(a, 'in')
+  if (!to) throw new UsageError('opbs push [DIR] --in ALIAS[/SUBDIR] [--dry-run]   (see opbs folders)')
+  const r = await pushProject(p, { dir, in: to })
+  print(r, bool(a, 'json'), () => `pushed to ${pushLine(r)}`)
 }
 
 async function cmdLog(a: Args): Promise<void> {
@@ -911,6 +964,8 @@ const HELP = `opbs ${VERSION} — PBS Pro / OpenPBS clusters from Orca (needs th
   opbs submit <script> [--in ALIAS[/SUBDIR] | --cwd DIR] [--project CODE] [--no-tee] [--no-watch] [-- qsub args]
   opbs submit --remote <path-on-cluster> ...
                                          upload, add live-log tee, qsub, watch for you
+  opbs push [DIR] --in ALIAS[/SUBDIR] [--dry-run]
+                                         send a project folder (only what changed; .opbsignore says what to skip)
   opbs cancel <id> [<id>...]           qdel (on the server that holds the job); stops watching it
   opbs log <id> [-n N] [-f]            live output (tee'd log) or PBS .OU when ended
   opbs watch <id> [--no-push]          events on start/finish: a chat message in Orca's chat view, else a notification
@@ -947,6 +1002,7 @@ async function main(): Promise<void> {
     watches: cmdWatches,
     wait: cmdWait,
     events: cmdEvents,
+    push: cmdPush,
     exec: cmdExec,
     refresh: cmdRefresh,
     folders: cmdFolders,

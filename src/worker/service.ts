@@ -13,14 +13,11 @@ import { passwordFileWarning } from './passwords.ts'
 import { addOrcaTag } from '../core/orcatag.ts'
 import { describeImport, parseProfileExport, takenMessage, takenNames, type ImportResult } from '../core/profileio.ts'
 
-/** Quote a remote path; a leading `$HOME` stays expandable, the rest is literal. */
-function remoteQ(path: string): string {
-  return path.startsWith('$HOME/') || path === '$HOME' ? `"$HOME"${path.length > 5 ? shq(path.slice(5)) : ''}` : shq(path)
-}
+import { Pushes, remoteQ, type PushStatus } from './push.ts'
 import { folderAllowed, folderFor, resolveIn, scratchFor, suggestedFolders } from '../core/profiles.ts'
 import { ensureDir, paths, readJson, writeJsonAtomic } from '../core/paths.ts'
-import { existsSync, renameSync, rmSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { existsSync, renameSync, rmSync, statSync } from 'node:fs'
+import { basename, dirname, isAbsolute } from 'node:path'
 import { addWatch, agentEventText, detectEvents, forgetEvents, renameEvents, renamedText, recoveredText, type Recovered, detectUnwatchedFinishes, exitFromLiveLog, findJob, normalizeJobId, loadWatches, readEvents, recordEvents, removeWatch, sameJob, saveWatches } from '../core/events.ts'
 import { pruneHistory, readLatest, readSummary, recordHistory, writeLatest, type HistoryMode } from '../core/store.ts'
 import { RpcError, startBroker, type Handler } from '../core/broker.ts'
@@ -256,6 +253,7 @@ export const PBS_JOB_ID = /^\d+(\[\d*\])?(\.[A-Za-z0-9][A-Za-z0-9_-]*)*$/
 
 export class Toolkit {
   readonly pool: SshPool
+  readonly pushes = new Pushes()
   private locks = new Set<string>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private inflight = new Map<string, Promise<Snapshot>>()
@@ -362,6 +360,7 @@ export class Toolkit {
     if (this.retryTimer) clearInterval(this.retryTimer)
     for (const t of this.timers.values()) clearTimeout(t)
     this.timers.clear()
+    this.pushes.stop()
     this.pool.closeAll()
     this.brokerStop?.()
   }
@@ -1128,6 +1127,30 @@ export class Toolkit {
     return { ...parseLogRead(r.stdout, offset !== undefined || fromEnd !== undefined), jobId: id, state: job?.state ?? null }
   }
 
+  private pushStatus(s: PushStatus | null): PushStatus {
+    if (!s) throw new RpcError('not_found', 'no such transfer (Orca or the plugin restarted?); run the same command again to continue', 404)
+    return s
+  }
+
+  /** The folder a project goes to: `--in`, plus the project's own name when that is a bare alias. */
+  private startPush(b: { profile: string; dir?: unknown; in?: unknown; snapshot?: unknown; copy?: unknown }): PushStatus {
+    const p = this.profile(b.profile)
+    const dir = String(b.dir ?? '')
+    if (!isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new RpcError('invalid', `not a folder on this computer: ${dir}`)
+    let dest: string
+    try {
+      dest = resolveIn(p, pushTarget(String(b.in ?? ''), dir))
+    } catch (err) {
+      throw new RpcError('invalid', (err as Error).message)
+    }
+    if (!folderAllowed(p, dest)) throw new RpcError('folder_not_allowed', `${dest} is not inside a work folder of profile ${p.name} (${(p.folders ?? []).map((f) => f.alias).join(', ')}); see opbs folders`)
+    try {
+      return this.pushes.start(this.pool.get(p), loginIdentity(p), { localDir: dir, dest, snapshot: !!b.snapshot, copy: !!b.copy })
+    } catch (err) {
+      throw new RpcError('busy', (err as Error).message, 409)
+    }
+  }
+
   async submit(b: SubmitRequest): Promise<SubmitResult> {
     const p = this.profile(b.profile)
     const ticket = { profile: p.name }
@@ -1841,6 +1864,9 @@ export class Toolkit {
         return { ...w, created: true }
       },
       submit: async (b) => this.submit(b as SubmitRequest),
+      'push.start': async (b) => this.startPush(b),
+      'push.status': async (b) => this.pushStatus(this.pushes.get(String(b.id))),
+      'push.cancel': async (b) => this.pushStatus(this.pushes.cancel(String(b.id))),
       cancel: async (b) => this.cancel(b.profile, String(b.jobId ?? '')),
       'log.read': async (b) => this.tailLog(b.profile, String(b.jobId), Number(b.lines) || 200, b.offset === undefined ? undefined : Number(b.offset), b.stream === 'err' ? 'err' : 'out'),
       unwatch: async (b) => ({ removed: removeWatch(this.profile(b.profile).name, String(b.jobId)) }),
@@ -1873,6 +1899,13 @@ export class Toolkit {
     }
     return h
   }
+}
+
+/** `scratch` alone means a folder of the project's own there, never files strewn over scratch itself. */
+export function pushTarget(spec: string, dir: string): string {
+  const s = spec.trim().replace(/\/+$/, '')
+  if (!s) throw new Error('say where on the cluster: --in <alias>[/subdir] (opbs folders)')
+  return s.includes('/') || s.startsWith('$HOME') ? s : `${s}/${basename(dir).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^\.+$/, 'project')}`
 }
 
 /**
